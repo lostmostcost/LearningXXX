@@ -3679,6 +3679,38 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-117.md"
       ]
+    },
+    {
+      "id": "WBS-118",
+      "title": "Commons 다운로드 주소가 없는 강의 자료를 공식 뷰어의 원본 파일로 받기",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-039"
+      ],
+      "areas": [
+        "collector"
+      ],
+      "paths": [
+        "packages/collector/src/learningx.ts",
+        "packages/collector/src/index.ts",
+        "packages/collector/test/learningx.test.ts",
+        "packages/collector/README.md",
+        "docs/specs/SPEC-001.md",
+        "docs/pm/reviews/WBS-118.md"
+      ],
+      "spec": "SPEC-001",
+      "requirements": [
+        "REQ-002"
+      ],
+      "acceptance": "Commons 자료 정보에 download_url이 없는 LearningX 자료를 수집하면, 뷰어 재생 정보의 content_download_uri(Commons 자체 주소, 자료 형식과 같은 파일)로 원본을 받아 저장한다. 주소가 없거나 다른 서버·다른 형식이면 그 자료만 SOURCE_CHANGED로 남는다. download_url이 있으면 예전 경로 그대로다.",
+      "status": "Done",
+      "branch": "fix/WBS-118-commons-material-download",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-05 \"자료 7개 받지 못한 이유 분석해줘\" → \"네, 고쳐줘\"). 데이터베이스 7개·논리회로 2개 PDF가 SOURCE_CHANGED로 실패. WBS-116과 같은 원인(Commons download_url 제거).",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-118.md"
+      ]
     }
   ],
   "qaPolicy": {

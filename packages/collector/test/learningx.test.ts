@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { CollectionManifest, Course, Week } from "@learningxxx/contracts";
 import { stableId } from "../src/discovery.ts";
-import { CanvasClient, CollectionError, LearningXClient, collectResources, createDirectoryStore, validPayload } from "../src/index.ts";
+import { CanvasClient, CollectionError, LearningXClient, collectResources, createDirectoryStore, validPayload, viewerDownloadLink } from "../src/index.ts";
 import type { ResourceCollectionResult } from "../src/index.ts";
 import { BASE, lms, noWait } from "./fake-lms.ts";
 
@@ -31,7 +31,15 @@ function learningx() {
     calls: [] as { url: string; auth: string | null; referer: string | null }[],
     emOpened: new Set<string>(),
     errorPage: new Set<string>(),
+    /** Commons without download_url (since 2026-11-29); the viewer info names the file. */
+    noDownloadUrl: new Set<string>(),
+    /** Replaces the viewer playing info of a content (WBS-118 refusals). */
+    viewerInfo: new Map<string, { status?: number; xml: string }>(),
   };
+  const playingInfo = (cid: string, ext: string) =>
+    `<?xml version="1.0"?><content><content_playing_info><content_id>${cid}</content_id><content_type>sharedocs</content_type>` +
+    `<content_download_uri>/index.php?module=xn_media_content2013&amp;act=dispXn_media_content2013DownloadWebFile&amp;content_id=${cid}&amp;file_subpath=contents%5Cweb_files%5Coriginal.${ext}</content_download_uri>` +
+    `</content_playing_info></content>`;
   const item = (cid: string, title: string) => {
     const c = state.contents.get(cid)!;
     return {
@@ -59,7 +67,19 @@ function learningx() {
       let m = /^\/CommonsCore2\/v2\/contents\/(\w+)$/.exec(url.pathname);
       if (m) {
         const c = state.contents.get(m[1]!);
-        return c ? Response.json({ result: { download_url: `${COMMONS}/dl/${m[1]}`, extension: c.ext } }) : Response.json({ detail_code: 51 }, { status: 404 });
+        if (!c) return Response.json({ detail_code: 51 }, { status: 404 });
+        return Response.json({ result: { download_url: state.noDownloadUrl.has(m[1]!) ? null : `${COMMONS}/dl/${m[1]}`, extension: c.ext } });
+      }
+      if (url.pathname === "/viewer/ssplayer/uniplayer_support/content.php") {
+        const cid = url.searchParams.get("content_id")!;
+        const custom = state.viewerInfo.get(cid);
+        if (custom) return new Response(custom.xml, { status: custom.status ?? 200 });
+        return new Response(playingInfo(cid, state.contents.get(cid)!.ext));
+      }
+      if (url.pathname === "/index.php") {
+        const cid = url.searchParams.get("content_id")!;
+        if (!state.emOpened.has(cid) || headers.get("referer") !== `${COMMONS}/em/${cid}`) return new Response("<!DOCTYPE html><html>error</html>", { status: 500 });
+        return new Response(state.contents.get(cid)!.body);
       }
       m = /^\/em\/(\w+)$/.exec(url.pathname);
       if (m) {
@@ -215,6 +235,50 @@ describe("LearningX lecture materials (WBS-039)", () => {
     await assert.rejects(run(), (e) => e instanceof CollectionError && e.appError.code === "AUTH_REQUIRED");
     lx.state.token = "expired.token";
     await assert.rejects(run(), (e) => e instanceof CollectionError && e.appError.code === "AUTH_REQUIRED" && e.appError.detail?.httpStatus === 401);
+  });
+
+  test("WBS-118: without download_url the viewer's original file is downloaded", async () => {
+    const { lx, run } = setup();
+    lx.state.noDownloadUrl.add("c0ffee01");
+    const r = await run();
+    assert.deepEqual(r.errors, []);
+    assert.ok(find(r, "c0ffee01"));
+    const order = lx.state.calls.filter((c) => c.url.includes("c0ffee01")).map((c) => new URL(c.url).pathname);
+    assert.deepEqual(order, ["/CommonsCore2/v2/contents/c0ffee01", "/em/c0ffee01", "/viewer/ssplayer/uniplayer_support/content.php", "/index.php"]);
+    const info = lx.state.calls.find((c) => c.url.includes("content.php"))!;
+    assert.equal(info.referer, `${COMMONS}/em/c0ffee01`);
+    assert.equal(lx.state.calls.some((c) => c.url.includes("content.php?content_id=c0ffee02")), false, "download_url still wins");
+  });
+
+  test("WBS-118: a missing, foreign, mismatched or oversized viewer link is refused", async () => {
+    const link = (uri: string) => `<content><content_playing_info><content_download_uri>${uri}</content_download_uri></content_playing_info></content>`;
+    const cases: [{ status?: number; xml: string }, string, string][] = [
+      [{ xml: "<content><content_playing_info></content_playing_info></content>" }, "SOURCE_CHANGED", "다운로드 주소"],
+      [{ xml: link("https://evil.example.test/index.php?file_subpath=original.pdf") }, "SOURCE_CHANGED", "다른 주소"],
+      [{ xml: link("/index.php?content_id=c0ffee01&amp;file_subpath=contents%5Cweb_files%5Coriginal.exe") }, "SOURCE_CHANGED", "형식"],
+      [{ xml: link("/a") + link("/b") }, "SOURCE_CHANGED", "다운로드 주소"],
+      [{ xml: link("<b>/index.php</b>") }, "SOURCE_CHANGED", "다운로드 주소"],
+      [{ xml: "x".repeat(1024 * 1024 + 1) }, "SOURCE_CHANGED", "다운로드 주소"],
+      [{ status: 404, xml: "" }, "SOURCE_CHANGED", "다운로드 주소"],
+      [{ status: 503, xml: "" }, "DOWNLOAD_FAILED", "일시적"],
+    ];
+    for (const [info, code, words] of cases) {
+      const { lx, run } = setup();
+      lx.state.noDownloadUrl.add("c0ffee01");
+      lx.state.viewerInfo.set("c0ffee01", info);
+      const r = await run();
+      assert.equal(r.errors[0]?.code, code, info.xml.slice(0, 80));
+      assert.match(r.errors[0]!.message, new RegExp(words));
+      assert.equal(find(r, "c0ffee01"), undefined);
+      assert.equal(lx.state.calls.some((c) => !c.url.startsWith(COMMONS) && !c.url.startsWith(BASE)), false);
+    }
+  });
+
+  test("WBS-118: viewer link parsing decodes entities and CDATA", () => {
+    assert.equal(viewerDownloadLink("<content_download_uri>/i?a=1&amp;b=2</content_download_uri>"), "/i?a=1&b=2");
+    assert.equal(viewerDownloadLink("<content_download_uri><![CDATA[/i?a=1&b=2]]></content_download_uri>"), "/i?a=1&b=2");
+    assert.equal(viewerDownloadLink("<content_download_uri> </content_download_uri>"), undefined);
+    assert.equal(viewerDownloadLink("none"), undefined);
   });
 
   test("payload check rejects HTML and wrong magic bytes", () => {

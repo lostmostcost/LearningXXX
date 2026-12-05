@@ -1,7 +1,7 @@
 # SPEC-001 · LMS 수집·동기화·자료 모델
 
 Source: https://app.notion.com/p/40bbd7ec20cd81b8bdefc1dfdb9ba2ed?pvs=204
-Snapshot: 2026-11-01 · v0.1.0 · Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).
+Snapshot: 2026-11-01 · v0.1.1 (2026-12-05 WBS-118 Commons 자료 받기 주소) · Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).
 
 ## 목적과 범위
 REQ-002. 사용자가 Mac 앱에서 실행하면 한 학기 한 과목의 주차, 강의자료/첨부, 공지, 과제 메타데이터를 수집한다. 서버와 자동·예약 수집은 없다(CR-001). 파일만 긁어오는 다운로드 도구가 아니라 과목과 주차의 관계, 출처, 변경 이력을 보존하는 학습 데이터 공급원이다.
@@ -37,6 +37,8 @@ HTTP 전달 계약은 없다. 새 manifest는 schemaVersion을 포함하며 알 
 ## 구현 경계
 collector는 수집/정규화에만, host 저장 모듈은 검증/로컬 저장에만 책임을 가진다. 학교 HTML 파서 변경이 UI까지 전파되지 않도록 정규화 계약을 먼저 만든다. 학교 계정별 자료는 분리 저장한다. LMS 자격증명을 Git/Notion/로그/AI 프롬프트에 넣지 않는다.
 기존 khu-ecampus-archive 코드·helper·실행파일을 앱에서 실행하지 않는다. 다만 LearningX·Commons 같은 실제 사이트 읽기 흐름은 그 코드를 참고해 확인하고 새 모듈로 구현할 수 있다(2026-11-01 소유자 결정, WBS-039). 기존 recorder 자료를 수집 구현의 우회 참고자료로 쓰지 않는다.
+
+LearningX 강의 자료 원본(WBS-118): Commons 자료 정보에 다운로드 주소(`download_url`)가 있으면 그 주소로 받는다. 2026-11-29 이후 Commons가 이 주소를 비워 두므로, 없을 때는 학교 공식 문서 뷰어의 재생 정보(`content.php`의 `content_download_uri`)가 가리키는 원본 파일을 받는다. 이 주소는 Commons 자체 주소여야 하고, 가리키는 파일 형식은 자료 정보의 형식과 같아야 한다. 받은 내용은 기존처럼 형식 시그니처를 검사한다. 둘 다 없으면 그 자료만 `SOURCE_CHANGED`로 남고 이전 정상본은 보존된다.
 
 ## 수용 시나리오
 - 동일 자료를 2회 수집해 중복이 생기지 않고, 변경 자료만 revision이 증가한다.

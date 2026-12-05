@@ -49,6 +49,7 @@ UNSUPPORTED_FORMAT으로 남으며 전체 MVP 완료로 간주하지 않습니�
 WBS-116(2026-12-05): Commons가 다운로드 주소를 주지 않으면 `playerMediaOrigins`에 지정한
 CDN에서 공식 플레이어의 progressive MP4를 받습니다(SPEC-004 소스 우선순위). 지정하지 않으면
 예전처럼 UNSUPPORTED_FORMAT입니다.
+WBS-117: Zoom 녹화형(upf) 재생 정보도 영상 이야기가 하나면 같은 방식으로 받습니다.
 
 검사: `docker compose run --rm tools` (타입 검사·collector/기존 workspace 회귀).
 

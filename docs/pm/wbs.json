@@ -3647,6 +3647,38 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-116.md"
       ]
+    },
+    {
+      "id": "WBS-117",
+      "title": "Zoom 녹화형(upf) Commons 강의도 공식 플레이어 MP4로 받기",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-116"
+      ],
+      "areas": [
+        "collector"
+      ],
+      "paths": [
+        "packages/collector/src/video-source.ts",
+        "packages/collector/test/video.test.ts",
+        "packages/collector/README.md",
+        "docs/specs/SPEC-004.md",
+        "docs/pm/reviews/WBS-117.md"
+      ],
+      "spec": "SPEC-004",
+      "requirements": [
+        "REQ-007",
+        "REQ-008"
+      ],
+      "acceptance": "데이터베이스 14주차처럼 Commons 재생 정보가 upf(Zoom 녹화)인 강의를 받으면, 영상 이야기가 하나일 때 기본 미디어 파일을 progressive 주소 틀에 넣어 허용한 CDN에서 받아 원본으로 저장하고 자동 전사한다. 이야기가 여럿이거나 파일 이름·주소 틀이 이상하면 받지 않는다. 일반 영상(desktop html5) 경로는 그대로다.",
+      "status": "Done",
+      "branch": "fix/WBS-117-commons-upf-video",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-05 \"재설치 후 실행해서 14주차의 데이터베이스 강의의 온라인 강의도 다운받아 마찬가지로 전부 전사한다\") 수행 중 WBS-116 설치본에서 10.1·10.2가 UNSUPPORTED_FORMAT으로 실패해 발견. WBS-116 소유자 결정(플레이어 MP4 사용) 범위 안의 형식 확장.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-117.md"
+      ]
     }
   ],
   "qaPolicy": {

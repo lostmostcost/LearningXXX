@@ -28,20 +28,52 @@ export const KHU_COMMONS_MEDIA_ORIGINS: readonly string[] = ["https://khu-cms-ob
 const decodeXml = (text: string) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_m, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[e]!);
 
 /**
- * The desktop HTML5 media of the player's content description: a progressive
- * MP4 and the token the player itself appends as a query value. Undefined when
- * the content offers no such file (streaming list, other method, other shape).
+ * The player's MP4 from its content description, with the token the player
+ * itself appends as a query value. Two shapes are read:
+ * - a plain video: main_media > desktop > html5, method progressive;
+ * - WBS-117, a Zoom/"upf" recording: exactly one video story whose default
+ *   main_media names a file, placed into service_root's progressive "all"
+ *   address template ([MEDIA_FILE]).
+ * Undefined when neither gives one progressive file (streaming list, several
+ * parts, other method or shape).
  */
 export function playerMedia(xml: string): { uri: string; authKey?: string; authValue?: string } | undefined {
+  const attr = (attrs: string, name: string) => { const v = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1]; return v === undefined ? undefined : decodeXml(v); };
+  const auth = (attrs: string) => {
+    const authKey = attr(attrs, "auth_key"), authValue = attr(attrs, "auth_value");
+    return authKey !== undefined && authValue !== undefined ? { authKey, authValue } : {};
+  };
+  // Element text: one CDATA section taken as is, otherwise plain text without markup.
+  const inner = (text: string) => {
+    const cdata = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/.exec(text);
+    if (cdata) return (cdata[1] ?? "").trim();
+    return text.includes("<") ? "" : decodeXml(text.trim());
+  };
   const desktop = /<main_media\b[^>]*>[\s\S]*?<desktop\b[^>]*>([\s\S]*?)<\/desktop>/.exec(xml)?.[1];
   const html5 = desktop && /<html5\b[^>]*>([\s\S]*?)<\/html5>/.exec(desktop)?.[1];
-  if (!html5) return undefined;
-  if (/<method\b[^>]*>\s*([^<]*?)\s*<\/method>/.exec(html5)?.[1]?.toLowerCase() !== "progressive") return undefined;
-  const media = /<media_uri\b([^>]*)>\s*(?:<!\[CDATA\[)?\s*([^<\]]*?)\s*(?:\]\]>)?\s*<\/media_uri>/.exec(html5);
-  if (!media?.[2]) return undefined;
-  const attr = (name: string) => { const v = new RegExp(`\\b${name}="([^"]*)"`).exec(media[1] ?? "")?.[1]; return v === undefined ? undefined : decodeXml(v); };
-  const authKey = attr("auth_key"), authValue = attr("auth_value");
-  return { uri: decodeXml(media[2]), ...(authKey !== undefined && authValue !== undefined ? { authKey, authValue } : {}) };
+  if (html5) {
+    if (/<method\b[^>]*>\s*([^<]*?)\s*<\/method>/.exec(html5)?.[1]?.toLowerCase() !== "progressive") return undefined;
+    const media = /<media_uri\b([^>]*)>([\s\S]*?)<\/media_uri>/.exec(html5);
+    const uri = media && inner(media[2] ?? "");
+    return uri ? { uri, ...auth(media[1] ?? "") } : undefined;
+  }
+  const stories = [...xml.matchAll(/<story\b[^>]*>([\s\S]*?)<\/story>/g)].map((m) => m[1] ?? "");
+  if (stories.length !== 1) return undefined;
+  const story = stories[0]!;
+  if (!/^video/i.test(/<story_type>\s*([^<]*?)\s*<\/story_type>/.exec(story)?.[1] ?? "")) return undefined;
+  const list = /<main_media_list\b([^>]*)>([\s\S]*?)<\/main_media_list>/.exec(story);
+  if (!list) return undefined;
+  const medias = [...(list[2] ?? "").matchAll(/<main_media\b([^>]*)>([\s\S]*?)<\/main_media>/g)];
+  const wanted = attr(list[1] ?? "", "default_media_id");
+  const chosen = medias.length === 1 ? medias[0] : medias.find((m) => wanted !== undefined && attr(m[1] ?? "", "media_id") === wanted);
+  const file = chosen && inner(chosen[2] ?? "");
+  if (!file || !/^[\w.-]{1,128}\.mp4$/i.test(file) || file.startsWith(".")) return undefined;
+  const root = /<service_root\b[^>]*>([\s\S]*?)<\/service_root>/.exec(xml)?.[1] ?? "";
+  const template = [...root.matchAll(/<media_uri\b([^>]*)>([\s\S]*?)<\/media_uri>/g)]
+    .find((m) => attr(m[1] ?? "", "method")?.toLowerCase() === "progressive" && attr(m[1] ?? "", "target")?.toLowerCase() === "all");
+  const pattern = template && inner(template[2] ?? "");
+  if (!pattern || pattern.split("[MEDIA_FILE]").length !== 2) return undefined;
+  return { uri: pattern.replace("[MEDIA_FILE]", file), ...auth(chosen![1] ?? "") };
 }
 
 export function httpsOrigin(value: string): string {

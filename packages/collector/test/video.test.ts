@@ -96,6 +96,36 @@ test("WBS-116: player fallback refuses streaming, other servers, odd tokens, mis
   assert.equal(playerMedia("<content></content>"), undefined);
 });
 
+const upfXml = (stories: string[], root = `<media_uri method="progressive" target="all">${CDN}/c/media_files/[MEDIA_FILE]</media_uri><media_uri method="pseudo" target="flash-fallback">https://evil.test/[MEDIA_FILE]</media_uri>`) =>
+  `<?xml version="1.0"?><content><content_playing_info><content_type>upf</content_type><story_list>${stories.join("")}</story_list></content_playing_info><service_root><media type="default">${root}</media></service_root></content>`;
+const story = (file = "screen.mp4", type = "video1", extra = "") =>
+  `<story id="s1"><story_type>${type}</story_type><main_media_list default_media_id="m1"><main_media media_id="m1" auth_key="token" auth_value="sig&amp;2">${file}</main_media>${extra}</main_media_list></story>`;
+
+test("WBS-117: a Zoom (upf) recording's single story file is placed in the progressive address template", async () => {
+  assert.deepEqual(playerMedia(upfXml([story()])), { uri: `${CDN}/c/media_files/screen.mp4`, authKey: "token", authValue: "sig&2" });
+  // Several media in the one story: the default one.
+  assert.equal(playerMedia(upfXml([story("a.mp4", "video1", `<main_media media_id="m2" auth_key="token" auth_value="x">b.mp4</main_media>`)]))?.uri, `${CDN}/c/media_files/a.mp4`);
+  const source = await playerResolver(upfXml([story()]))();
+  assert.equal(new URL(source.url).pathname, "/c/media_files/screen.mp4");
+  assert.equal(new URL(source.url).searchParams.get("token"), "sig&2");
+  assert.equal(source.referer, `${BASE}/`);
+});
+
+test("WBS-117: upf with several parts, odd file names, no template or a non-video story gives no file", async () => {
+  for (const xml of [
+    upfXml([story(), story("b.mp4")]),
+    upfXml([story("../x.mp4")]),
+    upfXml([story("index.m3u8")]),
+    upfXml([story(".mp4")]),
+    upfXml([story("screen.mp4", "doc")]),
+    upfXml([story()], `<media_uri method="pseudo" target="all">${CDN}/[MEDIA_FILE]</media_uri>`),
+    upfXml([story()], `<media_uri method="progressive" target="all">${CDN}/a</media_uri>`),
+    upfXml([]),
+  ]) assert.equal(playerMedia(xml), undefined, xml);
+  await assert.rejects(playerResolver(upfXml([story(), story("b.mp4")]))(), code("UNSUPPORTED_FORMAT"));
+  await assert.rejects(playerResolver(upfXml([story()], `<media_uri method="progressive" target="all">https://evil.test/[MEDIA_FILE]</media_uri>`))(), code("SOURCE_CHANGED"));
+});
+
 test("complete synthetic MP4 becomes immutable original/MediaAsset; repeat and concurrent downloads deduplicate", async () => {
   const { input, root } = await setup();
   const results = await Promise.all([downloadVideo(input), downloadVideo(input)]);

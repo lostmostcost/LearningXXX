@@ -1,7 +1,7 @@
 # SPEC-004 · 녹음·온라인 영상·자동 전사
 
 Source: https://app.notion.com/p/40bbd7ec20cd814089fcc6c39c3992a3?pvs=204
-Snapshot: 2026-11-03 · v0.2.1 (2026-12-05 WBS-116 영상 소스 우선순위) · Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).
+Snapshot: 2026-11-03 · v0.2.2 (2026-12-05 WBS-116 영상 소스 우선순위, WBS-117 Zoom 녹화형) · Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).
 
 ## 전체 MVP에 포함
 REQ-007/008. B 단계에서 대면 강의 녹음, 온라인 강의 영상 다운로드, 원본 재생·보존, 자동 전사를 구현한다. 실시간 번역은 별도 C 단계다. 전사 텍스트와 요약은 다른 산출물이며 전사 완료가 자동 요약을 유발하지 않는다.
@@ -12,7 +12,7 @@ Recording: id, courseId, startedAt, durationMs, sourceDevice, status, originalAs
 
 ## 온라인 영상 흐름
 LMS의 사용 권한이 있는 해당 강의 소스 확인 → 메타데이터 정규화 → 다운로드 job → 완성 검증 → 원본 저장·열기 → 전사 enqueue. 일반적인 다운로드 흐름만 계획에 활용한다. 기존 khu-lecture-recorder skill의 코드·설계 세부·구현 방법은 구현 단계에서 참고하지 않는다. DRM/권한 제한 우회는 설계하지 않고 불가 사유를 표시한다.
-소스 우선순위(WBS-116, 소유자 결정 2026-12-05): KHU Commons 영상 정보에 다운로드 주소(`download_url`)가 있으면 그 원본을 받는다. 2026-11-29 이후 Commons가 로그인 상태에서도 이 주소를 주지 않으므로, 없을 때는 같은 강의를 학교 공식 플레이어가 재생하는 progressive MP4(재생 정보 `content.php`의 desktop html5, 플레이어와 같은 방식으로 토큰을 붙임)를 받는다. 이 파일은 원본보다 낮은 모바일 화질일 수 있다. 과목 영상 목록 확인·학교 로그인은 그대로 거치고, Commons와 지정한 Commons CDN 밖의 서버, 스트리밍 목록(HLS 등), 암호화 영상은 받지 않는다. 둘 다 없으면 `UNSUPPORTED_FORMAT`과 "학교가 받을 수 있는 MP4를 제공하지 않음"을 표시한다. 실패한 받기는 오류 코드에 맞는 이유를 강의 목록에 보여 준다.
+소스 우선순위(WBS-116, 소유자 결정 2026-12-05): KHU Commons 영상 정보에 다운로드 주소(`download_url`)가 있으면 그 원본을 받는다. 2026-11-29 이후 Commons가 로그인 상태에서도 이 주소를 주지 않으므로, 없을 때는 같은 강의를 학교 공식 플레이어가 재생하는 progressive MP4(재생 정보 `content.php`의 desktop html5, 플레이어와 같은 방식으로 토큰을 붙임)를 받는다. Zoom 녹화형(`upf`) 강의는 재생 정보의 영상 이야기(story)가 하나일 때 그 기본 미디어 파일 이름을 `service_root`의 progressive 주소 틀(`[MEDIA_FILE]`)에 넣어 받는다(WBS-117). 이야기가 여럿이면 하나의 파일이 아니므로 받지 않는다. 이 파일은 원본보다 낮은 모바일 화질일 수 있다. 과목 영상 목록 확인·학교 로그인은 그대로 거치고, Commons와 지정한 Commons CDN 밖의 서버, 스트리밍 목록(HLS 등), 암호화 영상은 받지 않는다. 둘 다 없으면 `UNSUPPORTED_FORMAT`과 "학교가 받을 수 있는 MP4를 제공하지 않음"을 표시한다. 실패한 받기는 오류 코드에 맞는 이유를 강의 목록에 보여 준다.
 일시적 URL·세션 만료 시 인증된 새 소스를 획득해 재시도한다. 받은 일부 파일을 정상 완료로 표시하지 않는다. 오디오 추출용 중간 파일은 원본과 구분하고 정책에 따라 정리한다.
 
 ## 전사 파이프라인

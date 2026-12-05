@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MediaAsset } from "@learningxxx/contracts";
-import { videoRows } from "../src/video-lectures.ts";
+import { failureReason, videoRows } from "../src/video-lectures.ts";
 
 const COURSE = "11111111-1111-4111-8111-000000000001";
 const sha = "a".repeat(64);
@@ -36,6 +36,17 @@ test("each lecture shows what this Mac has: downloaded, downloading, failed or n
     ["v3", "주차 없음", "failed", "받기 실패 · 다시 받을 수 있음"],
     ["v4", "2주차", "available", "아직 받지 않음"],
   ]);
+});
+
+test("WBS-116: a failed download says why in words", () => {
+  assert.equal(failureReason("UNSUPPORTED_FORMAT"), "학교가 받을 수 있는 MP4를 제공하지 않음");
+  assert.equal(failureReason("AUTH_REQUIRED"), "학교 로그인 확인 후 다시 받기");
+  assert.equal(failureReason("DISK_FULL"), "디스크 공간 부족");
+  assert.equal(failureReason("SOURCE_CHANGED"), "학교 영상 서버 응답이 바뀜");
+  assert.equal(failureReason(undefined), "다시 받을 수 있음");
+  const [row] = videoRows([{ sourceId: "v9", title: "9차시" }], { assets: [], recordings: [], transcripts: [], jobs: [],
+    downloads: [{ id: "66666666-6666-4666-8666-000000000009", courseId: COURSE, sourceId: "v9", title: "9차시", status: "failed", errorCode: "UNSUPPORTED_FORMAT" }] });
+  assert.equal(row!.status, "받기 실패 · 학교가 받을 수 있는 MP4를 제공하지 않음");
 });
 
 test("no size known means no percentage, and a finished transcript says so", () => {

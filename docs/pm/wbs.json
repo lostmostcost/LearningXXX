@@ -3609,6 +3609,44 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-115.md"
       ]
+    },
+    {
+      "id": "WBS-116",
+      "title": "Commons 다운로드 주소가 없을 때 공식 플레이어 MP4로 강의 영상 받기와 받기 실패 이유 표시",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-114"
+      ],
+      "areas": [
+        "collector",
+        "desktop-host",
+        "desktop-ui"
+      ],
+      "paths": [
+        "packages/collector/src/video-source.ts",
+        "packages/collector/src/index.ts",
+        "packages/collector/test/video.test.ts",
+        "packages/collector/README.md",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/ui/src/video-lectures.ts",
+        "apps/desktop/ui/test/video-lectures.test.ts",
+        "docs/specs/SPEC-004.md",
+        "docs/pm/reviews/WBS-116.md"
+      ],
+      "spec": "SPEC-004",
+      "requirements": [
+        "REQ-007",
+        "REQ-008"
+      ],
+      "acceptance": "Commons가 download_url을 주지 않는 강의(LCnew6.5, LCnew7.1A)를 앱에서 받으면 공식 플레이어의 progressive MP4를 허용한 Commons CDN에서 받아 완성 검증 후 원본으로 저장하고 전사를 자동 시작한다. download_url이 있으면 예전처럼 그 원본을 받는다. 스트리밍 목록·다른 서버·잘못된 토큰은 받지 않는다. 받기 실패는 오류 코드에 맞는 이유를 강의 목록에 보여 준다. 서명 주소·토큰은 저장하지 않는다.",
+      "status": "Done",
+      "branch": "fix/WBS-116-commons-download-auth",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 직접 지시(2026-12-05 \"새로운 영상 다운로드도 안됨. 이유 분석해줘\" → \"Yes, confirm and fix\"). 플레이어 MP4 사용은 소유자 결정(2026-12-05, 선택지 '플레이어 MP4로 받기'). 로그인 확인 흐름 변경은 원인이 아니어서 범위에서 뺐다.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-116.md"
+      ]
     }
   ],
   "qaPolicy": {

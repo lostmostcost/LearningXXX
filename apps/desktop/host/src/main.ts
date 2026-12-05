@@ -8,7 +8,7 @@ import { weekNotes } from "./week-notes.ts";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, listActiveCourses } from "@learningxxx/collector";
+import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { MediaService } from "./media-service.ts";
 import { statfsSync } from "node:fs";
@@ -427,9 +427,10 @@ app.whenReady().then(async () => {
       return lectureVideos(modules);
     },
     video: (_course, contentId) => {
-      const allowedOrigins = ["https://commons.khu.ac.kr"];
+      // WBS-116: the player's MP4 comes from the Commons CDN when no download link is offered.
+      const allowedOrigins = ["https://commons.khu.ac.kr", ...KHU_COMMONS_MEDIA_ORIGINS];
       const fetch = allowedRedirectFetch(allowedOrigins);
-      return { fetch, resolveSource: createCommonsVideoResolver({ contentId, fetch }), allowedOrigins };
+      return { fetch, resolveSource: createCommonsVideoResolver({ contentId, fetch, playerMediaOrigins: KHU_COMMONS_MEDIA_ORIGINS }), allowedOrigins };
     },
   });
   // WBS-077: recordings the student made elsewhere, picked as audio files.

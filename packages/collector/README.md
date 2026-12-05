@@ -46,6 +46,9 @@ Commons content ID이며 URL을 넣을 수 없습니다. `fetch`는 AbortSignal�
 자동 전사 연결은 WBS-026/027에서 합칩니다. 실제 KHU 영상 계정 접근·실제 강의 재생은
 미실행이며 합성 MP4와 HTTP fixture로 검증했습니다. 직접 MP4 원본이 없는 강의는
 UNSUPPORTED_FORMAT으로 남으며 전체 MVP 완료로 간주하지 않습니다.
+WBS-116(2026-12-05): Commons가 다운로드 주소를 주지 않으면 `playerMediaOrigins`에 지정한
+CDN에서 공식 플레이어의 progressive MP4를 받습니다(SPEC-004 소스 우선순위). 지정하지 않으면
+예전처럼 UNSUPPORTED_FORMAT입니다.
 
 검사: `docker compose run --rm tools` (타입 검사·collector/기존 workspace 회귀).
 

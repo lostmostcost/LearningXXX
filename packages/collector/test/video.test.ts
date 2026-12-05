@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/prom
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { CollectionError, createCommonsVideoResolver, downloadVideo } from "../src/index.ts";
+import { CollectionError, createCommonsVideoResolver, downloadVideo, playerMedia } from "../src/index.ts";
 import type { VideoDownloadInput } from "../src/index.ts";
 
 const BASE = "https://commons.example.test";
@@ -49,6 +49,51 @@ test("resolver rejects external URL, non-MP4/DRM-only source, expired login and 
   await assert.rejects(createCommonsVideoResolver({ contentId: "lecture01", fetch: (async () => new Response("x".repeat(1024 * 1024 + 1))) as typeof fetch })(), code("SOURCE_CHANGED"));
   await assert.rejects(createCommonsVideoResolver({ contentId: "lecture01", fetch: (async () => { throw new Error("signed-secret-URL"); }) as typeof fetch })(), (e: unknown) => e instanceof Error && !String(e).includes("signed-secret"));
   await assert.rejects(createCommonsVideoResolver({ contentId: "lecture01", fetch: (async () => new Response(new ReadableStream({ start(c) { c.error(new Error("signed-secret-URL")); } }))) as typeof fetch })(), (e: unknown) => e instanceof CollectionError && !String(e).includes("signed-secret"));
+});
+
+const CDN = "https://cdn.example.test";
+const playerXml = (uri: string, extra = 'auth_key="token" auth_value="sig&amp;1"', method = "progressive") =>
+  `<?xml version="1.0"?><content><content_playing_info><main_media><desktop><html5><method>${method}</method><media_uri ${extra}>${uri}</media_uri></html5></desktop></main_media></content_playing_info></content>`;
+const playerResolver = (xml: string, requests: { url: string; init: RequestInit }[] = [], origins = [CDN], meta: object = { extension: "mp4", download_url: null }) =>
+  createCommonsVideoResolver({ contentId: "lecture01", commonsBaseUrl: BASE, playerMediaOrigins: origins, fetch: (async (url, init) => {
+    requests.push({ url: String(url), init: init! });
+    if (String(url).includes("/CommonsCore2/")) return Response.json({ result: meta });
+    if (String(url).includes("content.php")) return new Response(xml);
+    return new Response("viewer");
+  }) as typeof fetch });
+
+test("WBS-116: without a download link the player's progressive MP4 is used, with its token, from the allowed CDN only", async () => {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const source = await playerResolver(playerXml(`${CDN}/contents/lecture01/media_files/mobile/ssmovie.mp4`), requests)();
+  const url = new URL(source.url);
+  assert.equal(url.origin, CDN);
+  assert.equal(url.searchParams.get("token"), "sig&1");
+  assert.equal(source.referer, `${BASE}/`);
+  assert.deepEqual(requests.map((r) => new URL(r.url).pathname), ["/CommonsCore2/v2/contents/lecture01", "/em/lecture01", "/viewer/ssplayer/uniplayer_support/content.php"]);
+  assert.equal(new URL(requests[2]!.url).searchParams.get("content_id"), "lecture01");
+  for (const r of requests) { assert.equal(r.init.redirect, "manual"); assert.equal(new Headers(r.init.headers).has("authorization"), false); }
+  // CDATA and no token are accepted as the player accepts them.
+  assert.equal((await playerResolver(playerXml(`<![CDATA[${CDN}/a/b.mp4]]>`, ""))()).url, `${CDN}/a/b.mp4`);
+  // A real download link still wins; the player is not asked.
+  const direct: { url: string; init: RequestInit }[] = [];
+  assert.equal((await playerResolver("", direct, [CDN], { extension: "mp4", download_url: "/dl?sig=1" })()).url, `${BASE}/dl?sig=1`);
+  assert.equal(direct.some((r) => r.url.includes("content.php")), false);
+});
+
+test("WBS-116: player fallback refuses streaming, other servers, odd tokens, missing media and hosts without fallback", async () => {
+  const mp4 = `${CDN}/a/ssmovie.mp4`;
+  for (const [xml, expected, origins] of [
+    [playerXml(mp4, "", "hls"), "UNSUPPORTED_FORMAT", [CDN]],
+    [playerXml(`${CDN}/a/index.m3u8`), "UNSUPPORTED_FORMAT", [CDN]],
+    ["<html>error</html>", "UNSUPPORTED_FORMAT", [CDN]],
+    [playerXml("https://evil.test/a.mp4"), "SOURCE_CHANGED", [CDN]],
+    [playerXml("http://cdn.example.test/a.mp4"), "SOURCE_CHANGED", [CDN]],
+    [playerXml(mp4, 'auth_key="to ken" auth_value="x"'), "SOURCE_CHANGED", [CDN]],
+    [playerXml(mp4), "UNSUPPORTED_FORMAT", []],
+    ["x".repeat(1024 * 1024 + 1), "SOURCE_CHANGED", [CDN]],
+  ] as const) await assert.rejects(playerResolver(xml, [], [...origins])(), code(expected));
+  await assert.rejects(playerResolver(playerXml(mp4), [], [CDN], { extension: "m3u8", download_url: null })(), code("UNSUPPORTED_FORMAT"));
+  assert.equal(playerMedia("<content></content>"), undefined);
 });
 
 test("complete synthetic MP4 becomes immutable original/MediaAsset; repeat and concurrent downloads deduplicate", async () => {

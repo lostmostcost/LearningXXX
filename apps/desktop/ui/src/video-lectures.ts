@@ -42,9 +42,20 @@ export function videoRows(videos: Videos, media: Media | undefined): VideoRow[] 
     }
     if (mine.length) return { ...base, state: "available", status: "원본 지움 · 전사 보존 · 다시 받기" };
     const last = downloads.at(-1);
-    if (last?.status === "failed") return { ...base, state: "failed", status: "받기 실패 · 다시 받을 수 있음" };
+    if (last?.status === "failed") return { ...base, state: "failed", status: `받기 실패 · ${failureReason(last.errorCode)}` };
     return { ...base, state: "available", status: "아직 받지 않음" };
   });
+}
+
+/** WBS-116: why the last download failed, in words; unknown codes keep the old line. */
+export function failureReason(code: string | undefined): string {
+  switch (code) {
+    case "UNSUPPORTED_FORMAT": return "학교가 받을 수 있는 MP4를 제공하지 않음";
+    case "AUTH_REQUIRED": return "학교 로그인 확인 후 다시 받기";
+    case "DISK_FULL": return "디스크 공간 부족";
+    case "SOURCE_CHANGED": return "학교 영상 서버 응답이 바뀜";
+    default: return "다시 받을 수 있음";
+  }
 }
 
 /** The lectures that belong under one week of the materials menu; `undefined` collects those matching no week. */

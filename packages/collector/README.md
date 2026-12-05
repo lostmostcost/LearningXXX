@@ -134,3 +134,10 @@ LearningX는 PDF 확장자 대신 `content_type: file`로 강의계획서를 표
 이미 만든 course.md는 다시 만들 때 반영됩니다. 수집이 AI 요약을 자동 실행하지 않습니다.
 합성 일반 파일·재수집 재사용·형식 오류·이전본 보존·파일명 부재·닫힌 파일 회귀를 검증했으며,
 실제 누락 과목의 재수집과 강의계획서 내용 추출/시간표 생성은 이 수정에서 실행하지 않았습니다.
+
+## Commons 자료 주소가 없을 때 (WBS-118)
+
+2026-11-29 이후 Commons 자료 정보의 `download_url`이 비어 있습니다. `LearningXClient.download`는
+이때 뷰어를 연 뒤 재생 정보(`viewer/ssplayer/uniplayer_support/content.php`)를 1 MiB 안에서 읽고,
+`content_download_uri`가 가리키는 원본 파일을 받습니다. Commons 밖 주소, 자료 정보와 다른 파일 형식,
+주소가 없거나 둘 이상인 응답은 `SOURCE_CHANGED`로 거부합니다. 받은 바이트는 기존 시그니처 검사를 거칩니다.

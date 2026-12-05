@@ -28,6 +28,8 @@ export const LEARNINGX_FILE_TYPES: ReadonlySet<string> = new Set(Object.keys(MAG
 
 /** A lecture file is a few MB; this only stops a runaway response from filling memory. */
 const MAX_BYTES = 512 * 1024 * 1024;
+/** The viewer's playing info is a few KB of XML. */
+const MAX_INFO_BYTES = 1024 * 1024;
 
 export interface LearningXClientOptions {
   canvasBaseUrl?: string;
@@ -89,15 +91,18 @@ export class LearningXClient {
     if (!/^[\w-]{1,64}$/.test(contentId)) throw collectionError("SOURCE_CHANGED", "강의 자료 식별자가 예상과 다릅니다.");
     const meta = await this.#json(await this.#send(`${this.#commons}/CommonsCore2/v2/contents/${contentId}`, { headers: { Accept: "application/json" } }));
     const result = (meta as { result?: { download_url?: unknown; extension?: unknown } } | null)?.result;
-    if (typeof result?.download_url !== "string") throw collectionError("SOURCE_CHANGED", "강의 자료의 다운로드 주소를 받지 못했습니다.");
-    const url = new URL(result.download_url, this.#commons);
-    if (url.origin !== this.#commons) throw collectionError("SOURCE_CHANGED", "강의 자료가 다른 주소로 안내되어 받지 않았습니다.");
+    if (result === null || typeof result !== "object") throw collectionError("SOURCE_CHANGED", "강의 자료 정보 형식이 예상과 다릅니다.");
     const ext = (typeof result.extension === "string" && result.extension ? result.extension : extension).toLowerCase();
     if (!LEARNINGX_FILE_TYPES.has(ext)) throw collectionError("UNSUPPORTED_FORMAT", "이 강의 자료의 파일 형식은 아직 지원하지 않습니다.");
 
     const viewer = `${this.#commons}/em/${contentId}`;
     const opened = await this.#send(viewer, { headers: { Referer: `${this.#canvas}/` } });
     await opened.body?.cancel();
+    // Since 2026-11-29 Commons leaves download_url empty; the official viewer
+    // still names the original file in its playing info (WBS-118).
+    const source = typeof result.download_url === "string" && result.download_url !== "" ? result.download_url : await this.#viewerDownload(contentId, viewer, ext);
+    const url = new URL(source, this.#commons);
+    if (url.origin !== this.#commons) throw collectionError("SOURCE_CHANGED", "강의 자료가 다른 주소로 안내되어 받지 않았습니다.");
     const response = await this.#send(url.href, { headers: { Referer: viewer } });
     if (response.status !== 200 || response.body === null) {
       await response.body?.cancel();
@@ -111,6 +116,28 @@ export class LearningXClient {
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (!validPayload(bytes, ext)) throw collectionError("DOWNLOAD_FAILED", "받은 내용이 강의 자료 파일이 아니어서 저장하지 않았습니다.", { retryable: true });
     return { bytes, extension: ext };
+  }
+
+  /** The original-file link of the viewer's playing info, or SOURCE_CHANGED. */
+  async #viewerDownload(contentId: string, viewer: string, ext: string): Promise<string> {
+    const missing = () => collectionError("SOURCE_CHANGED", "강의 자료의 다운로드 주소를 받지 못했습니다.");
+    const response = await this.#send(`${this.#commons}/viewer/ssplayer/uniplayer_support/content.php?content_id=${contentId}`, { headers: { Referer: viewer } });
+    if (response.status !== 200 || response.body === null) {
+      await response.body?.cancel();
+      if (response.status >= 500 || response.status === 429) throw collectionError("DOWNLOAD_FAILED", "강의 자료 서버가 일시적으로 응답하지 못했습니다.", { retryable: true, httpStatus: response.status });
+      throw missing();
+    }
+    const xml = await boundedText(response.body, MAX_INFO_BYTES);
+    if (xml === undefined) throw missing();
+    const link = viewerDownloadLink(xml);
+    if (link === undefined) throw missing();
+    const url = new URL(link, this.#commons);
+    if (url.origin !== this.#commons) throw collectionError("SOURCE_CHANGED", "강의 자료가 다른 주소로 안내되어 받지 않았습니다.");
+    // The file it names must be the type the metadata promised; the bytes are checked again after download.
+    const name = (url.searchParams.get("file_subpath") ?? "").split(/[\\/]/).pop() ?? "";
+    const dot = name.lastIndexOf(".");
+    if (dot > 0 && name.slice(dot + 1).toLowerCase() !== ext) throw collectionError("SOURCE_CHANGED", "강의 자료 파일 형식이 자료 정보와 달라 받지 않았습니다.");
+    return url.href;
   }
 
   async #send(url: string, init: RequestInit): Promise<Response> {
@@ -132,6 +159,43 @@ export class LearningXClient {
       throw collectionError("SOURCE_CHANGED", "강의 자료 응답을 읽지 못했습니다.");
     }
   }
+}
+
+/** Reads at most `limit` bytes as UTF-8; undefined when longer or unreadable. */
+async function boundedText(body: ReadableStream<Uint8Array>, limit: number): Promise<string | undefined> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return undefined;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return undefined;
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * The `content_download_uri` of a Commons viewer's playing info
+ * (`content.php`), XML entities decoded; undefined when absent or ambiguous.
+ */
+export function viewerDownloadLink(xml: string): string | undefined {
+  const found = [...xml.matchAll(/<content_download_uri>([\s\S]*?)<\/content_download_uri>/g)];
+  if (found.length !== 1) return undefined;
+  let text = found[0]![1]!.trim();
+  const cdata = /^<!\[CDATA\[([\s\S]*)\]\]>$/.exec(text);
+  if (cdata) text = cdata[1]!.trim();
+  else if (text.includes("<")) return undefined;
+  else text = text.replace(/&(amp|lt|gt|quot|apos);/g, (_, e: string) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" })[e]!);
+  return text === "" ? undefined : text;
 }
 
 export function validPayload(bytes: Uint8Array, extension: string): boolean {

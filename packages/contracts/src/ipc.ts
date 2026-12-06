@@ -113,6 +113,8 @@ export const IpcChannels = {
   "app.setPreferences": { request: z.object({ language: PreferredLanguage.optional(), automation: AutomationSettings.partial().optional(), theme: ThemePreference.optional() }), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
   /** WBS-083: automatic steps waiting, running and recently finished. */
   "automation.status": { request: z.object({}), response: z.object({ running: z.string().optional(), waiting: z.number().int().nonnegative(), recent: z.array(z.object({ title: z.string(), at: z.string(), ok: z.boolean(), message: z.string().optional() })) }) },
+  /** WBS-126: correction then 정리본 for the lectures the student picked (one week's originals); what each still needs. */
+  "automation.lectures": { request: z.object({ courseId: Id, assetIds: z.array(Id).min(1).max(200) }), response: z.object({ queued: z.number().int().nonnegative(), done: z.number().int().nonnegative(), untranscribed: z.number().int().nonnegative() }) },
   /** WBS-083: review/preview notes per course week, made automatically or on request. */
   "study.list": { request: z.object({ courseId: Id }), response: z.object({ notes: z.array(z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() })) }) },
   "study.make": { request: z.object({ courseId: Id, weekId: Id, kind: z.enum(["review", "preview"]) }), response: z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() }) },

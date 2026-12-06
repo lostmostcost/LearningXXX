@@ -518,6 +518,9 @@ button.week-task-open{cursor:pointer;}button.week-task-open:hover strong{text-de
 /* WBS-112: week-scoped originals live only in the recording/transcript page. */
 .media-week-browser{display:grid;grid-template-columns:minmax(130px,.65fr) minmax(0,1.5fr);gap:10px 12px;}
 .media-week-count{grid-column:1/-1;margin:0 0 6px;font-size:11px;}
+.media-week-batch{grid-column:1/-1;justify-self:start;margin:0 0 8px;}
+button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font-size:13px;}
+.media-week-batch button{margin-left:6px;}
 @container(max-width:680px){.media-week-browser{grid-template-columns:minmax(0,1fr);}}
 
 /* WBS-119: dashboard one-touch catch-up */

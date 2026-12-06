@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_AUTOMATION, type AutomationSettings, type CourseMeeting } from "@learningxxx/contracts";
-import { AutomationService, untilMeeting, type AutomationOptions } from "../src/automation.ts";
+import { AutomationService, lecturePlan, untilMeeting, type AutomationOptions } from "../src/automation.ts";
 
 const C = "11111111-1111-4111-8111-111111111111", A = "22222222-2222-4222-8222-222222222222", T = "33333333-3333-4333-8333-333333333333", W = "44444444-4444-4444-8444-444444444444";
 
@@ -73,5 +73,36 @@ describe("automation", () => {
     const far = setup({ preview: true }, { preview: { courses: async () => [{ id: C, title: "과목" }], meetings: async () => [meeting], currentWeek: async () => W, has: async () => false, make: async () => { far.calls.push("preview"); } } }, new Date("2026-11-01T15:00:00Z"));
     await far.auto.tick(); await far.auto.idle();
     assert.deepEqual(far.calls, [], "10.5 hours before: not yet");
+  });
+
+  // WBS-126: the student's request for one week's lectures.
+  it("corrects then makes the 정리본 from the corrected version on request, whatever the settings", async () => {
+    const { auto, calls } = setup({});
+    assert.equal(auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: true }), true);
+    assert.equal(auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: true }), false);
+    await auto.idle();
+    assert.deepEqual(calls, [`correct:${T}`, "readable:corrected"]);
+    assert.deepEqual(auto.status().recent.map((r) => r.title), ["정리본 · 1강", "교정 · 1강"]);
+  });
+
+  it("skips the 정리본 when the correction failed, so an earlier note is not replaced", async () => {
+    const { auto, calls } = setup({}, { correct: async () => { throw Object.assign(new Error("x"), { appError: { message: "한도" } }); } });
+    auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: true });
+    await auto.idle();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(auto.status().recent.map((r) => [r.ok, r.message]), [[false, "교정이 끝나지 않아 정리본을 건너뛰었습니다."], [false, "한도"]]);
+  });
+
+  it("plans only what a lecture still needs", () => {
+    const engine = (name: string) => ({ name, version: "1" });
+    const auto = { id: T, createdAt: "2026-11-02T00:00:00Z", engine: engine("qwen") };
+    const fixed = { id: A, createdAt: "2026-11-03T00:00:00Z", engine: engine("fix") };
+    const manual = { id: W, createdAt: "2026-11-04T00:00:00Z", engine: engine("manual") };
+    assert.equal(lecturePlan([], false, "fix"), undefined);
+    assert.deepEqual(lecturePlan([auto], false, "fix"), { transcriptId: T, correct: true, readable: true });
+    assert.deepEqual(lecturePlan([auto], true, "fix"), { transcriptId: T, correct: true, readable: true });
+    assert.deepEqual(lecturePlan([auto, fixed], false, "fix"), { transcriptId: A, correct: false, readable: true });
+    assert.equal(lecturePlan([auto, fixed], true, "fix"), undefined);
+    assert.deepEqual(lecturePlan([fixed, manual, auto], false, "fix"), { transcriptId: W, correct: false, readable: true });
   });
 });

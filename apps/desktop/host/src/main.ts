@@ -48,6 +48,7 @@ import { pdfPageTexts } from "./pdf-text.ts";
 import { PdfTranslationService, pdfTranslatePrompt } from "./pdf-translate.ts";
 import { correctionPrompt, createClaudeTextRunner, createReadableRunner, mentionsPrompt, parseMentions, parseTranslation, translatePrompt } from "./readable-note.ts";
 import { AutomationService } from "./automation.ts";
+import { CatchUpService } from "./catch-up.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { Timetable } from "./timetable.ts";
 import { Submissions } from "./submissions.ts";
@@ -197,6 +198,8 @@ app.whenReady().then(async () => {
   preferences.onChange((value) => { nativeTheme.themeSource = value.theme; });
   // WBS-083: the automatic steps; created once everything they use exists.
   let automation: AutomationService | undefined;
+  // WBS-119: the dashboard's one-touch catch-up (LMS view records, lecture downloads, transcription).
+  let catchUp: CatchUpService | undefined;
   // WBS-088: the student's own files, added to the served course material (declared before the library uses it).
   let externals: ExternalMaterials | undefined;
   const library = new LibraryService({
@@ -682,7 +685,7 @@ app.whenReady().then(async () => {
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
-    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); assignments.stopAll();
+    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void catchUp?.stop(); assignments.stopAll();
     const artifactStop = artifacts.stopAll(), runtimeStop = artifactRuntime.stop();
     void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
       await Promise.allSettled([artifactStop, runtimeStop]);
@@ -708,6 +711,19 @@ app.whenReady().then(async () => {
     openItemPage: (page) => openLmsItemPage(page, (contents) => credentials.signInAgain((id, pw) => pageSchoolLogin(schoolDeps(), windowSignInPage(contents), id, pw))),
     openWatchWindow: (page) => openLmsWatchWindow(page, (contents) => credentials.signInAgain((id, pw) => pageSchoolLogin(schoolDeps(), windowSignInPage(contents), id, pw))),
     onWatchClosed: (courseId, moduleItemId) => { for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "learning.watchClosed", courseId, moduleItemId }); },
+  });
+  catchUp = new CatchUpService({
+    accountKey: () => library.accountKey(), courses: () => library.courses(),
+    status: (courseId, refresh) => learning.status(courseId, refresh),
+    recordView: (courseId, moduleItemId) => learning.recordView(courseId, moduleItemId),
+    videos: (courseId) => media.videos(courseId),
+    media: async (courseId) => { await media.recover(); return media.list(courseId); },
+    download: (courseId, sourceId) => media.download(courseId, sourceId),
+    waitDownload: (downloadId) => media.waitDownload(downloadId),
+    cancelDownload: (courseId, downloadId) => media.cancelDownload(courseId, downloadId),
+    retryTranscription: (courseId, jobId) => media.retry(courseId, jobId),
+    transcriptionPaused: () => media.transcriptionPaused(),
+    resumeTranscription: () => media.resumeTranscription(),
   });
   // WBS-055 check: reads every course's learning status once and writes counts (no titles) to a file.
   const learningDump = process.argv.find((arg) => arg.startsWith("--learning-status-dump="))?.split("=")[1];
@@ -757,6 +773,11 @@ app.whenReady().then(async () => {
     "timetable.set": ({ courseId, meetings }) => timetable.set(courseId, meetings),
     // WBS-083: automatic steps and study notes.
     "automation.status": async () => automation!.status(),
+    // WBS-119: one touch on the dashboard.
+    "catchup.plan": ({ skip }) => catchUp!.plan(skip),
+    "catchup.start": async ({ planId }) => catchUp!.start(planId),
+    "catchup.status": async () => catchUp!.status(),
+    "catchup.cancel": () => catchUp!.cancel(),
     "study.list": async ({ courseId }) => ({ notes: await study.list(courseId) }),
     "study.make": ({ courseId, weekId, kind }) => study.make(courseId, weekId, kind),
     // WBS-086: memos per course week.

@@ -123,6 +123,7 @@ describe("producer → consumer round trip", () => {
       "library.manifest": { courseId: sid },
       "library.courses": {},
       "learning.status": { courseId: sid, refresh: true },
+      "catchup.plan": { skip: [`${sid}:101`] }, "catchup.start": { planId: sid }, "catchup.status": {}, "catchup.cancel": {},
       "learning.recordView": { courseId: sid, moduleItemId: "501" },
       "learning.watch": { courseId: sid, moduleItemId: "502" },
       "learning.openQuiz": { courseId: sid, quizId: "77" },

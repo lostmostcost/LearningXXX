@@ -173,3 +173,41 @@ export const CatchUpState = z.object({
   transcriptionPaused: z.boolean(),
 });
 export type CatchUpState = z.infer<typeof CatchUpState>;
+
+/**
+ * WBS-121: online lectures the student watches one after another in the LMS's
+ * own player window. The app presses the player's own play and speed buttons
+ * only while the student is in front of the screen (window visible, screen not
+ * locked, recent input) and moves to the next lecture when one ends. The
+ * player reports progress to the LMS as always; the app sends nothing itself,
+ * never seeks, skips or plays in a hidden window.
+ */
+export const WATCH_RATES = [1, 1.25, 1.5, 2] as const;
+export const WatchRate = z.union([z.literal(1), z.literal(1.25), z.literal(1.5), z.literal(2)]);
+export type WatchRate = z.infer<typeof WatchRate>;
+export const WatchStep = z.object({
+  courseId: Id,
+  courseTitle: z.string().max(300),
+  title: z.string().max(300),
+  /** The LMS module item of the lecture. */
+  ref: z.string().min(1).max(200),
+  state: z.enum(["waiting", "running", "done", "failed", "skipped"]),
+  message: z.string().max(300).optional(),
+});
+export type WatchStep = z.infer<typeof WatchStep>;
+export const WatchPlan = z.object({
+  planId: Id,
+  steps: z.array(WatchStep),
+  problems: z.array(z.object({ courseTitle: z.string().max(300), message: z.string().max(300) })),
+});
+export type WatchPlan = z.infer<typeof WatchPlan>;
+export const WatchState = z.object({
+  phase: z.enum(["idle", "running", "done", "cancelled", "stopped"]),
+  steps: z.array(WatchStep),
+  rate: WatchRate.optional(),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+  /** Why the run ended early (window closed, another lecture opened, account change). */
+  message: z.string().max(300).optional(),
+});
+export type WatchState = z.infer<typeof WatchState>;

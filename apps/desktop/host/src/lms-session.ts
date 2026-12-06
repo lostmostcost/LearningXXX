@@ -254,6 +254,11 @@ export function openLmsItemPage(
 
 let watching: { window: BrowserWindow; closed: Promise<void> } | undefined;
 
+/** WBS-121: the LMS watch window while it is open, for the lecture queue that follows it. */
+export function watchWindow(): BrowserWindow | undefined {
+  return watching && !watching.window.isDestroyed() ? watching.window : undefined;
+}
+
 /**
  * CR-054 / WBS-057: the lecture's LMS page in a window the user sees, in the
  * sign-in session, so the user really watches it in the official player and

@@ -4,7 +4,7 @@ import { RunChanges } from "./files.ts";
 import { Id, SchemaVersion, UtcTimestamp } from "./common.ts";
 import { AppError } from "./errors.ts";
 import { RunEvent } from "./events.ts";
-import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo } from "./learning.ts";
+import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo, WatchPlan, WatchRate, WatchState } from "./learning.ts";
 import { AutomationSettings, ImportedDocKind, LectureMention, LectureSourceId, PdfTranslationSkip, PreferredLanguage, MentionCandidate, MAX_CORRECTION_SEGMENTS, MAX_SEGMENT_TEXT, MediaAsset, Recording, Transcript, TranscriptionJob } from "./media.ts";
 import { ModifyJob } from "./modify.ts";
 import { CollectionManifest, Course, SyncRun } from "./lms.ts";
@@ -170,6 +170,16 @@ export const IpcChannels = {
   "catchup.status": { request: z.object({}), response: CatchUpState },
   /** Stops after the current step; transcriptions already queued keep their place in the queue. */
   "catchup.cancel": { request: z.object({}), response: CatchUpState },
+  /**
+   * WBS-121: the open online lectures not yet completed in the LMS, across every
+   * course of the account, read fresh; `skip` as for catchup.plan. Changes nothing.
+   */
+  "watchlist.plan": { request: z.object({ skip: z.array(z.string().max(600)).max(2000).optional() }), response: WatchPlan },
+  /** Plays the confirmed lectures one after another in the LMS player window, at most at `rate`. */
+  "watchlist.start": { request: z.object({ planId: Id, rate: WatchRate }), response: WatchState },
+  "watchlist.status": { request: z.object({}), response: WatchState },
+  /** Stops moving on; the lecture playing now is left as it is in its window. */
+  "watchlist.stop": { request: z.object({}), response: WatchState },
   /**
    * CR-054 / WBS-056: the user opened this LMS material (PDF) in the app; let
    * the LMS's own viewer record the view. Answers with the status read again.

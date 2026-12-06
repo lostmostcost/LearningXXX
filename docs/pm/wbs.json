@@ -3796,6 +3796,57 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-120.md"
       ]
+    },
+    {
+      "id": "WBS-121",
+      "title": "대시보드에서 학습 안 끝난 온라인 강의를 학생이 있을 때만 LMS 공식 플레이어로 차례로 이어 보기",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-057",
+        "WBS-119"
+      ],
+      "areas": [
+        "host",
+        "ui",
+        "shared"
+      ],
+      "paths": [
+        "packages/contracts/src/learning.ts",
+        "packages/contracts/src/ipc.ts",
+        "packages/contracts/test/contracts.test.ts",
+        "apps/desktop/host/src/watch-queue.ts",
+        "apps/desktop/host/src/lms-player.ts",
+        "apps/desktop/host/src/lms-session.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/src/preload.cjs",
+        "apps/desktop/host/test/watch-queue.test.ts",
+        "apps/desktop/host/scripts/app-control-smoke.mjs",
+        "apps/desktop/ui/src/WatchQueuePanel.tsx",
+        "apps/desktop/ui/src/CatchUpCard.tsx",
+        "apps/desktop/ui/src/catch-up.ts",
+        "apps/desktop/ui/src/fake-host.ts",
+        "apps/desktop/ui/src/styles.css",
+        "apps/desktop/ui/test/catch-up.test.ts",
+        "docs/specs/PRD-001.md",
+        "docs/specs/SPEC-003.md",
+        "docs/specs/SPEC-007.md",
+        "docs/pm/decision-log.md",
+        "docs/pm/reviews/WBS-121.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "acceptance": "대시보드 '밀린 학습 한 번에 처리' 카드의 '온라인 강의 이어 보기'에서 배속(1·1.25·1.5·2, 플레이어가 제공하는 범위)을 고르고 '이어 보기'를 누르면 열린·미완료·대시보드에서 빼지 않은 LMS 온라인 강의 목록과 진행 규칙을 확인 창에 보인다. 확인하면 보이는 LMS 시청 창(WBS-057)에서 한 강의씩 열고, 학생이 있을 때(창 보임·화면 잠금 아님·최근 5분 안 입력)만 플레이어 자체 재생·배속 버튼을 누른다. 창이 가려지거나 화면이 잠기거나 30분 넘게 입력이 없으면 일시 정지하고, 학생이 멈춘 강의는 다시 재생하지 않으며, 플레이어 안내 창에는 답하지 않는다. 끝나면 LMS 상태를 다시 읽어 완료 여부를 표시하고 다음 강의로 간다. 창을 닫거나 다른 페이지를 열거나 계정이 바뀌면 멈춘다. 앱은 건너뛰기·탐색·진도 보고·숨은 창 재생을 하지 않는다.",
+      "status": "In Progress",
+      "branch": "feat/WBS-121-lecture-watch-queue",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06 \"온라인 강의를 하나씩 차례대로 최대 두 배속으로 LMS 안에서 재생하여 학습을 완료하는 기능\" → 학생이 없을 때 대신 재생해 출석을 채우는 방식은 하지 않기로 하고 \"학생이 있을때만 자동으로 차례로 이어가서 진행\"으로 확정). CR-054/WBS-057의 '앱은 재생하지 않음'을 학생이 화면 앞에 있을 때 플레이어 자체 버튼을 누르는 것까지로 넓힘. 시청 없는 출석 기록·진도 조작·배속 우회는 계속 금지.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-121.md"
+      ]
     }
   ],
   "qaPolicy": {

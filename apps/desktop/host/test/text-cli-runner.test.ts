@@ -54,3 +54,15 @@ test('cancellation during scratch preparation reaches the CLI runner and cleans 
   await assert.rejects(result); assert.equal(receivedAbort, true);
   assert.deepEqual(readdirSync(join(root, 'runs')), []);
 });
+
+test('WBS-127: text jobs ask for Sonnet, not the CLI default that --safe-mode falls back to', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'host-text-model-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let model: string | undefined;
+  const run = createClaudeTextRunner(async (request) => {
+    model = request.model;
+    return { ok: false, error: { code: 'RUN_INTERRUPTED', message: 'stop', retryable: true } };
+  }, join(root, 'runs'));
+  await assert.rejects(run({ prompt: 'synthetic', what: 'test', signal: new AbortController().signal }));
+  assert.equal(model, 'sonnet');
+});

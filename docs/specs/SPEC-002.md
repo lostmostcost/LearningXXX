@@ -62,7 +62,7 @@ CR: https://app.notion.com/p/40dbd7ec20cd81fd998de3d67036be2a · WBS-052.
 ## CR-113 · 텍스트 작업의 자동 호환성 검사 (2026-11-10)
 정리본·문장 번역/교정·JSON 추출 등 host가 입력 텍스트를 준비하는 작업은 내부 text 프로필로 실행한다. 과거 structured independent/app_modify의 버전 목록·고정 플래그·G0 증거는 유지하고 이 프로필의 성공으로 legacy 실행을 허용하지 않는다. 일반 SDK/native 채팅의 CR-050/051 환경·권한 정책과 기록도 변경하지 않는다. 공유 IPC/session schema에는 새 모드를 추가하지 않는다.
 
-text는 새 UUID 작업 폴더와 단발 세션을 쓰며 공식 CLI 구독 로그인/API·provider 환경 거부를 매 실행 확인한다. restricted/safe-mode/strict MCP/슬래시 비활성화와 **도구 없음**, 세션 비저장·한 턴·명시 text system prompt를 적용한다. 추가 디렉터리·파일 첨부·resume·다른 mode는 거부한다. 실제 init의 버전·명시적인 도구/MCP 배열·구독 경로·권한 모드·session ID와 스트림을 검사한다. 도구 요청은 즉시 중단한다. 읽기/쓰기 작업은 host의 기존 검증 경로가 담당하며 CLI에 파일 도구를 주지 않는다.
+text는 새 UUID 작업 폴더와 단발 세션을 쓰며 공식 CLI 구독 로그인/API·provider 환경 거부를 매 실행 확인한다. restricted/safe-mode/strict MCP/슬래시 비활성화와 **도구 없음**, 세션 비저장·한 턴·명시 text system prompt를 적용한다. 추가 디렉터리·파일 첨부·resume·다른 mode는 거부한다. 실제 init의 버전·명시적인 도구/MCP 배열·구독 경로·권한 모드·session ID와 스트림을 검사한다. 도구 요청은 즉시 중단한다. 읽기/쓰기 작업은 host의 기존 검증 경로가 담당하며 CLI에 파일 도구를 주지 않는다. text 실행은 모델을 `--model sonnet`으로 지정한다. safe-mode는 학생의 기본 모델 설정도 읽지 않아, 지정하지 않으면 CLI 기본(가장 큰 모델)으로 실행되어 구독 사용량을 빨리 쓰기 때문이다. Sonnet은 모든 구독 요금제에서 쓸 수 있다(WBS-127).
 
 버전 번호만으로 차단하지 않는다. 해당 text 작업 최초 요청 때 실제 실행 파일의 realpath/내용 해시/버전/플랫폼과 검사 정책에 결합한 자동 검사를 한다. --help는 실행 가능 여부의 보조 정보이며 지원 옵션의 완전한 목록으로 취급하지 않는다. 합성 요청에서 실제 인자·init·정상 완료를 확인하고 부모/현재 폴더 CLAUDE.md canary와 hook/MCP 실행 표식에 대해 자동 유입/실행이 관측되지 않아야 한다. 사용자 전역 설정/메모리는 수정하거나 canary를 심지 않는다. 이 검사는 CLI 기능 및 자동 문맥 유입 방지의 관측 근거이며 악의적인 실행 파일에 대한 OS 격리 보증이나 전체 legacy G0 검증을 대신하지 않는다.
 

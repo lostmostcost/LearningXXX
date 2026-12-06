@@ -4033,6 +4033,38 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-126.md"
       ]
+    },
+    {
+      "id": "WBS-127",
+      "title": "텍스트 작업(교정·정리본·번역·노트)을 Sonnet으로 실행",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-069",
+        "WBS-126"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/readable-note.ts",
+        "apps/desktop/host/test/text-cli-runner.test.ts",
+        "docs/specs/SPEC-002.md",
+        "docs/pm/reviews/WBS-127.md"
+      ],
+      "spec": "SPEC-002",
+      "requirements": [
+        "REQ-003",
+        "REQ-004"
+      ],
+      "acceptance": "앱의 텍스트 전용 Claude 실행(자동 교정·정리본·번역·과제 안내 찾기·복습/예습 노트·PDF 번역)이 --model sonnet으로 실행되고, 실제 CLI init 모델이 Sonnet이다. text 프로필의 다른 검사(도구 없음·dontAsk·구독 로그인)는 그대로다.",
+      "status": "Done",
+      "branch": "fix/WBS-127-text-jobs-sonnet",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 질문(2026-12-07) '작업에 무슨 모델 쓰길래 사용량이 이렇게 빨리 늘어' → 확인 결과 safe-mode 때문에 Opus 5.5로 실행 중. 소유자 결정 'Pause, use Sonnet'. 고정값으로 두고 설정 항목은 만들지 않음(필요하면 후속).",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-127.md"
+      ]
     }
   ],
   "qaPolicy": {

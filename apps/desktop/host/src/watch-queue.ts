@@ -70,6 +70,8 @@ export interface WatchQueueOptions {
     progress: () => Promise<LmsProgress | undefined>;
   };
   presence: () => Promise<Presence>;
+  /** WBS-124: closes the player window (after the last lecture the LMS counts as completed). */
+  closeWindow?: () => void;
   now?: () => Date;
   tickMs?: number;
   /** Time a lecture page is given to show its player. */
@@ -201,6 +203,9 @@ export class WatchQueueService {
         await this.#lecture(step, account, rate, signal);
       }
       this.#finish("done");
+      // WBS-124: the last lecture is completed and still shown: nothing is left to watch in the window.
+      const last = this.#state.steps.at(-1);
+      if (last?.state === "done" && this.#o.shownItem() === last.ref) this.#o.closeWindow?.();
     } catch (error) {
       if (error instanceof Stop) this.#finish(error.phase, error.message === "중지했습니다." ? undefined : error.message);
       else this.#finish("stopped", messageOf(error));

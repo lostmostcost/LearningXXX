@@ -105,4 +105,54 @@ describe("automation", () => {
     assert.equal(lecturePlan([auto, fixed], true, "fix"), undefined);
     assert.deepEqual(lecturePlan([fixed, manual, auto], false, "fix"), { transcriptId: W, correct: false, readable: true });
   });
+
+  // WBS-128: a usage limit holds the queue and retries the same step; nothing is dropped.
+  it("waits out a usage limit and goes on from the same step", async () => {
+    let tries = 0; const waits: number[] = [];
+    const limit = () => Object.assign(new Error("limit"), { appError: { code: "USAGE_LIMIT", message: "한도", retryAfter: "2026-11-02T00:30:00Z" } });
+    const { auto, calls } = setup({}, {
+      correct: async ({ transcriptId }) => { if (++tries === 1) throw limit(); calls.push(`correct:${transcriptId}`); return { transcriptId: "corrected" }; },
+      sleep: async (ms) => { waits.push(ms); },
+    });
+    auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: true });
+    auto.request({ courseId: C, assetId: W, transcriptId: W, title: "2강", correct: false, readable: true });
+    await auto.idle();
+    assert.deepEqual(calls, [`correct:${T}`, "readable:corrected", `readable:${W}`]);
+    assert.deepEqual(waits, [31 * 60_000], "until the stated reset plus a minute");
+    assert.ok(auto.status().recent.every((r) => r.ok), "a limit is not a failure");
+    assert.match(auto.status().recent.at(-1)!.title, /^Claude 사용량 한도 · 교정 · 1강/);
+  });
+
+  it("waits 15 minutes without a stated reset, and starts no second loop meanwhile", async () => {
+    let release!: () => void; const waits: number[] = []; let tries = 0;
+    const { auto, calls } = setup({}, {
+      correct: async () => { if (++tries === 1) throw Object.assign(new Error("x"), { appError: { code: "USAGE_LIMIT" } }); calls.push("correct"); return { transcriptId: "c" }; },
+      sleep: (ms) => { waits.push(ms); return new Promise<void>((r) => { release = r; }); },
+    });
+    auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: false });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(auto.status().running, "Claude 사용량 한도가 풀리기를 기다리는 중");
+    auto.request({ courseId: C, assetId: W, transcriptId: W, title: "2강", correct: false, readable: true });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(calls, [], "nothing runs while the limit holds");
+    release();
+    await auto.idle();
+    assert.deepEqual(waits, [15 * 60_000]);
+    assert.deepEqual(calls, ["correct", `readable:${W}`]);
+  });
+
+  it("stop during a limit wait ends it and drops what waits", async () => {
+    const { auto, calls } = setup({}, {
+      correct: async () => { throw Object.assign(new Error("x"), { appError: { code: "USAGE_LIMIT" } }); },
+      sleep: (_ms, signal) => new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true })),
+    });
+    auto.request({ courseId: C, assetId: A, transcriptId: T, title: "1강", correct: true, readable: true });
+    await new Promise((r) => setTimeout(r, 0));
+    auto.stop();
+    await auto.idle();
+    assert.deepEqual(calls, []);
+    assert.equal(auto.status().waiting, 0);
+    assert.equal(auto.status().running, undefined);
+  });
 });
+

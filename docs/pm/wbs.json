@@ -4065,6 +4065,47 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-127.md"
       ]
+    },
+    {
+      "id": "WBS-128",
+      "title": "자동 작업이 사용량 한도에서 멈추지 않고 기다렸다 이어 하기, 텍스트 작업 effort medium",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-083",
+        "WBS-126",
+        "WBS-127"
+      ],
+      "areas": [
+        "host",
+        "ui",
+        "cli-adapter"
+      ],
+      "paths": [
+        "apps/desktop/host/src/automation.ts",
+        "apps/desktop/host/test/automation.test.ts",
+        "apps/desktop/host/src/readable-note.ts",
+        "apps/desktop/ui/src/AutomationSettings.tsx",
+        "packages/cli-adapter/src/policy.ts",
+        "packages/cli-adapter/src/run.ts",
+        "packages/cli-adapter/test/policy-app-modify.test.ts",
+        "docs/specs/SPEC-002.md",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/reviews/WBS-128.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-003",
+        "REQ-004"
+      ],
+      "acceptance": "자동 작업 단계가 USAGE_LIMIT로 끝나면 실패로 기록하지 않고 같은 단계를 대기열 맨 앞에 되돌린 뒤 retryAfter+1분(없으면 15분) 기다렸다 이어서 실행한다. 기다리는 동안 다른 단계도 실행되지 않고 두 번째 실행 루프가 생기지 않는다. 앱 종료(stop)는 기다림을 끝낸다. 교정이 한도에 걸려도 그 강의의 정리본은 건너뛰지 않고 교정 뒤에 만든다. 텍스트 작업은 --effort medium으로 실행된다.",
+      "status": "Done",
+      "branch": "fix/WBS-128-limit-wait-effort",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-07): '사용량 초기화시 이어서 진행시켜. effort가 high 이상인지 확인하고 중간으로 실행. 절대 작업 중단하지 말고 현재 대기열의 교정과 정리는 끝까지 진행'. 9~14주차 실행이 한도에 두 번 걸려 남은 단계가 모두 즉시 실패로 비워졌다.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-128.md"
+      ]
     }
   ],
   "qaPolicy": {

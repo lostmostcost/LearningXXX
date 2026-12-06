@@ -65,6 +65,8 @@ export function readablePrompt(title: string, text: string): string {
  * every subscription plan and is enough for these jobs.
  */
 export const TEXT_MODEL = "sonnet";
+/** WBS-128: medium effort for the same jobs (owner, 2026-12-07). */
+export const TEXT_EFFORT = "medium";
 
 export function createClaudeTextRunner(startCli: StartCli, root: string, newId: () => string = randomUUID) {
   return async ({ prompt, what, signal }: { prompt: string; what: string; signal: AbortSignal }): Promise<string> => {
@@ -78,7 +80,7 @@ export function createClaudeTextRunner(startCli: StartCli, root: string, newId: 
     if (signal.aborted) stop(); // Cancellation may have arrived while mkdir was pending.
     const timer = setTimeout(stop, TIME_LIMIT_MS);
     try {
-      const outcome = await startCli({ runId: newId(), appSessionId: id, mode: "independent", profile: 'text', model: TEXT_MODEL, cliSessionId: newId(), resume: false, workspacePath: workspace, prompt }, abort.signal);
+      const outcome = await startCli({ runId: newId(), appSessionId: id, mode: "independent", profile: 'text', model: TEXT_MODEL, effort: TEXT_EFFORT, cliSessionId: newId(), resume: false, workspacePath: workspace, prompt }, abort.signal);
       if (!outcome.ok) throw Object.assign(new Error(outcome.error.message), { appError: outcome.error });
       let answer = "";
       for await (const event of outcome.events) {

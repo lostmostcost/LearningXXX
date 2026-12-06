@@ -14,6 +14,12 @@ export const COURSE_MD_EVERY_MS = 30 * 60_000;
 /** A preview note is made this long before class at most. */
 export const PREVIEW_AHEAD_MS = 3 * 60 * 60_000;
 const RECENT = 20;
+/** WBS-128: wait this long after a usage limit when the CLI gave no reset time. */
+export const LIMIT_WAIT_MS = 15 * 60_000;
+/** A little after the stated reset, so the first retry does not hit the limit again. */
+const LIMIT_MARGIN_MS = 60_000;
+
+function errorCode(error: unknown): string | undefined { return (error as { appError?: { code?: string } }).appError?.code; }
 const DAYS = ["일", "월", "화", "수", "목", "금", "토"] as const;
 
 /** Milliseconds until the next start of this weekly meeting (Seoul time), from `now`. */
@@ -56,6 +62,8 @@ export interface AutomationOptions {
     make: (input: { courseId: string; weekId: string; signal: AbortSignal }) => Promise<unknown>;
   };
   now?: () => Date;
+  /** Waits; resolves early when the signal aborts (tests replace it). */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }
 
 interface Task { key: string; title: string; run: (signal: AbortSignal) => Promise<void> }
@@ -68,13 +76,15 @@ export class AutomationService {
   readonly #recent: AutomationStatus["recent"] = [];
   readonly #courseMdAt = new Map<string, number>();
   readonly #courseMdLater = new Map<string, ReturnType<typeof setTimeout>>();
+  /** WBS-128: the queue holds, nothing failed, until the subscription limit resets. */
+  #limit: AbortController | undefined;
   #idle: Promise<void> = Promise.resolve();
   constructor(options: AutomationOptions) { this.#o = options; }
 
   #now(): Date { return this.#o.now?.() ?? new Date(); }
 
   status(): AutomationStatus {
-    return { ...(this.#running ? { running: this.#running.task.title } : {}), waiting: this.#queue.length, recent: [...this.#recent] };
+    return { ...(this.#running ? { running: this.#running.task.title } : this.#limit ? { running: "Claude 사용량 한도가 풀리기를 기다리는 중" } : {}), waiting: this.#queue.length, recent: [...this.#recent] };
   }
 
   /** Resolves when nothing is waiting or running (tests). */
@@ -83,19 +93,34 @@ export class AutomationService {
   #add(task: Task): void {
     if (this.#queue.some((t) => t.key === task.key) || this.#running?.task.key === task.key) return;
     this.#queue.push(task);
-    if (!this.#running) this.#idle = this.#drain();
+    // The loop is alive while a step runs or while it waits out a usage limit.
+    if (!this.#running && !this.#limit) this.#idle = this.#drain();
   }
 
   async #drain(): Promise<void> {
     for (let task = this.#queue.shift(); task; task = this.#queue.shift()) {
       const abort = new AbortController();
       this.#running = { task, abort };
+      let limited: string | undefined;
       try {
         await task.run(abort.signal);
         this.#record(task.title, true);
       } catch (error) {
-        this.#record(task.title, false, (error as { appError?: { message?: string } }).appError?.message ?? "실패했습니다.");
+        if (errorCode(error) === "USAGE_LIMIT" && !abort.signal.aborted) limited = (error as { appError?: { retryAfter?: string } }).appError?.retryAfter ?? "";
+        else this.#record(task.title, false, (error as { appError?: { message?: string } }).appError?.message ?? "실패했습니다.");
       } finally { this.#running = undefined; }
+      if (limited === undefined) continue;
+      // WBS-128: the same step runs again after the reset; what waits keeps waiting.
+      this.#queue.unshift(task);
+      const at = Date.parse(limited);
+      const wait = Number.isFinite(at) ? Math.max(0, at - this.#now().getTime()) + LIMIT_MARGIN_MS : LIMIT_WAIT_MS;
+      const until = new Date(this.#now().getTime() + wait);
+      this.#record(`Claude 사용량 한도 · ${task.title}`, true, `한도가 풀리면(${until.toISOString().replace(/\.\d{3}Z$/, "Z")} 무렵) 이 단계부터 이어서 합니다. 대기 ${this.#queue.length}개는 그대로입니다.`);
+      const hold = new AbortController();
+      this.#limit = hold;
+      await (this.#o.sleep ?? sleep)(wait, hold.signal);
+      this.#limit = undefined;
+      if (hold.signal.aborted) return;
     }
   }
 
@@ -105,7 +130,7 @@ export class AutomationService {
   }
 
   /** Stops what is running and drops what waits (app quit, account change). */
-  stop(): void { this.#queue.length = 0; this.#running?.abort.abort(); for (const t of this.#courseMdLater.values()) clearTimeout(t); this.#courseMdLater.clear(); }
+  stop(): void { this.#queue.length = 0; this.#running?.abort.abort(); this.#limit?.abort(); for (const t of this.#courseMdLater.values()) clearTimeout(t); this.#courseMdLater.clear(); }
 
   /** After a lecture's transcription finished. */
   transcribed(input: { courseId: string; assetId: string; transcriptId: string; title: string }): void {
@@ -144,7 +169,7 @@ export class AutomationService {
       if (this.#queue.some((t) => t.key === key) || this.#running?.task.key === key) { settle(false); return false; }
       this.#add({ key, title: `교정 · ${input.title}`, run: async (signal) => {
         try { transcriptId = (await this.#o.correct({ courseId, assetId, transcriptId, signal })).transcriptId; settle(true); }
-        catch (error) { settle(false); throw error; }
+        catch (error) { if (errorCode(error) !== "USAGE_LIMIT" || signal.aborted) settle(false); throw error; }
       } });
       queued = true;
     }
@@ -186,4 +211,13 @@ export class AutomationService {
       this.#add({ key: `preview:${course.id}:${weekId}`, title: `예습 노트 · ${course.title}`, run: async (signal) => { await this.#o.preview.make({ courseId: course.id, weekId, signal }); } });
     }
   }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(done, ms);
+    function done() { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); }
+    signal.addEventListener("abort", done, { once: true });
+  });
 }

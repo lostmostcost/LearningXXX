@@ -14,6 +14,7 @@ import {
   buildArgs,
   childEnv,
   findForbiddenEnv,
+  type Effort,
   type Mode,
 } from "./policy.ts";
 
@@ -36,6 +37,7 @@ export interface RunRequest {
   contextFile?: string;
   prompt: string;
   model?: string;
+  effort?: Effort;
 }
 
 export interface RunOptions {

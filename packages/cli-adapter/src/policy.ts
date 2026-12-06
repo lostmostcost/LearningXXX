@@ -53,7 +53,11 @@ export interface ArgsInput {
   /** Course sessions only: the course brief, added to the system prompt. */
   contextFile?: string | undefined;
   model?: string | undefined;
+  /** WBS-128: reasoning effort; host text jobs ask for medium. */
+  effort?: Effort | undefined;
 }
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /**
  * Builds the argument array. The prompt is never an argument: it goes to
@@ -63,6 +67,7 @@ export interface ArgsInput {
 export function buildArgs(input: ArgsInput): string[] {
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (input.model) args.push("--model", input.model);
+  if (input.effort) args.push("--effort", input.effort);
   if (input.profile === 'text') {
     args.push(...TEXT_CLI_FLAGS);
   } else if (input.mode === "independent") {

@@ -57,7 +57,7 @@ export function AutomationSettings() {
     {note ? <p className="meta" role="status">{note}</p> : null}
     {!settings && note ? <button onClick={() => setReload(v => v + 1)}>다시 읽기</button> : null}
     {status && (status.running || status.waiting || status.recent.length) ? <details><summary>최근 자동 작업{status.running ? ` · 지금: ${status.running}` : ''}{status.waiting ? ` · 대기 ${status.waiting}` : ''}</summary>
-      <ul>{status.recent.map((r, i) => <li key={i} className="meta">{formatSeoul(r.at)} · {r.title} · {r.ok ? '완료' : `실패: ${r.message ?? ''}`}</li>)}</ul>
+      <ul>{status.recent.map((r, i) => <li key={i} className="meta">{formatSeoul(r.at)} · {r.title} · {r.ok ? r.message ?? '완료' : `실패: ${r.message ?? ''}`}</li>)}</ul>
     </details> : null}
     <ConfirmDialog open={confirmAi} title="AI 학습 보조를 켤까요?" approve="확인하고 켜기" busy={busy} onCancel={() => setConfirmAi(false)} onApprove={() => void save(profile(true))}>
       <p>교정·정리·과제 안내 추출·과목 요약·복습·예습을 자동화합니다. 전사나 자료가 갱신되면 <strong>Claude 구독 사용량</strong>이 발생합니다.</p>

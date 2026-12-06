@@ -3711,6 +3711,59 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-118.md"
       ]
+    },
+    {
+      "id": "WBS-119",
+      "title": "대시보드에서 밀린 자료 열람 기록·강의 영상 받기·전사를 한 번에 처리",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-055",
+        "WBS-056",
+        "WBS-063",
+        "WBS-084"
+      ],
+      "areas": [
+        "host",
+        "ui",
+        "shared"
+      ],
+      "paths": [
+        "packages/contracts/src/learning.ts",
+        "packages/contracts/src/ipc.ts",
+        "packages/contracts/test/contracts.test.ts",
+        "apps/desktop/host/src/catch-up.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/src/media-service.ts",
+        "apps/desktop/host/src/preload.cjs",
+        "apps/desktop/host/test/catch-up.test.ts",
+        "apps/desktop/host/scripts/app-control-smoke.mjs",
+        "apps/desktop/ui/src/CatchUpCard.tsx",
+        "apps/desktop/ui/src/catch-up.ts",
+        "apps/desktop/ui/src/StudyUI.tsx",
+        "apps/desktop/ui/src/fake-host.ts",
+        "apps/desktop/ui/src/styles.css",
+        "apps/desktop/ui/test/catch-up.test.ts",
+        "docs/specs/PRD-001.md",
+        "docs/specs/SPEC-003.md",
+        "docs/specs/SPEC-007.md",
+        "docs/pm/decision-log.md",
+        "docs/pm/reviews/WBS-119.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-005",
+        "REQ-009"
+      ],
+      "acceptance": "대시보드의 '한 번에 처리'를 누르면 모든 과목의 LMS 상태를 새로 읽어 (1) 열람 기록을 받는 미열람 자료, (2) 전사가 없는 온라인 강의(받기+전사, 이미 받았으면 전사만)를 목록으로 보여 준다. 대시보드에서 뺀 항목은 제외한다. 확인하면 host가 그 목록만 순서대로(열람 → 실패·중지된 전사 다시 → 영상 하나씩 받기 → 전사 완료까지 추적) 처리하고 진행/실패/건너뜀을 카드에 보인다. 학교 로그인·디스크 부족은 같은 종류의 나머지를 건너뛰고, 계정 변경·앱 종료는 중단, '중지'는 현재 받기를 취소한다. 강의 출석은 기록하지 않는다.",
+      "status": "Done",
+      "branch": "feat/WBS-119-dashboard-catch-up",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06 \"원터치로 대시보드에 쌓인 미열람 자료, 미전사 영상을 자동으로 전부 순차대로 열람으로 변경하고 영상 다운 및 전사\"). CR-054의 '앱에서 연 자료만 열람 기록' 규칙을 이 명시적 일괄 동작에 한해 소유자 지시로 대체(decision-log). 시청 없는 출석 기록은 여전히 하지 않음.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-119.md"
+      ]
     }
   ],
   "qaPolicy": {

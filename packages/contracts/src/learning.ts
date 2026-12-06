@@ -134,3 +134,42 @@ export const SyllabusSource = z.object({
 export type SyllabusSource = z.infer<typeof SyllabusSource>;
 export const CourseSyllabus = z.object({ sources: z.array(SyllabusSource), refreshedAt: z.string().optional() });
 export type CourseSyllabus = z.infer<typeof CourseSyllabus>;
+
+/**
+ * WBS-119: one touch on the dashboard catches up on what is stacked there —
+ * unviewed LMS materials get the LMS view record (owner decision 2026-12-06,
+ * replacing CR-054's "opened in the app only" for this explicit action), and
+ * online lectures without a transcript are downloaded one after another and
+ * transcribed on this Mac. Lecture attendance is never recorded.
+ */
+export const CatchUpStepKind = z.enum(["view", "download", "transcribe"]);
+export const CatchUpStep = z.object({
+  kind: CatchUpStepKind,
+  courseId: Id,
+  courseTitle: z.string().max(300),
+  title: z.string().max(300),
+  /** view: the LMS module item; download: the lecture source; transcribe: the downloaded original. */
+  ref: z.string().min(1).max(200),
+  state: z.enum(["waiting", "running", "done", "failed", "skipped"]),
+  message: z.string().max(300).optional(),
+});
+export type CatchUpStep = z.infer<typeof CatchUpStep>;
+export const CatchUpPlan = z.object({
+  planId: Id,
+  steps: z.array(CatchUpStep),
+  /** Transcription is paused on this Mac; starting the plan resumes it. */
+  transcriptionPaused: z.boolean(),
+  /** Courses whose LMS status or lecture list could not be read; the rest is still planned. */
+  problems: z.array(z.object({ courseTitle: z.string().max(300), message: z.string().max(300) })),
+});
+export type CatchUpPlan = z.infer<typeof CatchUpPlan>;
+export const CatchUpState = z.object({
+  phase: z.enum(["idle", "running", "done", "cancelled", "stopped"]),
+  steps: z.array(CatchUpStep),
+  startedAt: z.string().optional(),
+  finishedAt: z.string().optional(),
+  /** Why the run ended early (account change, app quitting). */
+  message: z.string().max(300).optional(),
+  transcriptionPaused: z.boolean(),
+});
+export type CatchUpState = z.infer<typeof CatchUpState>;

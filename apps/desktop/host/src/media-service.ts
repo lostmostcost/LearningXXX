@@ -650,6 +650,11 @@ export class MediaService {
     return { downloadId: item.id };
   }
 
+  /** WBS-119: resolves when this download has ended (any outcome); at once when none is running. */
+  waitDownload(downloadId: string): Promise<void> {
+    return this.#downloads.get(downloadId)?.done.catch(() => undefined) ?? Promise.resolve();
+  }
+
   async cancelDownload(courseId: string, downloadId: string) {
     const { p } = await this.#course(courseId);
     if (!p.catalog.downloads.some((d) => d.id === downloadId && d.courseId === courseId)) fail("NOT_FOUND", "다운로드를 찾지 못했습니다.");

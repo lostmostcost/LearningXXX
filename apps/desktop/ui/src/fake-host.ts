@@ -41,6 +41,9 @@ export function installFakeHost(courseTitle: string): void {
     chat.messages.push({ id: crypto.randomUUID(), role: 'assistant', text: '강의 자료를 함께 살펴볼게요.\n\n**조합 논리회로**는 현재 입력에 따라 출력이 결정되는 회로예요.\n\n- **AND**: 두 입력이 모두 1일 때\n- **OR**: 하나라도 1일 때\n- **NOT**: 입력을 반전\n\n| A | B | AND |\n|---|---|---|\n| 0 | 1 | 0 |\n| 1 | 1 | 1 |\n\n```verilog\nassign y = a & b;\n```\n\n다음으로 진리표를 같이 작성해볼까요?\n\n*합성 UI 예제 · 실제 Claude 응답이 아닙니다.*', tools: [{ id: 'fixture-tool', name: 'Read · synthetic.pdf', input: '{"file_path":"/tmp/synthetic.pdf"}' }] });
   };
   const fakeViewed = new Set<string>();
+  type FakeStep = { kind: string; courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
+  const fakeCatchUp: { plan?: { planId: string; steps: FakeStep[] } | undefined; state: { phase: string; steps: FakeStep[]; startedAt?: string; finishedAt?: string; transcriptionPaused: boolean }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [], transcriptionPaused: false } };
+  let fakeCatchUpDone = false;
   let fakeRec: { id: string; courseId: string; bytes: number } | undefined;
   const fakeCorrections: (typeof SAMPLE_TRANSCRIPT)[] = [];
   let fakeReadable = false;
@@ -177,6 +180,40 @@ export function installFakeHost(courseTitle: string): void {
       await new Promise((r) => setTimeout(r, 600));
       fakeViewed.add(String(p.moduleItemId));
       return handlers["learning.status"]!({ courseId: p.courseId });
+    },
+    // WBS-119: a synthetic one-touch catch-up; each step "finishes" a moment after the last.
+    "catchup.plan": async (p) => {
+      const skip = new Set((p.skip as string[] | undefined) ?? []);
+      const status = (await handlers["learning.status"]!({ courseId: FIXTURE_MANIFEST.course.id }) as { data: { status: { items: { kind: string; title: string; moduleItemId?: string; completed: boolean | null }[] } } }).data.status;
+      const base = { courseId: FIXTURE_MANIFEST.course.id, courseTitle: courseTitle, state: "waiting" };
+      const views = status.items.filter((i) => i.kind === "material" && i.completed === false && i.moduleItemId && !skip.has(`${FIXTURE_MANIFEST.course.id}:${i.moduleItemId}`)).map((i) => ({ ...base, kind: "view", title: i.title, ref: i.moduleItemId! }));
+      const lectures = fakeCatchUpDone ? [] : [{ sourceId: "synthetic01", title: "합성 1차시 강의" }, { sourceId: "synthetic02", title: "합성 2차시 강의" }].flatMap((v) => [{ ...base, kind: "download", title: v.title, ref: v.sourceId }, { ...base, kind: "transcribe", title: v.title, ref: v.sourceId }]);
+      fakeCatchUp.plan = { planId: crypto.randomUUID(), steps: [...views, ...lectures] };
+      return ok({ ...fakeCatchUp.plan, transcriptionPaused: false, problems: [] });
+    },
+    "catchup.start": (p) => {
+      const plan = fakeCatchUp.plan;
+      if (!plan || plan.planId !== p.planId) return fail("INVALID_REQUEST", "확인한 목록이 바뀌었습니다. 다시 확인하세요.");
+      fakeCatchUp.plan = undefined;
+      fakeCatchUp.state = { phase: "running", steps: plan.steps.map((x) => ({ ...x })), startedAt: now(), transcriptionPaused: false };
+      const tick = () => {
+        const state = fakeCatchUp.state;
+        if (state.phase !== "running") return;
+        const step = state.steps.find((x) => x.state === "running") ?? state.steps.find((x) => x.state === "waiting");
+        if (!step) { state.phase = "done"; state.finishedAt = now(); fakeCatchUpDone = true; return; }
+        if (step.state === "waiting") step.state = "running";
+        else { step.state = "done"; if (step.kind === "view") fakeViewed.add(step.ref); }
+        fakeCatchUp.timer = setTimeout(tick, 300);
+      };
+      tick();
+      return ok(fakeCatchUp.state);
+    },
+    "catchup.status": () => ok(fakeCatchUp.state),
+    "catchup.cancel": () => {
+      clearTimeout(fakeCatchUp.timer);
+      const state = fakeCatchUp.state;
+      if (state.phase === "running") { state.phase = "cancelled"; state.finishedAt = now(); for (const x of state.steps) if (x.state === "waiting" || x.state === "running") { x.state = "skipped"; x.message = "취소했습니다."; } }
+      return ok(state);
     },
     "session.transcript": () => ok({ turns: [] }),
     "session.create": (p) => {

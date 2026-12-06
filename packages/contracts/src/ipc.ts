@@ -4,7 +4,7 @@ import { RunChanges } from "./files.ts";
 import { Id, SchemaVersion, UtcTimestamp } from "./common.ts";
 import { AppError } from "./errors.ts";
 import { RunEvent } from "./events.ts";
-import { CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo } from "./learning.ts";
+import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo } from "./learning.ts";
 import { AutomationSettings, ImportedDocKind, LectureMention, LectureSourceId, PdfTranslationSkip, PreferredLanguage, MentionCandidate, MAX_CORRECTION_SEGMENTS, MAX_SEGMENT_TEXT, MediaAsset, Recording, Transcript, TranscriptionJob } from "./media.ts";
 import { ModifyJob } from "./modify.ts";
 import { CollectionManifest, Course, SyncRun } from "./lms.ts";
@@ -159,6 +159,17 @@ export const IpcChannels = {
     request: z.object({ courseId: Id, refresh: z.boolean().optional() }),
     response: z.object({ status: CourseLearningStatus.optional() }),
   },
+  /**
+   * WBS-119: what one touch would do across every course of the account, read
+   * fresh from the LMS. `skip` holds the dashboard's hidden to-do keys
+   * (`<courseId>:<moduleItemId>`), left out of the plan.
+   */
+  "catchup.plan": { request: z.object({ skip: z.array(z.string().max(600)).max(2000).optional() }), response: CatchUpPlan },
+  /** Runs the plan the student confirmed, one step at a time, in the background. */
+  "catchup.start": { request: z.object({ planId: Id }), response: CatchUpState },
+  "catchup.status": { request: z.object({}), response: CatchUpState },
+  /** Stops after the current step; transcriptions already queued keep their place in the queue. */
+  "catchup.cancel": { request: z.object({}), response: CatchUpState },
   /**
    * CR-054 / WBS-056: the user opened this LMS material (PDF) in the app; let
    * the LMS's own viewer record the view. Answers with the status read again.

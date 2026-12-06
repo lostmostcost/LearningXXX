@@ -66,6 +66,27 @@ try {
     checks.push('Debug refuses navigation shortcuts');
     await command({ op: 'snapshot' });
   }
+  if (mode === 'fixture' && flow === 'debug') {
+    // WBS-119: dashboard → one touch → confirm the plan → background run → done; a dismissed plan starts nothing.
+    await until(s => s.controls.some(c => c.name === '한 번에 처리' && !c.disabled));
+    await click('한 번에 처리');
+    await until(s => s.text.includes('밀린 학습을 한 번에 처리할까요?'));
+    assert(/자료 열람 기록 \d+개/.test(snapshot.text) && snapshot.text.includes('강의 영상 받기 2개') && snapshot.text.includes('강의 전사 2개'), snapshot.text);
+    assert(snapshot.text.includes('강의 출석(시청)은 기록하지 않습니다'));
+    await click('취소');
+    await until(s => !s.text.includes('밀린 학습을 한 번에 처리할까요?'));
+    assert(!snapshot.text.includes('모두 처리했습니다'));
+    await click('한 번에 처리');
+    await until(s => s.text.includes('밀린 학습을 한 번에 처리할까요?'));
+    await click('확인하고 시작');
+    await until(s => s.controls.some(c => c.name === '중지'));
+    for (let i = 0; i < 120 && !snapshot.text.includes('모두 처리했습니다.'); i++) await command({ op: 'wait', ms: 100 });
+    assert(snapshot.text.includes('모두 처리했습니다.') && snapshot.text.includes('강의 전사 2/2'), snapshot.text);
+    await command({ op: 'render', name: 'catch-up-done' });
+    await click('한 번에 처리');
+    await until(s => s.text.includes('밀린 자료와 전사할 강의가 없습니다.'));
+    checks.push('Dashboard one-touch catch-up: plan shown and confirmable, cancel starts nothing, run finishes, nothing left after');
+  }
   if (mode === 'fixture') {
     if (flow === 'assist') {
       const catalog = (await command({ op: 'catalog' })).navigation;

@@ -4,6 +4,7 @@ import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { invoke } from './host-api.ts';
 import { readHidden } from './hidden-todos.ts';
 import { currentStep, progressLines, stepLine, summarize } from './catch-up.ts';
+import { WatchQueuePanel } from './WatchQueuePanel.tsx';
 
 /**
  * WBS-119: one touch on the dashboard. The plan is read fresh from the LMS
@@ -84,6 +85,7 @@ export function CatchUpCard({ accountKeys, onFinished }: { accountKeys: readonly
       <details><summary>{`항목별 상태 ${shown.steps.length}개`}</summary><ul className="catch-up-steps">{shown.steps.map((s, i) => <li key={i} className={`is-${s.state}`}>{stepLine(s)}</li>)}</ul></details>
     </div> : null}
     {note ? <p className="subtle" role="status">{note}</p> : null}
+    <WatchQueuePanel accountKeys={accountKeys} onFinished={onFinished} />
     <ConfirmDialog open={!!plan} title="밀린 학습을 한 번에 처리할까요?" approve="확인하고 시작" busy={busy} onCancel={() => setPlan(undefined)} onApprove={() => void start()}>
       {sum ? <ul className="catch-up-plan">
         {sum.view.total ? <li><strong>{`자료 열람 기록 ${sum.view.total}개`}</strong> · LMS에 실제로 “열람”으로 남으며 되돌릴 수 없습니다. 한 번에 하나씩 기록합니다.</li> : null}

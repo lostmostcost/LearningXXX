@@ -86,6 +86,25 @@ try {
     await click('한 번에 처리');
     await until(s => s.text.includes('밀린 자료와 전사할 강의가 없습니다.'));
     checks.push('Dashboard one-touch catch-up: plan shown and confirmable, cancel starts nothing, run finishes, nothing left after');
+    // WBS-121: dashboard → pick a speed → 이어 보기 → confirm the lecture list and the presence rules → run → done.
+    await click('이어 보기');
+    await until(s => s.text.includes('온라인 강의를 이어서 볼까요?'));
+    assert(snapshot.text.includes('온라인 강의 2개 · 최대 2배속') && snapshot.text.includes('화면 앞에 계실 때만 진행합니다.'), snapshot.text);
+    await click('취소');
+    await until(s => !s.text.includes('온라인 강의를 이어서 볼까요?'));
+    assert(!snapshot.text.includes('강의 이어 보기 0/2'));
+    await command({ op: 'snapshot' });
+    await command({ op: 'select', target: find('이어 보기 배속').id, value: '1.5' });
+    await click('이어 보기');
+    await until(s => s.text.includes('온라인 강의 2개 · 최대 1.5배속'));
+    await click('확인하고 시작');
+    await until(s => s.controls.some(c => c.name === '이어 보기 중지') && s.text.includes('재생 중 · 1.5배속'));
+    for (let i = 0; i < 120 && !snapshot.text.includes('모두 재생했습니다.'); i++) await command({ op: 'wait', ms: 100 });
+    assert(snapshot.text.includes('모두 재생했습니다.') && snapshot.text.includes('강의 이어 보기 2/2'), snapshot.text);
+    await command({ op: 'render', name: 'watch-queue-done' });
+    await click('이어 보기');
+    await until(s => s.text.includes('학습을 마치지 않은 온라인 강의가 없습니다.'));
+    checks.push('Dashboard lecture queue: speed picked, list and presence rules confirmed, cancel starts nothing, run finishes, nothing left after');
   }
   if (mode === 'fixture') {
     if (flow === 'assist') {

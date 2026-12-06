@@ -1,4 +1,4 @@
-import type { CatchUpStep } from "@learningxxx/contracts";
+import { WATCH_RATES, type CatchUpStep, type WatchRate, type WatchStep } from "@learningxxx/contracts";
 
 /**
  * WBS-119: words for the dashboard's one-touch catch-up. Pure, so the
@@ -38,3 +38,18 @@ export const stepLine = (s: CatchUpStep): string => `${STATE_LABEL[s.state]} · 
 
 /** The step in progress, else the first waiting one. */
 export const currentStep = (steps: readonly CatchUpStep[]): CatchUpStep | undefined => steps.find((s) => s.state === "running" && s.kind !== "transcribe") ?? steps.find((s) => s.state === "running") ?? steps.find((s) => s.state === "waiting");
+
+/** WBS-121: "강의 이어 보기 2/5 · 실패 1" for the lecture queue. */
+export function watchProgress(steps: readonly WatchStep[]): string {
+  const done = steps.filter((s) => s.state === "done").length;
+  const failed = steps.filter((s) => s.state === "failed").length;
+  const skipped = steps.filter((s) => s.state === "skipped").length;
+  return `강의 이어 보기 ${done}/${steps.length}${failed ? ` · 실패 ${failed}` : ""}${skipped ? ` · 건너뜀 ${skipped}` : ""}`;
+}
+export const watchLine = (s: WatchStep): string => `${STATE_LABEL[s.state]} · ${s.courseTitle} · ${s.title}${s.message ? ` — ${s.message}` : ""}`;
+/** The speed the student picked last time, kept on this Mac. */
+export const WATCH_RATE_KEY = "learningxxx.watchRate";
+export function savedRate(storage: Pick<Storage, "getItem">): WatchRate {
+  const r = Number(storage.getItem(WATCH_RATE_KEY));
+  return (WATCH_RATES as readonly number[]).includes(r) ? (r as WatchRate) : 2;
+}

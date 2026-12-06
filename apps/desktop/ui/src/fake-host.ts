@@ -44,6 +44,10 @@ export function installFakeHost(courseTitle: string): void {
   type FakeStep = { kind: string; courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
   const fakeCatchUp: { plan?: { planId: string; steps: FakeStep[] } | undefined; state: { phase: string; steps: FakeStep[]; startedAt?: string; finishedAt?: string; transcriptionPaused: boolean }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [], transcriptionPaused: false } };
   let fakeCatchUpDone = false;
+  // WBS-121: a synthetic lecture queue; each lecture "plays" for a moment, then counts as completed.
+  type FakeWatch = { courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
+  const fakeWatch: { plan?: { planId: string; steps: FakeWatch[] } | undefined; state: { phase: string; steps: FakeWatch[]; rate?: number; startedAt?: string; finishedAt?: string }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [] } };
+  const fakeWatched = new Set<string>();
   let fakeRec: { id: string; courseId: string; bytes: number } | undefined;
   const fakeCorrections: (typeof SAMPLE_TRANSCRIPT)[] = [];
   let fakeReadable = false;
@@ -213,6 +217,36 @@ export function installFakeHost(courseTitle: string): void {
       clearTimeout(fakeCatchUp.timer);
       const state = fakeCatchUp.state;
       if (state.phase === "running") { state.phase = "cancelled"; state.finishedAt = now(); for (const x of state.steps) if (x.state === "waiting" || x.state === "running") { x.state = "skipped"; x.message = "취소했습니다."; } }
+      return ok(state);
+    },
+    "watchlist.plan": () => {
+      const base = { courseId: FIXTURE_MANIFEST.course.id, courseTitle, state: "waiting" };
+      const steps = [{ ref: "9101", title: "합성 1차시 온라인 강의" }, { ref: "9102", title: "합성 2차시 온라인 강의" }].filter((l) => !fakeWatched.has(l.ref)).map((l) => ({ ...base, ...l }));
+      fakeWatch.plan = { planId: crypto.randomUUID(), steps };
+      return ok({ ...fakeWatch.plan, problems: [] });
+    },
+    "watchlist.start": (p) => {
+      const plan = fakeWatch.plan;
+      if (!plan || plan.planId !== p.planId) return fail("INVALID_REQUEST", "확인한 목록이 바뀌었습니다. 다시 확인하세요.");
+      fakeWatch.plan = undefined;
+      fakeWatch.state = { phase: "running", steps: plan.steps.map((x) => ({ ...x })), rate: Number(p.rate), startedAt: now() };
+      const tick = () => {
+        const state = fakeWatch.state;
+        if (state.phase !== "running") return;
+        const step = state.steps.find((x) => x.state === "running") ?? state.steps.find((x) => x.state === "waiting");
+        if (!step) { state.phase = "done"; state.finishedAt = now(); return; }
+        if (step.state === "waiting") { step.state = "running"; step.message = `재생 중 · ${state.rate}배속 · 0:00/40:00`; }
+        else { step.state = "done"; step.message = "LMS 학습 완료"; fakeWatched.add(step.ref); }
+        fakeWatch.timer = setTimeout(tick, 1500);
+      };
+      tick();
+      return ok(fakeWatch.state);
+    },
+    "watchlist.status": () => ok(fakeWatch.state),
+    "watchlist.stop": () => {
+      clearTimeout(fakeWatch.timer);
+      const state = fakeWatch.state;
+      if (state.phase === "running") { state.phase = "cancelled"; state.finishedAt = now(); for (const x of state.steps) if (x.state === "waiting" || x.state === "running") { x.state = "skipped"; x.message = "중지했습니다."; } }
       return ok(state);
     },
     "session.transcript": () => ok({ turns: [] }),

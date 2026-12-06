@@ -3847,6 +3847,41 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-121.md"
       ]
+    },
+    {
+      "id": "WBS-123",
+      "title": "이어 보기: 이어 재생 질문에 [예], 학습 상태 확인 버튼으로 바로 다음 강의, 다음 강의가 열리지 않던 실패 수정",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-121"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/watch-queue.ts",
+        "apps/desktop/host/src/lms-player.ts",
+        "apps/desktop/host/src/lms-session.ts",
+        "apps/desktop/host/test/watch-queue.test.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/specs/SPEC-007.md",
+        "docs/pm/decision-log.md",
+        "docs/pm/reviews/WBS-123.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "acceptance": "이어 보기에서 플레이어가 '이전에 시청했던 …부터 이어서 보시겠습니까?'를 물으면 학생이 있을 때 [예]를 눌러 그 위치부터 재생한다(다른 안내 창에는 답하지 않음). 강의가 끝나면 페이지의 '학습 상태 확인'을 눌러 '완료'가 보이는 즉시 다음 강의로 간다. 재생한 강의 다음의 강의가 '떠나기 전 확인' 때문에 열리지 않아 90초 뒤 실패하던 문제가 없어지고, 학생이 창 안에서 떠나거나 창을 닫을 때는 앱이 묻는다.",
+      "status": "Done",
+      "branch": "fix/WBS-123-watch-queue-flow",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06): 1) 이어 재생 팝업 선택 2) 끝나면 학습 상태 확인 버튼으로 완료 확인 후 빠르게 다음 강의 3) '여는 중' 지연 원인 파악·수정 4) 최근 실행의 실패 원인 파악. 3)과 4)는 같은 원인(beforeunload). 실제 앱 확인: 이어 재생 [예]로 21초부터 재생, 9.4 종료 1초 뒤 완료 확인·10.2 열림, 다음 강의 실패 없음.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-123.md"
+      ]
     }
   ],
   "qaPolicy": {

@@ -6,7 +6,7 @@ import { AccountKey, AppError, Id, ImportedDocKind, LectureMention, MANUAL_ENGIN
 import type { MentionCandidate, PreferredLanguage } from "@learningxxx/contracts";
 import type { Course, IpcResponse, TranscriptionJob } from "@learningxxx/contracts";
 import { downloadVideo } from "@learningxxx/collector";
-import { TRANSLATE_BATCH } from "./readable-note.ts";
+import { TRANSLATE_BATCH, withoutTimestamps } from "./readable-note.ts";
 import type { VideoDownloadInput } from "@learningxxx/collector";
 import { EngineError, TranscriptionQueue } from "@learningxxx/transcriber";
 import type { Engine } from "@learningxxx/transcriber";
@@ -206,7 +206,8 @@ export class MediaService {
     if (!asset || !record?.docs.includes(doc)) fail("NOT_FOUND", "가져온 문서를 찾지 못했습니다.");
     const text = await readFile(join(this.#importDir(p, asset.sha256), `${ImportedDocKind.parse(doc)}.txt`), "utf8").catch(() => fail("NOT_FOUND", "가져온 문서를 찾지 못했습니다."));
     if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
-    return { text };
+    // WBS-125: a readable note is shown as text only, also one made before the marks were left out.
+    return { text: doc === "readable" || doc === "readable_app" ? withoutTimestamps(text) : text };
   }
 
   async #activate(): Promise<Partition> {
@@ -355,7 +356,7 @@ export class MediaService {
     this.#claudeRun = abort;
     this.#claudeLabel = { what: "정리본 만들기", courseId, title: asset.title, startedAt: new Date().toISOString() };
     try {
-      const note = (await this.#o.readable({ title: asset.title, text, signal: abort.signal })).trim();
+      const note = withoutTimestamps((await this.#o.readable({ title: asset.title, text, signal: abort.signal })).trim()).trim();
       if (!note) fail("INVALID_REQUEST", "정리본이 비어 있습니다. 다시 시도하세요.");
       if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
       const dir = this.#importDir(p, asset.sha256);

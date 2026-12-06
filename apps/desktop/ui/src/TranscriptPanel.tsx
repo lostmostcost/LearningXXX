@@ -4,6 +4,7 @@ import { MentionCandidates } from "./Mentions.tsx";
 import { IMPORTED_ENGINE, LANGUAGE_NAMES, MANUAL_ENGINE, languageOf, type PreferredLanguage, type ImportedDocKind, type MentionCandidate, type MediaAsset, type Recording, type Transcript, type TranscriptionJob } from "@learningxxx/contracts";
 import { Icon } from "./StudyUI.tsx";
 import { excerptFor, jobView, mediaTime, playbackRange, versionsFor, type DownloadViewInput, type TranscriptExcerpt } from "./transcript-model.ts";
+import { MarkdownAnswer } from "./MarkdownAnswer.tsx";
 
 export interface TranscriptPanelProps {
   courseId: string;
@@ -58,6 +59,7 @@ const DOC_LABEL: Record<ImportedDocKind, string> = { readable: "정리본", corr
 export const versionLabel = (v: Transcript): string =>
   v.engine.name === IMPORTED_ENGINE ? "가져온 전사" : v.engine.name === MANUAL_ENGINE ? "직접 고친 판" : v.kind === "engine" ? "자동 전사 원본" : "요청한 보정본";
 
+const READABLE: ReadonlySet<ImportedDocKind> = new Set(["readable", "readable_app"]);
 /** Read-only notes that came with an imported recording (정리본·교정 기록 …). */
 function ImportedDocs({ assetId, docs, load }: { assetId: string; docs: ImportedDocKind[]; load: (assetId: string, doc: ImportedDocKind) => Promise<string> }) {
   const [open, setOpen] = useState<{ doc: ImportedDocKind; text?: string; error?: string }>();
@@ -70,7 +72,10 @@ function ImportedDocs({ assetId, docs, load }: { assetId: string; docs: Imported
   return <div className="imported-docs">
     <span className="meta">문서</span>
     {docs.map((doc) => <button key={doc} aria-pressed={open?.doc === doc} onClick={() => void show(doc)}>{DOC_LABEL[doc]}</button>)}
-    {open ? <pre className="imported-doc" aria-label={DOC_LABEL[open.doc]}>{open.error ?? open.text ?? "여는 중…"}</pre> : null}
+    {open ? READABLE.has(open.doc) && open.text !== undefined && !open.error
+      // WBS-125: a readable note is Markdown (headings, lists, tables, math), shown like a chat answer.
+      ? <div className="imported-doc readable-doc" aria-label={DOC_LABEL[open.doc]}><MarkdownAnswer text={open.text} /></div>
+      : <pre className="imported-doc" aria-label={DOC_LABEL[open.doc]}>{open.error ?? open.text ?? "여는 중…"}</pre> : null}
   </div>;
 }
 

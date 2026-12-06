@@ -163,7 +163,9 @@ try {
     await command({ op: 'wait', ms: 200 });
     await click('채팅 열기');
     await until(s => s.text.includes('실제 Claude 응답이 아닙니다'));
-    checks.push('Conversation created, React input updated; response retained across close and Home navigation');
+    // KaTeX output replaces the TeX source; the money text stays as written.
+    assert(snapshot.text.includes('$5와 $') && !/\$Y|\$\$|\\cdot|\\overline/.test(snapshot.text), 'math renders, money stays text (WBS-122)');
+    checks.push('Conversation created, React input updated; response retained across close and Home navigation; math rendered (WBS-122)');
     await click('강의 자료');
     await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     checks.push('Home navigation retains the hidden PDF viewer and current page');

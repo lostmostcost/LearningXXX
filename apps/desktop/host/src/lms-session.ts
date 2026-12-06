@@ -252,11 +252,20 @@ export function openLmsItemPage(
   });
 }
 
-let watching: { window: BrowserWindow; closed: Promise<void>; open: (page: string) => void } | undefined;
+let watching: { window: BrowserWindow; closed: Promise<void>; open: (page: string) => void; close: () => void } | undefined;
 
 /** WBS-121: the LMS watch window while it is open, for the lecture queue that follows it. */
 export function watchWindow(): BrowserWindow | undefined {
   return watching && !watching.window.isDestroyed() ? watching.window : undefined;
+}
+
+/**
+ * WBS-124: closes the watch window when the lecture queue is done. The page's
+ * own beforeunload still runs (the player sends its position), and the app does
+ * not ask "떠날까요?" for a close it makes itself.
+ */
+export function closeWatchWindow(): void {
+  if (watching && !watching.window.isDestroyed()) watching.close();
 }
 
 /**
@@ -318,8 +327,14 @@ export function openLmsWatchWindow(
   contents.on("did-navigate", () => { leaving = false; });
   contents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) leaving = false; });
   const open = (url: string) => { leaving = true; void window.loadURL(url).catch(() => undefined); };
+  const close = () => {
+    leaving = true;
+    window.close();
+    // A close the page still refused leaves the student's own later leaves asking again.
+    setTimeout(() => { leaving = false; }, 5_000).unref?.();
+  };
   const closed = new Promise<void>((resolve) => window.on("closed", () => { watching = undefined; resolve(); }));
-  watching = { window, closed, open };
+  watching = { window, closed, open, close };
   open(page);
   return closed;
 }

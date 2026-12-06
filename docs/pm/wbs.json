@@ -3882,6 +3882,40 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-123.md"
       ]
+    },
+    {
+      "id": "WBS-124",
+      "title": "이어 보기: 마지막 강의가 LMS 학습 완료면 시청 창을 자동으로 닫기",
+      "phase": "MVP 검수",
+      "priority": "P2",
+      "deps": [
+        "WBS-123"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/watch-queue.ts",
+        "apps/desktop/host/src/lms-session.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/test/watch-queue.test.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/decision-log.md",
+        "docs/pm/reviews/WBS-124.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "acceptance": "이어 보기가 끝나고 마지막 강의가 'LMS 학습 완료'이며 창이 그 강의를 보이고 있으면 시청 창을 닫는다. 이때 페이지의 떠나기 전 확인(beforeunload)에 막히거나 '떠날까요?'를 묻지 않으며, 플레이어의 시청 위치 전송은 그대로 일어난다. 마지막 강의가 실패이거나 학생이 중지했거나 다른 페이지를 보고 있으면 닫지 않는다.",
+      "status": "Done",
+      "branch": "feat/WBS-124-close-watch-window",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06): '완료되면 자동으로 해당 화면 닫게, 기존 실패 오류 같은 오류가 발생하지 않게 주의'. 남은 미완료 강의가 없어 전체 실행 끝의 자동 닫기는 실제 앱에서 돌리지 못함.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-124.md"
+      ]
     }
   ],
   "qaPolicy": {

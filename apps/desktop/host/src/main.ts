@@ -25,7 +25,7 @@ import { runLmsProbe } from "./lms-probe.ts";
 import { lmsSessionReport, runLmsStatusProbe, runLmsWatch } from "./lms-status-probe.ts";
 import { CredentialService } from "./credential-service.ts";
 import { CredentialStore } from "./credential-store.ts";
-import { createCanvasHttp, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, windowSignInPage } from "./lms-session.ts";
+import { createCanvasHttp, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
 import { pageSchoolLogin, schoolLogin } from "./school-login.ts";
 import { readBuildInfo } from "./build-info.ts";
 import { captureRegion } from "./native-capture.ts";
@@ -734,6 +734,7 @@ app.whenReady().then(async () => {
     status: (courseId, refresh) => learning.status(courseId, refresh),
     open: (courseId, moduleItemId) => learning.watch(courseId, moduleItemId),
     ...createLmsPlayer(watchWindow),
+    closeWindow: closeWatchWindow,
   });
   // WBS-055 check: reads every course's learning status once and writes counts (no titles) to a file.
   const learningDump = process.argv.find((arg) => arg.startsWith("--learning-status-dump="))?.split("=")[1];

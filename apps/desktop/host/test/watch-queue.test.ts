@@ -72,6 +72,7 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
       },
     },
     presence: async () => ({ ...presence }),
+    closeWindow: () => { calls.push("close"); },
     now: () => NOW,
     tickMs: 1,
     loadMs: 200,
@@ -103,7 +104,28 @@ describe("WatchQueueService (WBS-121)", () => {
     const s = service.status();
     assert.equal(s.phase, "done");
     assert.deepEqual(s.steps.map((x) => [x.ref, x.state, x.message]), [["11", "done", "LMS 학습 완료"], ["21", "done", "LMS 학습 완료"]]);
-    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress"]);
+    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress", "close"]);
+  });
+
+  it("closes the window only when the last lecture is completed and still shown (WBS-124)", async () => {
+    { // the LMS does not count the last one: the window stays for the student to check
+      const { service, calls, lmsKeeps } = setup();
+      lmsKeeps.add("21");
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2);
+      await until(() => service.status().phase !== "running", "run ends");
+      assert.equal(service.status().steps[1]!.state, "failed");
+      assert.ok(!calls.includes("close"));
+    }
+    { // stopped by the student: the lecture stays in its window
+      const { service, calls, p } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2);
+      await until(() => calls.includes("play"), "starts");
+      await service.stop();
+      assert.ok(!calls.includes("close"));
+    }
   });
 
   it("moves on as soon as the page's own status button says 완료, without waiting for the course status (WBS-123)", async () => {

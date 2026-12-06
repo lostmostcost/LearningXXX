@@ -25,3 +25,28 @@ test("WBS-083: a single tilde is a range, not strikethrough", () => {
   assert.ok(!html.includes("<del>[17:26]") && html.includes("[10:01]~[17:26]"));
   assert.ok(html.includes("<del>취소</del>"));
 });
+
+test('WBS-122: inline and display math render with KaTeX', () => {
+  const html = render('베이즈 정리: $P(A|B) = \\frac{P(B|A)P(A)}{P(B)}$ 입니다.\n\n$$\n\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}\n$$');
+  assert.ok(html.includes('class="katex"'), 'inline math');
+  assert.ok(html.includes('katex-display'), 'display math');
+  assert.ok(html.includes('<math'), 'MathML for screen readers');
+  assert.ok(html.includes('입니다.'));
+});
+
+test('WBS-122: dollars used as money stay text', () => {
+  for (const text of ['가격은 $5와 $10입니다.', '할인가 $3, 정가 $5', 'costs $5 and $10 total', '$5 to $10']) {
+    const html = render(text);
+    assert.ok(!html.includes('katex'), text);
+    assert.ok(html.includes('$5'), text);
+  }
+  assert.ok(render('$x$와 $y$').split('class="katex"').length === 3, 'two short formulas are math');
+});
+
+test('WBS-122: code keeps dollars, bad formulas do not break the answer, no links from math', () => {
+  assert.ok(!render('`$x$`\n\n```sh\necho $HOME $PATH\n```').includes('katex'));
+  const bad = render('앞 $\\frac{a$ 뒤');
+  assert.ok(bad.includes('앞') && bad.includes('뒤'));
+  const link = render('$\\href{javascript:alert(1)}{x}$ $\\url{https://example.org}$');
+  assert.ok(!/href="(javascript|https)/.test(link), 'no links from math');
+});

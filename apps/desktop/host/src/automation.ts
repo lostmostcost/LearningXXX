@@ -1,4 +1,4 @@
-import type { AutomationSettings, CourseMeeting } from "@learningxxx/contracts";
+import type { AutomationSettings, CourseMeeting, Transcript } from "@learningxxx/contracts";
 
 /**
  * WBS-083: the steps the app takes by itself after a lecture is transcribed
@@ -23,6 +23,20 @@ export function untilMeeting(meeting: CourseMeeting, now: Date): number {
   const dayDiff = (DAYS.indexOf(meeting.day) - seoul.getUTCDay() + 7) % 7;
   const start = Date.UTC(seoul.getUTCFullYear(), seoul.getUTCMonth(), seoul.getUTCDate() + dayDiff, h, m) - 9 * 3600_000;
   return start > now.getTime() ? start - now.getTime() : start + 7 * 86_400_000 - now.getTime();
+}
+
+/**
+ * WBS-126: what a lecture the student picked still needs. The newest
+ * transcript version is the base. Correction is needed until a version made by
+ * automatic correction exists; after a new correction the 정리본 is made again
+ * from it, otherwise only when there is none yet. Without a transcript nothing.
+ */
+export function lecturePlan(versions: readonly Pick<Transcript, "id" | "createdAt" | "engine">[], hasReadable: boolean, correctionEngine: string): { transcriptId: string; correct: boolean; readable: boolean } | undefined {
+  const newest = versions.toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id))[0];
+  if (!newest) return undefined;
+  const correct = !versions.some((v) => v.engine.name === correctionEngine);
+  const readable = correct || !hasReadable;
+  return correct || readable ? { transcriptId: newest.id, correct, readable } : undefined;
 }
 
 export interface AutomationOptions {
@@ -110,6 +124,41 @@ export class AutomationService {
       await this.#o.review({ courseId, weekId, signal });
     } });
     if (s.courseMd) this.changed(courseId);
+  }
+
+  /**
+   * WBS-126: correction and/or 정리본 for one lecture because the student asked
+   * (the settings do not apply). The 정리본 waits for the correction and is
+   * skipped when the correction failed, so a good note is never replaced by
+   * one from the uncorrected text.
+   */
+  request(input: { courseId: string; assetId: string; transcriptId: string; title: string; correct: boolean; readable: boolean }): boolean {
+    const { courseId, assetId } = input;
+    let transcriptId = input.transcriptId;
+    let corrected: Promise<boolean> = Promise.resolve(true);
+    let queued = false;
+    if (input.correct) {
+      let settle!: (ok: boolean) => void;
+      corrected = new Promise((resolve) => { settle = resolve; });
+      const key = `correct:${assetId}:${transcriptId}`;
+      if (this.#queue.some((t) => t.key === key) || this.#running?.task.key === key) { settle(false); return false; }
+      this.#add({ key, title: `교정 · ${input.title}`, run: async (signal) => {
+        try { transcriptId = (await this.#o.correct({ courseId, assetId, transcriptId, signal })).transcriptId; settle(true); }
+        catch (error) { settle(false); throw error; }
+      } });
+      queued = true;
+    }
+    if (input.readable) {
+      const key = `readable:${assetId}`;
+      if (!this.#queue.some((t) => t.key === key) && this.#running?.task.key !== key) {
+        this.#add({ key, title: `정리본 · ${input.title}`, run: async () => {
+          if (!await corrected) throw Object.assign(new Error("correction failed"), { appError: { message: "교정이 끝나지 않아 정리본을 건너뛰었습니다." } });
+          await this.#o.readable({ courseId, assetId, transcriptId });
+        } });
+        queued = true;
+      }
+    }
+    return queued;
   }
 
   /** Material of a course changed (collection, transcript): course.md again, at most every 30 minutes. */

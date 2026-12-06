@@ -149,6 +149,7 @@ export function installFakeHost(courseTitle: string): void {
       { kind: "transcription", id: "11111111-1111-4111-8111-0000000000c2", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 새 녹음", status: "queued", ahead: 1 },
       { kind: "download", id: "11111111-1111-4111-8111-0000000000c3", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 2차시 강의", status: "running", progress: 0.2 },
     ] }),
+    "automation.lectures": (p) => ok({ queued: (p.assetIds as unknown[]).length, done: 0, untranscribed: 0 }),
     "media.makeReadable": async () => { await new Promise((r) => setTimeout(r, 700)); fakeReadable = true; return ok({ doc: "readable_app" }); },
     "media.importedDoc": (p) => ok({ text: `# 합성 ${String(p.doc)}\n\n## 불 대수\n\n합성 UI 예제 문서입니다. AND는 $Y = A \\cdot B$ 입니다.\n\n- **핵심**: 진리표로 확인` }),
     "recording.list": (p) => ok({ recordings: forCourse(p.courseId), assets: [] }),

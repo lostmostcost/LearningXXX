@@ -222,6 +222,17 @@ try {
       assert(firstSource);
       await command({ op: 'select', target: find('녹음·전사 원본 선택').id, value: firstSource.value });
       await until(s => s.text.includes('1주차 녹음의 전사 예제입니다.'));
+      // WBS-126: this week's lectures → confirm in place → queued; cancel asks nothing of Claude.
+      const batchTitle = '이 주차 전사마다 Claude Code(구독)로 교정한 뒤 정리본을 만듭니다. 이미 된 강의는 건너뜁니다.';
+      await click(batchTitle);
+      await until(s => s.text.includes('교정하고 정리본을 만들까요?'));
+      await click('취소');
+      assert(!snapshot.text.includes('교정하고 정리본을 만들까요?') && !snapshot.text.includes('차례로 만듭니다'));
+      await click(batchTitle);
+      await click('만들기');
+      await until(s => /1주차: 강의 \d+개의 교정·정리본을 차례로 만듭니다/.test(s.text));
+      await command({ op: 'render', name: 'media-week-batch' });
+      checks.push('Week batch correction/정리본: visible button, in-place confirm, cancel queues nothing, confirm queues the week (WBS-126)');
       await command({ op: 'select', target: find('녹음·전사 주차').id, value: second.value });
       assert.equal(find('녹음·전사 원본 선택').value, '');
       assert(!snapshot.text.includes('1주차 녹음의 전사 예제입니다.'));

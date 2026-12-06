@@ -26,6 +26,23 @@ export function MediaLibrary({ courseId, view = "recording", selectedAssetId, pl
   const shownAssets = onSelectAsset ? shownGroups.flatMap(group => group.assets) : data?.assets ?? [];
   const shownRecordings = onSelectAsset ? shownGroups.flatMap(group => group.recordings) : data?.recordings ?? [];
   const shownAssetId = shownAssets.some(asset => asset.id === selectedAssetId) ? selectedAssetId : undefined;
+  // WBS-126: this week's transcribed originals, corrected then summarized in the automatic-work queue.
+  const weekTranscribed = useMemo(() => shownAssets.filter(asset => data?.transcripts.some(t => t.sourceAssetId === asset.id)), [shownAssets, data]);
+  const [batching, setBatching] = useState(false);
+  const [askBatch, setAskBatch] = useState(false);
+  const batchLabel = shownGroups[0]?.label ?? '이 주차';
+  useEffect(() => { setAskBatch(false); }, [courseId, filter]);
+  const batchWeek = async () => {
+    if (batching) return;
+    setBatching(true); setAskBatch(false);
+    try {
+      const r = await invoke('automation.lectures', { courseId, assetIds: weekTranscribed.map(asset => asset.id) });
+      if (!r.ok) throw new Error(r.error.message);
+      const { queued, done, untranscribed } = r.data;
+      setNotice(`${batchLabel}: ${queued ? `강의 ${queued}개의 교정·정리본을 차례로 만듭니다. 진행은 설정의 최근 자동 작업에서 볼 수 있습니다.` : '새로 만들 강의가 없습니다.'}${done ? ` 이미 된 강의 ${done}개는 건너뜁니다.` : ''}${untranscribed ? ` 전사가 없는 강의 ${untranscribed}개는 뺐습니다.` : ''}`);
+    } catch (error) { setNotice(error instanceof Error ? error.message : '요청을 완료하지 못했습니다.'); }
+    finally { setBatching(false); }
+  };
   // WBS-071: the preferred language, read again when it is changed in settings.
   const [language, setLanguage] = useState<PreferredLanguage>();
   useEffect(() => {
@@ -73,7 +90,7 @@ export function MediaLibrary({ courseId, view = "recording", selectedAssetId, pl
   const runtimeControl = engine && engine.state !== "unsupported" ? <button className="icon-button" aria-label={engine.state === "installing" ? "엔진 준비 취소" : engine.state === "ready" ? "전사 엔진 복구" : "전사 엔진 준비"} title={engine.state === "installing" ? "엔진 준비 취소" : engine.state === "ready" ? "전사 엔진 복구" : "전사 엔진 준비"} disabled={preparing} onClick={() => void action(() => setup(engine.state === "installing"))}><Icon name={engine.state === "installing" ? "stop" : engine.state === "ready" ? "refresh" : "download"} /></button> : null;
   return <section className="media-workspace" aria-label="원본과 전사">
     {onSelectAsset ? <div className="media-week-browser">
-      <label className="media-source-select">주차<select aria-label="녹음·전사 주차" value={filter} onChange={event => { setWeekFilter(event.target.value); onSelectAsset(undefined); }}>
+      <label className="media-source-select">주차<select aria-label="녹음·전사 주차" value={filter} onChange={event => { setWeekFilter(event.target.value); setNotice(undefined); onSelectAsset(undefined); }}>
         <option value="all">전체 주차 ({groups.reduce((sum, group) => sum + group.assets.length, 0)})</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.label} ({group.assets.length})</option>)}
       </select></label>
@@ -86,6 +103,9 @@ export function MediaLibrary({ courseId, view = "recording", selectedAssetId, pl
       })}</optgroup>)}
       </select></label>
       {data ? <p className="meta media-week-count" role="status">{filter === 'all' ? '전체 주차' : shownGroups[0]?.label} · {shownAssets.length ? `원본 ${shownAssets.length}개` : '저장한 원본이 없습니다'}</p> : null}
+      {data && filter !== 'all' && weekTranscribed.length ? askBatch
+        ? <div className="media-week-batch notice-box" role="group" aria-label="주차 교정·정리본 확인"><span>{batchLabel} 강의 {weekTranscribed.length}개의 전사를 Claude Code(구독)로 교정하고 정리본을 만들까요? 이미 된 강의는 건너뛰고, 한 번에 하나씩 진행되며 구독 사용량을 씁니다.</span> <button onClick={() => void batchWeek()}>만들기</button> <button onClick={() => setAskBatch(false)}>취소</button></div>
+        : <button className="media-week-batch" disabled={batching} title="이 주차 전사마다 Claude Code(구독)로 교정한 뒤 정리본을 만듭니다. 이미 된 강의는 건너뜁니다." onClick={() => setAskBatch(true)}>{batching ? '요청 중…' : `이 주차 교정·정리본 만들기 (${weekTranscribed.length})`}</button> : null}
     </div> : null}
     <div className={`engine-card ${engine?.state ?? "checking"}`} role="status">
       <span className="engine-light" /><div><strong>{engine?.state === "ready" ? "로컬 전사 준비 완료" : engine?.state === "installing" ? "전사 엔진 준비 중" : engine?.state === "unsupported" ? "지원하지 않는 Mac" : "전사 엔진 준비 필요"}</strong>{engine?.state !== "ready" ? <small>{engine?.message ?? "이 Mac의 엔진을 확인하고 있습니다…"}</small> : <small>로컬 처리</small>}</div>

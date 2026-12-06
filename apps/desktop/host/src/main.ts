@@ -10,7 +10,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
-import { MediaService } from "./media-service.ts";
+import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
 import { statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
 import { AppModifier, createDockerVerifier, launchWatchdog, locateDocker } from "@learningxxx/app-modifier";
@@ -47,7 +47,7 @@ import { SyllabusService } from "./syllabus.ts";
 import { pdfPageTexts } from "./pdf-text.ts";
 import { PdfTranslationService, pdfTranslatePrompt } from "./pdf-translate.ts";
 import { correctionPrompt, createClaudeTextRunner, createReadableRunner, mentionsPrompt, parseMentions, parseTranslation, translatePrompt } from "./readable-note.ts";
-import { AutomationService } from "./automation.ts";
+import { AutomationService, lecturePlan } from "./automation.ts";
 import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
@@ -784,6 +784,21 @@ app.whenReady().then(async () => {
     "timetable.set": ({ courseId, meetings }) => timetable.set(courseId, meetings),
     // WBS-083: automatic steps and study notes.
     "automation.status": async () => automation!.status(),
+    // WBS-126: the student's own request for one week's lectures.
+    "automation.lectures": async ({ courseId, assetIds }) => {
+      const listed = await media.list(courseId);
+      let queued = 0, done = 0, untranscribed = 0;
+      for (const assetId of new Set(assetIds)) {
+        const asset = listed.assets.find((a) => a.id === assetId && a.courseId === courseId);
+        if (!asset) continue;
+        const versions = listed.transcripts.filter((t) => t.sourceAssetId === assetId);
+        if (!versions.length) { untranscribed++; continue; }
+        const plan = lecturePlan(versions, listed.importedDocs?.[assetId]?.includes("readable_app") ?? false, AUTO_CORRECTION_ENGINE);
+        if (!plan) { done++; continue; }
+        if (automation!.request({ courseId, assetId, title: asset.title, ...plan })) queued++;
+      }
+      return { queued, done, untranscribed };
+    },
     // WBS-119: one touch on the dashboard.
     "catchup.plan": ({ skip }) => catchUp!.plan(skip),
     "catchup.start": async ({ planId }) => catchUp!.start(planId),

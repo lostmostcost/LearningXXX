@@ -119,6 +119,7 @@ const CHANNELS = new Set([
   "app.openSettings",
   "app.setPreferences",
   "automation.status",
+  "automation.lectures",
   "catchup.plan",
   "catchup.start",
   "catchup.status",

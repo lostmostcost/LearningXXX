@@ -76,6 +76,29 @@ describe("CatchUpService (WBS-119)", () => {
     assert.deepEqual(calls, [], "planning changes nothing");
   });
 
+  it("covers every kind of linked recording against the LMS list (WBS-120)", async () => {
+    const videos = [{ sourceId: "v-imported", title: "가져온 전사" }, { sourceId: "v-live", title: "녹음 중" }, { sourceId: "v-redo", title: "전사 실패 녹음" }, { sourceId: "v-broken", title: "실패한 녹음" }];
+    const { service, media, calls } = setup({ videos: async (courseId) => ({ videos: courseId === C2 ? videos : [] }) });
+    const rec = (n: number, lecture: string, st: string) => ({ id: id(n), courseId: C2, lectureSourceId: lecture, status: st, ...(st === "recording" || st === "failed" ? {} : { originalAssetId: id(n + 1) }) });
+    const recAsset = (n: number) => ({ id: id(n + 1), courseId: C2, title: "녹음", source: { type: "recording", recordingId: id(n) } }) as unknown as MediaAsset;
+    const m = media[C2]!;
+    m.recordings.push(rec(300, "v-imported", "finalized") as never, rec(310, "v-live", "recording") as never, rec(320, "v-redo", "finalized") as never, rec(330, "v-broken", "failed") as never);
+    m.assets.push(recAsset(300), recAsset(320));
+    m.transcripts.push({ id: id(400), sourceAssetId: id(301), engine: "imported" } as never);
+    m.jobs.push(job(id(401), id(321), "failed"));
+    const plan = await service.plan([`${C2}:202`]);
+    assert.deepEqual(plan.steps.filter((s) => s.courseId === C2 && s.kind !== "view").map((s) => `${s.kind}:${s.ref}`), [
+      "transcribe:v-redo", "download:v-broken", "transcribe:v-broken",
+    ]);
+    const started = service.start(plan.planId);
+    assert.equal(started.phase, "running");
+    for (let i = 0; i < 200 && service.status().phase === "running"; i++) await new Promise((r) => setTimeout(r, 2));
+    assert.equal(service.status().phase, "done");
+    assert.ok(calls.includes(`retry:${id(401)}`), "the linked recording's failed transcription is retried");
+    assert.ok(!calls.some((c) => c === "download:v-imported" || c === "download:v-live" || c === "download:v-redo"));
+    assert.ok(service.status().steps.filter((s) => s.kind === "transcribe").every((s) => s.state === "done"));
+  });
+
   it("runs the confirmed plan in order: views, failed transcriptions again, downloads one by one, then follows transcription", async () => {
     const { service, calls, finishAll } = setup({}, false);
     const plan = await service.plan([`${C1}:105`, `${C2}:202`]);

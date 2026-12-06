@@ -3764,6 +3764,38 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-119.md"
       ]
+    },
+    {
+      "id": "WBS-120",
+      "title": "한 번에 처리에서 다른 프로그램 전사를 가져와 강의에 연결한 강의는 다시 받지 않기",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-119",
+        "WBS-077"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/catch-up.ts",
+        "apps/desktop/host/test/catch-up.test.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/reviews/WBS-120.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-005"
+      ],
+      "acceptance": "강의에 연결된 녹음(가져온 녹음·전사 포함, 실패한 녹음 제외)이 있는 강의는 한 번에 처리 목록에서 영상 받기를 하지 않는다. 연결된 녹음에 전사가 있으면 목록에서 빠지고, 녹음 전사가 실패·중지됐으면 그 녹음 전사를 다시 시도하며, 녹음 중이거나 원본을 지운 경우는 빠진다.",
+      "status": "Done",
+      "branch": "fix/WBS-120-catch-up-linked-transcripts",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06 \"이미 다른 프로그램으로 강의 전사를 끝낸 영상들이 있어. 그 영상들은 다시 다운받아서 처리하지 않게 해줘\"). 가져온 녹음은 WBS-077 가져오기에서 강의(lectureSourceId)에 연결되며 함께 가져온 전사는 engine=imported로 남는다. 계획은 LMS 영상 받기만 보고 있어 이 연결을 놓쳤다.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-120.md"
+      ]
     }
   ],
   "qaPolicy": {

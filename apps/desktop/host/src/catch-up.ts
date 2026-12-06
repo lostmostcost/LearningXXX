@@ -18,7 +18,7 @@ import type { CatchUpPlan, CatchUpState, CatchUpStep, Course, CourseLearningStat
  * skips the rest of the same kind. An account change or app quit stops the run.
  */
 
-type Media = Pick<IpcResponse<"media.list">, "assets" | "jobs" | "transcripts" | "downloads" | "removed">;
+type Media = Pick<IpcResponse<"media.list">, "assets" | "recordings" | "jobs" | "transcripts" | "downloads" | "removed">;
 type Video = IpcResponse<"media.videos">["videos"][number];
 
 export interface CatchUpOptions {
@@ -62,12 +62,24 @@ const STOPS_DOWNLOADS = new Set(["AUTH_REQUIRED", "DISK_FULL"]);
 const messageOf = (error: unknown) => ((error as { appError?: { message?: string } }).appError?.message ?? "실패했습니다.").slice(0, 300);
 const codeOf = (error: unknown) => (error as { appError?: { code?: string } }).appError?.code;
 
-/** The lecture's original on this Mac, if any, and whether a transcript of it exists (kept even after the original was deleted). */
+/**
+ * The lecture's original on this Mac, if any, and whether a transcript of it
+ * exists (kept even after the original was deleted). A recording the student
+ * linked to this lecture counts as the lecture: one made in class, or one
+ * imported with the transcript another program already made (WBS-120), so the
+ * lecture is not downloaded and transcribed a second time.
+ */
 function lectureOnMac(media: Media, sourceId: string) {
   const removed = new Set(media.removed ?? []);
-  const mine = media.assets.filter((a) => a.source.type === "lms_video" && a.source.sourceId === sourceId);
+  const linked = media.recordings.filter((r) => r.lectureSourceId === sourceId && r.status !== "failed");
+  const recordingIds = new Set(linked.map((r) => r.id));
+  const videos = media.assets.filter((a) => a.source.type === "lms_video" && a.source.sourceId === sourceId);
+  const recorded = media.assets.filter((a) => a.source.type === "recording" && recordingIds.has(a.source.recordingId));
+  const mine = [...videos, ...recorded];
   const transcribed = mine.some((a) => media.transcripts.some((t) => t.sourceAssetId === a.id));
-  return { asset: mine.find((a) => !removed.has(a.id)), transcribed };
+  // A video download is preferred; a linked recording's original stands in for it.
+  const asset = videos.find((a) => !removed.has(a.id)) ?? recorded.find((a) => !removed.has(a.id));
+  return { asset, transcribed, linked: linked.length > 0 };
 }
 
 const lastJob = (media: Media, assetId: string) => media.jobs.filter((j) => j.sourceAssetId === assetId).toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt)).at(-1);
@@ -122,10 +134,12 @@ export class CatchUpService {
         // A lecture the student took off the dashboard list stays as it is.
         const lms = status?.items.find((i) => i.sourceRef === `commons:${video.sourceId}`);
         if (lms && hidden.has(itemKey(course.id, lms))) continue;
-        const { asset, transcribed } = lectureOnMac(media, video.sourceId);
+        const { asset, transcribed, linked } = lectureOnMac(media, video.sourceId);
         if (transcribed) continue;
         const step = { ...base, title: video.title.slice(0, 300), ref: video.sourceId };
         if (asset) retries.push({ ...step, kind: "transcribe" });
+        // A linked recording still being made or whose original was deleted: the lecture is covered.
+        else if (linked) continue;
         else downloads.push({ ...step, kind: "download" }, { ...step, kind: "transcribe" });
       }
     }

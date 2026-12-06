@@ -1,5 +1,5 @@
 import { CanvasClient, KHU_CANVAS_BASE_URL, LearningXClient } from "@learningxxx/collector";
-import { BrowserWindow, net, session } from "electron";
+import { BrowserWindow, dialog, net, session } from "electron";
 import { KHU_LOGIN_URL, type SchoolLoginDeps, type SignInPage } from "./school-login.ts";
 import { isAllowedLoginUrl, LOGIN_WEB_PREFERENCES } from "./window-options.ts";
 
@@ -252,7 +252,7 @@ export function openLmsItemPage(
   });
 }
 
-let watching: { window: BrowserWindow; closed: Promise<void> } | undefined;
+let watching: { window: BrowserWindow; closed: Promise<void>; open: (page: string) => void } | undefined;
 
 /** WBS-121: the LMS watch window while it is open, for the lecture queue that follows it. */
 export function watchWindow(): BrowserWindow | undefined {
@@ -277,7 +277,7 @@ export function openLmsWatchWindow(
   const page = `${KHU_CANVAS_BASE_URL}/courses/${encodeURIComponent(sourceCourseId)}/${path}`;
   if (watching && !watching.window.isDestroyed()) {
     watching.window.setTitle(`LMS에서 시청 · ${title}`);
-    void watching.window.loadURL(page).catch(() => undefined);
+    watching.open(page);
     watching.window.show();
     watching.window.focus();
     return watching.closed;
@@ -305,9 +305,22 @@ export function openLmsWatchWindow(
   });
   contents.on("will-navigate", (event, url) => schoolOnly(event, url));
   contents.on("will-redirect", (event, url) => schoolOnly(event, url));
+  // WBS-123: the lecture page asks before it is left (beforeunload). Electron
+  // would cancel the load silently, so the next lecture never opened. A page the
+  // app opens on the student's request (or the queue's next lecture) leaves at
+  // once; any other leave (the student's own link) asks the student here.
+  let leaving = false;
+  contents.on("will-prevent-unload", (event) => {
+    if (leaving) { event.preventDefault(); return; }
+    const choice = dialog.showMessageBoxSync(window, { type: "question", buttons: ["떠나기", "머무르기"], defaultId: 1, cancelId: 1, message: "이 LMS 페이지를 떠날까요?", detail: "강의 페이지가 떠나기 전에 확인을 요청했습니다." });
+    if (choice === 0) event.preventDefault();
+  });
+  contents.on("did-navigate", () => { leaving = false; });
+  contents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) leaving = false; });
+  const open = (url: string) => { leaving = true; void window.loadURL(url).catch(() => undefined); };
   const closed = new Promise<void>((resolve) => window.on("closed", () => { watching = undefined; resolve(); }));
-  watching = { window, closed };
-  void window.loadURL(page).catch(() => undefined);
+  watching = { window, closed, open };
+  open(page);
   return closed;
 }
 

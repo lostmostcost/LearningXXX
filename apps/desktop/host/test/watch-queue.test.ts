@@ -24,8 +24,9 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
   let account: string | undefined = ACC;
   let shown: string | undefined;
   const presence: Presence = { visible: true, locked: false, idleSec: 0 };
-  const p = { playing: false, position: 0, duration: 300, rate: 1, rates: [0.5, 1, 1.25, 1.5, 2], asking: false, ready: true };
+  const p = { playing: false, position: 0, duration: 300, rate: 1, rates: [0.5, 1, 1.25, 1.5, 2], asking: false, resume: false, ready: true, progressLine: true };
   const lmsKeeps = new Set<string>();
+  let slow = false;
   const statuses: Record<string, CourseLearningStatus> = {
     [C1]: status(C1, [
       item({ title: "1강", moduleItemId: "11" }),
@@ -40,7 +41,11 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
   const options: WatchQueueOptions = {
     accountKey: () => account,
     courses: async () => [course(C1, "과목1"), course(C2, "과목2")],
-    status: async (courseId, refresh) => { if (refresh) calls.push(`status:${courseId.slice(0, 2)}`); return statuses[courseId]; },
+    status: async (courseId, refresh) => {
+      if (refresh) calls.push(`status:${courseId.slice(0, 2)}`);
+      if (refresh && slow) await new Promise((r) => setTimeout(r, 60_000).unref());
+      return statuses[courseId];
+    },
     open: async (_courseId, id) => { calls.push(`open:${id}`); shown = id; Object.assign(p, { playing: false, position: 0, rate: 1 }); },
     shownItem: () => shown,
     player: {
@@ -53,11 +58,18 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
             if (it && !lmsKeeps.has(shown!)) it.completed = true;
           }
         }
-        return { ready: p.ready, playing: p.playing, ended: p.position >= p.duration, rate: p.rate, position: p.position, duration: p.duration, rates: p.rates, asking: p.asking };
+        return { ready: p.ready, playing: p.playing, ended: p.position >= p.duration, rate: p.rate, position: p.position, duration: p.duration, rates: p.rates, asking: p.asking, resume: p.resume };
       },
       play: async () => { calls.push("play"); p.playing = true; },
       pause: async () => { calls.push("pause"); p.playing = false; },
       setRate: async (r) => { calls.push(`rate:${r}`); p.rate = r; },
+      resume: async () => { calls.push("resume"); if (p.resume) Object.assign(p, { asking: false, resume: false, playing: true }); },
+      progress: async () => {
+        calls.push("progress");
+        if (!p.progressLine) return undefined;
+        const it = Object.values(statuses).flatMap((s) => s.items).find((i) => i.moduleItemId === shown);
+        return { completed: !!it?.completed, text: it?.completed ? "학습 진행 상태: 5분(100%) 완료" : "학습 진행 상태: 0초(0%) 미완료" };
+      },
     },
     presence: async () => ({ ...presence }),
     now: () => NOW,
@@ -71,6 +83,7 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
     service, calls, p, presence, lmsKeeps,
     setAccount: (a: string | undefined) => { account = a; },
     setShown: (s: string | undefined) => { shown = s; },
+    slowStatus: (on: boolean) => { slow = on; },
   };
 }
 
@@ -90,7 +103,44 @@ describe("WatchQueueService (WBS-121)", () => {
     const s = service.status();
     assert.equal(s.phase, "done");
     assert.deepEqual(s.steps.map((x) => [x.ref, x.state, x.message]), [["11", "done", "LMS 학습 완료"], ["21", "done", "LMS 학습 완료"]]);
-    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "open:21", "play", "rate:2"]);
+    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress"]);
+  });
+
+  it("moves on as soon as the page's own status button says 완료, without waiting for the course status (WBS-123)", async () => {
+    const t = setup();
+    const plan = await t.service.plan([`${C1}:16`]);
+    t.slowStatus(true); // the course status now takes far longer than the whole run may
+    t.service.start(plan.planId, 2);
+    await until(() => t.service.status().phase !== "running", "run ends");
+    assert.deepEqual(t.service.status().steps.map((x) => [x.state, x.message]), [["done", "LMS 학습 완료"], ["done", "LMS 학습 완료"]]);
+  });
+
+  it("reads the course status when the page shows no status line (WBS-123)", async () => {
+    const { service, calls, p } = setup();
+    p.progressLine = false;
+    const plan = await service.plan([`${C1}:16`]);
+    calls.length = 0;
+    service.start(plan.planId, 2);
+    await until(() => service.status().phase !== "running", "run ends");
+    assert.equal(service.status().phase, "done");
+    assert.ok(service.status().steps.every((x) => x.state === "done"));
+    assert.equal(calls.filter((c) => c.startsWith("status:")).length, 2, "one course read per lecture");
+  });
+
+  it("answers the player's question to go on from where the student stopped, only while the student is there (WBS-123)", async () => {
+    const { service, calls, p, presence } = setup();
+    p.duration = 1_000_000;
+    p.asking = true; p.resume = true;
+    presence.idleSec = 600;
+    const plan = await service.plan([`${C1}:16`]);
+    service.start(plan.planId, 2);
+    await until(() => /'예'를 눌러/.test(service.status().steps[0]!.message ?? ""), "waits for the student");
+    assert.ok(!calls.includes("resume"));
+    presence.idleSec = 0;
+    await until(() => calls.includes("rate:2"), "resumes and plays at speed");
+    assert.ok(calls.includes("resume"));
+    assert.ok(!calls.includes("play"), "the answer starts it; no extra play press");
+    await service.stop();
   });
 
   it("never goes above the player's menu or the chosen speed", () => {

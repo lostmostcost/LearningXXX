@@ -30,6 +30,14 @@ export interface PlayerState {
   rates: number[];
   /** The player asks the student something (a confirm box). */
   asking: boolean;
+  /** WBS-123: that question is whether to go on from where the student stopped. */
+  resume?: boolean;
+}
+
+/** WBS-123: the LMS's own learning line under the player, after its "학습 상태 확인" button. */
+export interface LmsProgress {
+  completed: boolean;
+  text: string;
 }
 
 export interface Presence {
@@ -56,13 +64,17 @@ export interface WatchQueueOptions {
     play: () => Promise<void>;
     pause: () => Promise<void>;
     setRate: (rate: number) => Promise<void>;
+    /** Answers [예] to the player's question to go on from where the student stopped. */
+    resume: () => Promise<void>;
+    /** Presses the page's "학습 상태 확인" button; undefined when the page has none. */
+    progress: () => Promise<LmsProgress | undefined>;
   };
   presence: () => Promise<Presence>;
   now?: () => Date;
   tickMs?: number;
   /** Time a lecture page is given to show its player. */
   loadMs?: number;
-  /** Time the LMS is given to take the player's last report before the status is read. */
+  /** Time between presses of the page's "학습 상태 확인" button after a lecture ends. */
   settleMs?: number;
 }
 
@@ -226,7 +238,11 @@ export class WatchQueueService {
       const here = presence.visible && !presence.locked;
       // Empty until the lecture's own video is known (a short intro may play first).
       const where = clock(p.duration) ? ` · ${clock(p.position) || "0:00"}/${clock(p.duration)}` : "";
-      if (p.asking) step.message = "플레이어의 안내 창에 답해 주세요.";
+      if (p.asking && p.resume && here && presence.idleSec < (started ? AWAY_IDLE_SEC : START_IDLE_SEC)) {
+        // The player asks whether to go on from where the student stopped: yes, as the student would.
+        await this.#o.player.resume();
+        step.message = "이전에 본 곳부터 이어서 재생하는 중";
+      } else if (p.asking) step.message = p.resume ? (!presence.visible ? "창이 보이면 이어서 재생합니다." : presence.locked ? "화면 잠금을 풀면 이어서 재생합니다." : "자리에 계시면 창에서 '예'를 눌러 이어서 재생하세요.") : "플레이어의 안내 창에 답해 주세요.";
       else if (p.playing) {
         started = true; pausedByUs = false;
         if (!here || presence.idleSec >= AWAY_IDLE_SEC) {
@@ -250,12 +266,23 @@ export class WatchQueueService {
       } else step.message = `직접 일시 정지함${where} · 다시 재생하면 이어집니다.`;
       await this.#wait(tick, signal);
     }
-    // The player reports the end to the LMS itself; give it a moment, then read the LMS.
+    // The player reports the end to the LMS itself. Press the page's own "학습 상태 확인"
+    // a few times until the LMS says 완료; otherwise the course status decides.
     step.message = "LMS 학습 완료를 확인하는 중";
-    await this.#wait(this.#o.settleMs ?? 8_000, signal);
-    this.#check(account, signal);
-    const item = await this.#o.status(step.courseId, true).then((s) => s?.items.find((i) => i.moduleItemId === step.ref)).catch(() => undefined);
-    if (item?.completed) { step.state = "done"; step.message = "LMS 학습 완료"; }
-    else { step.state = "failed"; step.message = "끝까지 재생했지만 LMS가 아직 완료로 표시하지 않았습니다. 강의 페이지에서 학습 상태를 확인하세요."; }
+    const settle = this.#o.settleMs ?? 2_000;
+    let progress: LmsProgress | undefined;
+    // The LMS may take a while to count the last report: about 1, 3, 7, 13 … 37 seconds after the end.
+    for (let i = 0; i < 8; i++) {
+      await this.#wait(i === 0 ? settle / 2 : settle * Math.min(i, 3), signal);
+      this.#check(account, signal);
+      if (this.#o.shownItem() !== step.ref) break;
+      progress = await this.#o.player.progress().catch(() => undefined);
+      if (!progress || progress.completed) break;
+    }
+    // Without 완료 on the page, the course status has the last word (and the dashboard's copy is read anyway).
+    const course = this.#o.status(step.courseId, true).then((s) => s?.items.find((i) => i.moduleItemId === step.ref)?.completed === true).catch(() => false);
+    const completed = progress?.completed || await course;
+    if (completed) { step.state = "done"; step.message = "LMS 학습 완료"; }
+    else { step.state = "failed"; step.message = `끝까지 재생했지만 LMS가 아직 완료로 표시하지 않았습니다${progress?.text ? ` (${progress.text})` : ""}. 강의 페이지에서 학습 상태를 확인하세요.`.slice(0, 300); }
   }
 }

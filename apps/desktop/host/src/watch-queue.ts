@@ -224,7 +224,8 @@ export class WatchQueueService {
       if (p.ended) break;
       const presence = await this.#o.presence();
       const here = presence.visible && !presence.locked;
-      const where = `${clock(p.position)}/${clock(p.duration)}`;
+      // Empty until the lecture's own video is known (a short intro may play first).
+      const where = clock(p.duration) ? ` · ${clock(p.position) || "0:00"}/${clock(p.duration)}` : "";
       if (p.asking) step.message = "플레이어의 안내 창에 답해 주세요.";
       else if (p.playing) {
         started = true; pausedByUs = false;
@@ -237,7 +238,7 @@ export class WatchQueueService {
           const target = rateFor(rate, p.rates);
           // Only once the lecture's own video plays (a short intro clip may come first).
           if (!rateTried && p.duration !== undefined) { rateTried = true; if (target !== undefined && Math.abs((p.rate ?? 1) - target) > 1e-6) await this.#o.player.setRate(target); }
-          step.message = `재생 중 · ${p.rate ?? 1}배속 · ${where}`;
+          step.message = `재생 중 · ${p.rate ?? 1}배속${where}`;
         }
       } else if (!started || pausedByUs) {
         if (here && presence.idleSec < START_IDLE_SEC) {
@@ -246,7 +247,7 @@ export class WatchQueueService {
         } else {
           step.message = !presence.visible ? "창이 보이면 재생합니다." : presence.locked ? "화면 잠금을 풀면 재생합니다." : "자리에 계시면 창에서 재생을 눌러 주세요.";
         }
-      } else step.message = `직접 일시 정지함 · ${where} · 다시 재생하면 이어집니다.`;
+      } else step.message = `직접 일시 정지함${where} · 다시 재생하면 이어집니다.`;
       await this.#wait(tick, signal);
     }
     // The player reports the end to the LMS itself; give it a moment, then read the LMS.

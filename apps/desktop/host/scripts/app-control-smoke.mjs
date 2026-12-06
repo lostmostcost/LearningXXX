@@ -252,10 +252,12 @@ try {
       await until(s => s.text.includes('정리본을 만들었습니다.'));
       await click('앱 정리본(Claude)');
       await until(s => s.text.includes('합성 UI 예제 문서입니다.'));
+      // WBS-125: the note is Markdown as a chat answer (no "## " or "$…$" left as text).
+      assert(snapshot.text.includes('불 대수') && !snapshot.text.includes('## 불 대수') && !/\$Y|\\cdot|\*\*핵심/.test(snapshot.text), 'readable note rendered as Markdown');
       await command({ op: 'render', name: 'readable-note-created' });
       await click('앱 정리본(Claude)');
       await click('전사 도구 · 수정·번역·정리');
-      checks.push('Visible transcript tools generate and open a readable note through the same public UI flow');
+      checks.push('Visible transcript tools generate and open a readable note through the same public UI flow; note rendered as Markdown (WBS-125)');
       await scrollMedia(-350);
       checks.push('Media week filters, empty and unfiled weeks, transcript reset and reassignment follow the selected original');
       await command({ op: 'render', name: 'layout-media' });

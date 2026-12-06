@@ -62,9 +62,27 @@ test("a readable note is made from the chosen version and kept as a document; on
   assert.match(asked[0]!, /^\[00:00\] /);
   const listing = await s.media.list(s.course.id);
   assert.deepEqual(listing.importedDocs?.[s.asset.id], ["readable_app"]);
-  assert.equal((await s.media.importedDoc(s.course.id, s.asset.id, "readable_app")).text, "## 정리\n[00:00] 첫 문장");
+  assert.equal((await s.media.importedDoc(s.course.id, s.asset.id, "readable_app")).text, "## 정리\n첫 문장", "kept and shown without clock marks (WBS-125)");
   assert.equal(listing.jobs.filter((j) => j.status === "succeeded").length, 1, "a note does not stop or replace transcription");
   await s.media.stop();
+});
+
+test("WBS-125: clock marks leave a readable note; code, other times and the text stay", async () => {
+  const { withoutTimestamps, readablePrompt: prompt } = await import("../src/readable-note.ts");
+  const note = [
+    "# 8.2 시스템 카탈로그", "", "## 개념", "",
+    "[00:02] 이제 시스템 카탈로그입니다.", "", "**[01:15]** 굵은 시각도 지웁니다.",
+    "- [1:02:03] 목록 항목", "*[00:20] 기울임 문단*", "[00:12–00:40] 범위도", "[03:00]", "",
+    "수업은 10:30에 시작하고 배열 a[0]은 그대로.", "```", "[00:05] 코드 안은 그대로", "```",
+  ].join("\n");
+  assert.equal(withoutTimestamps(note), [
+    "# 8.2 시스템 카탈로그", "", "## 개념", "",
+    "이제 시스템 카탈로그입니다.", "", "굵은 시각도 지웁니다.",
+    "- 목록 항목", "*기울임 문단*", "범위도", "",
+    "수업은 10:30에 시작하고 배열 a[0]은 그대로.", "```", "[00:05] 코드 안은 그대로", "```",
+  ].join("\n"));
+  assert.doesNotMatch(prompt("t", "x"), /앞에 붙입니다/);
+  assert.match(prompt("t", "x"), /시각 표시 없이/);
 });
 
 test("the readable runner uses an independent CLI session in an empty folder, returns the text and cleans up", async () => {

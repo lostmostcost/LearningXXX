@@ -10,6 +10,27 @@ const MAX_NOTE = 300_000;
 /** A run that takes longer than this is stopped. */
 const TIME_LIMIT_MS = 10 * 60_000;
 
+/** A clock mark like [12:34], [1:02:03] or [00:12–00:40], with emphasis around it and the space after it. */
+const MARK = String.raw`\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*[-~–—]\s*\d{1,2}:\d{2}(?::\d{2})?)?\]`;
+const TIMESTAMP = new RegExp(String.raw`(?:(\*\*|__|\*|_)${MARK}\1|${MARK})[ \t]*`, "g");
+
+/**
+ * WBS-125: a readable note is text only. Removes the clock marks of the
+ * transcript (older notes put [mm:ss] before every paragraph); code blocks are
+ * left as they are. A line that held nothing but a mark goes away.
+ */
+export function withoutTimestamps(note: string): string {
+  let fenced = false;
+  const lines: string[] = [];
+  for (const line of note.split("\n")) {
+    if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; lines.push(line); continue; }
+    if (fenced) { lines.push(line); continue; }
+    const kept = line.replace(TIMESTAMP, "");
+    if (kept.trim() || !line.trim()) lines.push(kept.replace(/^(\s*(?:[-*+]|\d+\.|>)\s+)\s+/, "$1"));
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
 /** The request to the CLI. The transcript itself goes in the prompt (stdin), never as a file the CLI could change. */
 export function readablePrompt(title: string, text: string): string {
   return [
@@ -17,7 +38,8 @@ export function readablePrompt(title: string, text: string): string {
     "",
     "규칙:",
     "- Markdown만 출력합니다(앞뒤 설명 없이).",
-    "- 주제가 바뀌는 곳에 소제목(##)을 두고, 문단마다 시작 시각 [mm:ss]를 앞에 붙입니다.",
+    "- 주제가 바뀌는 곳에 소제목(##)을 두고, 내용을 문단으로 묶습니다.",
+    "- 전사문 줄 앞의 시각([mm:ss])은 옮기지 않습니다. 정리본에는 시각 표시 없이 글만 둡니다.",
     "- 말버릇·반복·끊긴 말은 정리하되 강의 내용과 순서는 그대로 둡니다.",
     "- 문맥상 명백한 인식 오류만 고치고, 확실하지 않은 단어는 원문 그대로 두고 뒤에 (?)를 붙입니다.",
     "- 과제·시험·제출에 대한 언급은 빠뜨리지 않습니다.",

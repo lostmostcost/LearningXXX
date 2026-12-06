@@ -3954,6 +3954,44 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-124.md"
       ]
+    },
+    {
+      "id": "WBS-125",
+      "title": "정리본을 Markdown으로 보이고 시각 표시([mm:ss])를 지워 글만 남기기",
+      "phase": "MVP 검수",
+      "priority": "P2",
+      "deps": [
+        "WBS-069",
+        "WBS-122"
+      ],
+      "areas": [
+        "host",
+        "ui"
+      ],
+      "paths": [
+        "apps/desktop/host/src/readable-note.ts",
+        "apps/desktop/host/src/media-service.ts",
+        "apps/desktop/host/test/transcript-edit.test.ts",
+        "apps/desktop/host/scripts/app-control-smoke.mjs",
+        "apps/desktop/ui/src/TranscriptPanel.tsx",
+        "apps/desktop/ui/src/styles.css",
+        "apps/desktop/ui/src/fake-host.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/reviews/WBS-125.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-003",
+        "REQ-004"
+      ],
+      "acceptance": "녹음·전사 화면 '문서' 줄의 정리본·앱 정리본(Claude)이 채팅 답변처럼 Markdown(제목·목록·표·수식)으로 보인다. 정리본에는 [mm:ss]·[h:mm:ss]·범위 시각 표시가 없다(새 정리본은 요청과 저장 단계, 이전 정리본은 열 때 지움). 코드 블록과 본문 속 일반 시각(10:30)·배열 표기는 그대로다. 교정 기록·전사(md)·자막은 원문 그대로 보인다.",
+      "status": "Done",
+      "branch": "feat/WBS-125-readable-markdown",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-06): '정리본도 마크다운으로 깔끔하게 보이게 하고, 정리본에서는 타임스탬프는 지워서 텍스트만 깔끔하게 정리되게 해'. 저장된 이전 정리본 파일은 바꾸지 않고 열 때 지움(되돌릴 수 있게).",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-125.md"
+      ]
     }
   ],
   "qaPolicy": {

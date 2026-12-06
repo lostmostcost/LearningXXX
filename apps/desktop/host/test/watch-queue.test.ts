@@ -166,6 +166,18 @@ describe("WatchQueueService (WBS-121)", () => {
     assert.equal(stopped.steps[1]!.state, "skipped");
   });
 
+  it("waits for the lecture's own video before the speed and shows no empty position (intro clip)", async () => {
+    const { service, calls, p } = setup();
+    (p as { duration: number | undefined }).duration = undefined; // only the intro clip so far
+    const plan = await service.plan([`${C1}:16`]);
+    service.start(plan.planId, 2);
+    await until(() => service.status().steps[0]!.message === "재생 중 · 1배속", "plays the intro without a position");
+    assert.ok(!calls.some((c) => c.startsWith("rate:")), "no speed for the intro");
+    p.duration = 1_000_000; p.position = 0;
+    await until(() => /^재생 중 · 2배속 · \d+:\d\d\/\d+:\d\d$/.test(service.status().steps[0]!.message ?? ""), "speed and position once the lecture shows");
+    await service.stop();
+  });
+
   it("does nothing while the player asks the student something", async () => {
     const { service, calls, p } = setup();
     p.asking = true;

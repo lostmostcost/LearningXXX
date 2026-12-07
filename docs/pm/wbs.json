@@ -4106,6 +4106,41 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-128.md"
       ]
+    },
+    {
+      "id": "WBS-129",
+      "title": "자동 교정에서 고친 문장만 받아 원본에 작은 변경만 반영해 교정본 저장",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-083",
+        "WBS-126",
+        "WBS-127"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/readable-note.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/src/media-service.ts",
+        "apps/desktop/host/test/media-service.test.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/reviews/WBS-129.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-003",
+        "REQ-004"
+      ],
+      "acceptance": "자동 교정 요청은 고칠 문장만 번호와 함께 돌려 달라고 하고(없으면 {}), 앱은 돌아온 문장을 원본 문장과 글자 단위로 비교해 작은 변경(용어·띄어쓰기)만 원본에 반영한다. 요약·다시 쓴 문장(유사도 0.5 미만), 9자 이상 통째로 빠지거나 더해진 부분, 40자 넘는 바꿈, 없는 번호, 빈 문장은 원본을 유지한다. 저장되는 교정본은 모든 문장과 시각을 원본과 같은 수로 가지며 engine.version은 claude-code-changed-lines다.",
+      "status": "Done",
+      "branch": "feat/WBS-129-correction-changed-lines",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-07): '교정 방식에서 고친 줄만 돌려주게 하고, 보내준 고친 줄을 참고하여 알고리즘을 통해 원본에서 교정된 내역을 반영하여 교정본을 저장하도록 만들어줘. 이후 최신 main으로 앱 빌드해서 설치해줘'. 기존 교정은 전사 전체를 다시 출력해 사용량이 컸다.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-129.md"
+      ]
     }
   ],
   "qaPolicy": {

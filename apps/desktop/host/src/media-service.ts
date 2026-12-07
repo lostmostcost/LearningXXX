@@ -330,7 +330,7 @@ export class MediaService {
       const fixed = await run({ title: asset.title, context, lines: batch, signal });
       batch.forEach((line, i) => { const t = line.trim() ? fixed[i] ?? line : line; if (t !== line) changed++; out.push(t); });
     }
-    const saved = await this.saveCorrection(courseId, assetId, transcriptId, out, { name: AUTO_CORRECTION_ENGINE, version: "claude-code" });
+    const saved = await this.saveCorrection(courseId, assetId, transcriptId, out, { name: AUTO_CORRECTION_ENGINE, version: "claude-code-changed-lines" });
     return { ...saved, changed };
   }
 

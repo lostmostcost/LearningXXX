@@ -46,7 +46,7 @@ import { CourseKnowledgeService, SYLLABUS_TITLE } from "./course-knowledge.ts";
 import { SyllabusService } from "./syllabus.ts";
 import { pdfPageTexts } from "./pdf-text.ts";
 import { PdfTranslationService, pdfTranslatePrompt } from "./pdf-translate.ts";
-import { correctionPrompt, createClaudeTextRunner, createReadableRunner, mentionsPrompt, parseMentions, parseTranslation, translatePrompt } from "./readable-note.ts";
+import { applyCorrections, correctionPrompt, createClaudeTextRunner, createReadableRunner, mentionsPrompt, parseMentions, parseTranslation, translatePrompt } from "./readable-note.ts";
 import { AutomationService, lecturePlan } from "./automation.ts";
 import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
@@ -424,7 +424,8 @@ app.whenReady().then(async () => {
     translate: async ({ language, lines, signal }) => parseTranslation(await claudeText({ prompt: translatePrompt(language, lines), what: "번역", signal }), lines.length),
     mentions: async ({ title, text, transcript, signal }) => parseMentions(await claudeText({ prompt: mentionsPrompt(title, text), what: "과제·시험 안내 찾기", signal }), transcript),
     // WBS-083: automatic correction, and the hook that starts the automatic steps.
-    correct: async ({ title, context, lines, signal }) => parseTranslation(await claudeText({ prompt: correctionPrompt(title, context, lines), what: "자동 교정", signal }), lines.length),
+    // WBS-129: Claude returns only the fixed sentences; their small changes are applied to the original.
+    correct: async ({ title, context, lines, signal }) => applyCorrections(await claudeText({ prompt: correctionPrompt(title, context, lines), what: "자동 교정", signal }), lines),
     onTranscribed: (input) => automation?.transcribed(input),
     openOriginal: async (path) => { const error = await shell.openPath(path); if (error) throw new Error("원본을 여는 시스템 플레이어를 확인하세요."); },
     videos: async (course) => {

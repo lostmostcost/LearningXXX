@@ -236,3 +236,45 @@ test("WBS-083: automatic correction makes a new corrected version with the same 
   assert.ok(versions.some((t) => t.id === base.id), "the engine's version is kept");
   await media.stop();
 });
+
+test("WBS-129: the correction prompt asks only for fixed lines; small changes of those lines are applied to the original", async () => {
+  const { applyCorrections, correctionPrompt } = await import("../src/readable-note.ts");
+  const prompt = correctionPrompt("1강", "", ["가", "나"]);
+  assert.match(prompt, /고친 문장만 출력/);
+  assert.match(prompt, /\{\}만 출력/);
+  assert.match(prompt, /\n1\t가\n2\t나$/);
+  const lines = [
+    "오늘은 데이타 베이스의 트렌젝션을 봅니다",
+    "에스큐엘 문장으로 조회 합니다",
+    "이 문장은 그대로입니다",
+    "인덱스는 검색을 빠르게 하지만 삽입과 갱신을 느리게 만들 수 있다는 점을 기억해야 합니다",
+    "피엘 에스큐엘 블록을 만들고 커밋과 롤백을 써서 트랜잭션을 끝냅니다 그리고 예외 처리도 함께 봅니다",
+    "  ",
+  ];
+  const answer = 'ok {"1": "오늘은 데이터베이스의 트랜잭션을 봅니다", "2": "SQL 문장으로 조회합니다", "4": "인덱스는 중요합니다", "5": "PL/SQL 블록을 만들고 커밋과 롤백을 써서 트랜잭션을 끝냅니다", "6": "빈 줄", "9": "범위 밖"}';
+  const out = applyCorrections(answer, lines);
+  assert.equal(out.length, lines.length);
+  assert.equal(out[0], "오늘은 데이터베이스의 트랜잭션을 봅니다", "misheard words and spacing");
+  assert.equal(out[1], "SQL 문장으로 조회합니다");
+  assert.equal(out[2], undefined, "not returned = unchanged");
+  assert.equal(out[3], undefined, "a summarized line is not a correction");
+  assert.equal(out[4], "PL/SQL 블록을 만들고 커밋과 롤백을 써서 트랜잭션을 끝냅니다 그리고 예외 처리도 함께 봅니다", "the fix is kept, the dropped tail is not");
+  assert.equal(out[5], undefined, "a blank line stays blank");
+  assert.deepEqual(applyCorrections("{}", lines), lines.map(() => undefined));
+  assert.deepEqual(applyCorrections("고칠 것이 없습니다", lines), lines.map(() => undefined));
+
+  // Through the service: only the fixed line comes back; the saved version keeps every line and time.
+  const s = await setup();
+  const media = s.make(undefined, { correct: async ({ lines }) => applyCorrections(JSON.stringify({ "1": lines[0]!.replace("합성", "교정된") }), lines) });
+  await media.recover(); await tick();
+  s.finishWith({ language: "Korean", text: "합성 전사입니다. 둘째 문장.", words: [{ text: "합성", start: 0, end: 0.5 }, { text: "전사입니다.", start: 0.5, end: 1.2 }, { text: "둘째", start: 3, end: 3.4 }, { text: "문장.", start: 3.4, end: 4 }] });
+  await until(async () => (await media.list(s.course.id)).transcripts.length === 1);
+  const base = (await media.list(s.course.id)).transcripts[0]!;
+  const done = await media.autoCorrect(s.course.id, s.asset.id, base.id, new AbortController().signal);
+  assert.equal(done.changed, 1);
+  const corrected = (await media.list(s.course.id)).transcripts.find((t) => t.id === done.transcriptId)!;
+  assert.equal(corrected.engine.version, "claude-code-changed-lines");
+  assert.deepEqual(corrected.segments.map((x) => x.text), base.segments.map((x, i) => (i === 0 ? x.text.replace("합성", "교정된") : x.text)));
+  assert.deepEqual(corrected.segments.map((x) => [x.startMs, x.endMs]), base.segments.map((x) => [x.startMs, x.endMs]));
+  await media.stop();
+});

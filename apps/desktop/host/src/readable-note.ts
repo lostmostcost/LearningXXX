@@ -176,13 +176,17 @@ export function parseTranslation(answer: string, count: number): (string | undef
   });
 }
 
-/** WBS-083: numbered transcript sentences in, the same numbers with misheard words fixed out (parsed like a translation). */
+/**
+ * WBS-083/129: numbered transcript sentences in; only the sentences that need a
+ * fix come back, with their numbers (an empty object when none do), so the
+ * answer is a small fraction of the transcript.
+ */
 export function correctionPrompt(title: string, context: string, lines: readonly string[]): string {
   return [
     `다음은 대학 강의 "${title}"을 음성 인식으로 받아 적은 문장들입니다. 잘못 알아들은 단어(특히 전문 용어·영어 용어·고유 이름)와 띄어쓰기만 바로잡아 주세요.`,
-    "말한 내용을 바꾸거나 요약하거나 덧붙이지 않습니다. 확실하지 않으면 원래 문장 그대로 둡니다. 아래 과목 자료 이름은 용어를 맞추는 참고용입니다.",
+    "말한 내용을 바꾸거나 요약하거나 덧붙이지 않습니다. 확실하지 않으면 고치지 않습니다. 아래 과목 자료 이름은 용어를 맞추는 참고용입니다.",
     "",
-    'JSON 객체 하나만 출력합니다(앞뒤 설명·코드 블록 없이): {"1": "고친 문장", "2": "고친 문장", ...}. 번호는 아래와 같게, 모든 번호를 넣습니다.',
+    '고친 문장만 출력합니다. JSON 객체 하나만(앞뒤 설명·코드 블록 없이): {"번호": "고친 문장 전체", ...}. 번호는 아래 번호 그대로 쓰고, 고칠 것이 없는 문장은 넣지 않습니다. 고칠 문장이 하나도 없으면 {}만 출력합니다.',
     "",
     "## 과목 자료 이름",
     context.slice(0, 4000) || "(없음)",
@@ -190,4 +194,66 @@ export function correctionPrompt(title: string, context: string, lines: readonly
     "## 문장",
     ...lines.map((line, i) => `${i + 1}\t${line.replace(/\s+/g, " ").trim()}`),
   ].join("\n");
+}
+
+/** WBS-129: a fixed line further than this from the original (character similarity) is not a correction. */
+export const CORRECTION_MIN_SIMILARITY = 0.5;
+/** WBS-129: one changed place may insert or delete at most this many non-space characters on its own. */
+export const CORRECTION_MAX_PURE_EDIT = 8;
+/** WBS-129: one changed place may replace at most this many characters on either side. */
+export const CORRECTION_MAX_REPLACE = 40;
+/** WBS-129: lines longer than this (product of lengths) are not diffed and stay as they were. */
+const DIFF_LIMIT = 4_000_000;
+
+type Hunk = { from: number; to: number; insert: string };
+
+/** Character-level LCS diff of a → b as the changed places (ranges of a and their replacement). */
+function diffHunks(a: string, b: string): Hunk[] | undefined {
+  const n = a.length, m = b.length;
+  if (n * m > DIFF_LIMIT) return undefined;
+  const w = m + 1, len = new Uint32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+    len[i * w + j] = a[i] === b[j] ? len[(i + 1) * w + j + 1]! + 1 : Math.max(len[(i + 1) * w + j]!, len[i * w + j + 1]!);
+  const hunks: Hunk[] = [];
+  let i = 0, j = 0, open: Hunk | undefined;
+  const close = () => { if (open) { hunks.push(open); open = undefined; } };
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) { close(); i++; j++; continue; }
+    open ??= { from: i, to: i, insert: "" };
+    if (j < m && (i >= n || len[i * w + j + 1]! >= len[(i + 1) * w + j]!)) { open.insert += b[j]; j++; }
+    else { i++; open.to = i; }
+  }
+  close();
+  return hunks;
+}
+
+const visible = (text: string) => text.replace(/\s/g, "").length;
+
+/**
+ * WBS-129: the answer to correctionPrompt → one line per input line, the
+ * original with Claude's fixes applied, or undefined where nothing changes.
+ * The fixed line is compared with the original and only small, local changes
+ * (misheard words, spacing) are carried over; a rewritten, summarized or
+ * mostly dropped line, an unknown number or an empty answer keeps the original.
+ */
+export function applyCorrections(answer: string, lines: readonly string[]): (string | undefined)[] {
+  const proposed = parseTranslation(answer, lines.length);
+  return lines.map((raw, i) => {
+    const original = raw.replace(/\s+/g, " ").trim(), fixed = proposed[i]?.replace(/\s+/g, " ").trim();
+    if (!original || !fixed || fixed === original) return undefined;
+    const hunks = diffHunks(original, fixed);
+    if (!hunks) return undefined;
+    const kept = original.length - hunks.reduce((sum, h) => sum + (h.to - h.from), 0);
+    if ((2 * kept) / (original.length + fixed.length) < CORRECTION_MIN_SIMILARITY) return undefined;
+    let out = "", at = 0;
+    for (const h of hunks) {
+      const removed = original.slice(h.from, h.to);
+      const pure = !removed || !h.insert;
+      const accept = pure ? visible(removed + h.insert) <= CORRECTION_MAX_PURE_EDIT : removed.length <= CORRECTION_MAX_REPLACE && h.insert.length <= CORRECTION_MAX_REPLACE;
+      out += original.slice(at, h.from) + (accept ? h.insert : removed);
+      at = h.to;
+    }
+    out = (out + original.slice(at)).replace(/\s+/g, " ").trim();
+    return out && out !== original ? out : undefined;
+  });
 }

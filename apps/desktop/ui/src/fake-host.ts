@@ -46,7 +46,7 @@ export function installFakeHost(courseTitle: string): void {
   let fakeCatchUpDone = false;
   // WBS-121: a synthetic lecture queue; each lecture "plays" for a moment, then counts as completed.
   type FakeWatch = { courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
-  const fakeWatch: { plan?: { planId: string; steps: FakeWatch[] } | undefined; state: { phase: string; steps: FakeWatch[]; rate?: number; startedAt?: string; finishedAt?: string }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [] } };
+  const fakeWatch: { plan?: { planId: string; steps: FakeWatch[] } | undefined; state: { phase: string; steps: FakeWatch[]; rate?: number; background?: boolean; startedAt?: string; finishedAt?: string }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [] } };
   const fakeWatched = new Set<string>();
   let fakeRec: { id: string; courseId: string; bytes: number } | undefined;
   const fakeCorrections: (typeof SAMPLE_TRANSCRIPT)[] = [];
@@ -230,7 +230,7 @@ export function installFakeHost(courseTitle: string): void {
       const plan = fakeWatch.plan;
       if (!plan || plan.planId !== p.planId) return fail("INVALID_REQUEST", "확인한 목록이 바뀌었습니다. 다시 확인하세요.");
       fakeWatch.plan = undefined;
-      fakeWatch.state = { phase: "running", steps: plan.steps.map((x) => ({ ...x })), rate: Number(p.rate), startedAt: now() };
+      fakeWatch.state = { phase: "running", steps: plan.steps.map((x) => ({ ...x })), rate: Number(p.rate), background: Boolean(p.background), startedAt: now() };
       const tick = () => {
         const state = fakeWatch.state;
         if (state.phase !== "running") return;
@@ -244,6 +244,10 @@ export function installFakeHost(courseTitle: string): void {
       return ok(fakeWatch.state);
     },
     "watchlist.status": () => ok(fakeWatch.state),
+    "watchlist.setBackground": (p) => {
+      if (fakeWatch.state.phase === "running") fakeWatch.state.background = Boolean(p.background);
+      return ok(fakeWatch.state);
+    },
     "watchlist.stop": () => {
       clearTimeout(fakeWatch.timer);
       const state = fakeWatch.state;

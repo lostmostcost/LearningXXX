@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Course, CourseLearningStatus, LearningItem } from "@learningxxx/contracts";
-import { AWAY_IDLE_SEC, WatchQueueService, itemOf, rateButtonId, rateFor, type Presence, type WatchQueueOptions } from "../src/watch-queue.ts";
+import { WatchQueueService, itemOf, rateButtonId, rateFor, type WatchQueueOptions } from "../src/watch-queue.ts";
 
 const ACC = "a".repeat(64);
 const C1 = "11111111-1111-4111-8111-111111111111", C2 = "22222222-2222-4222-8222-222222222222";
@@ -23,7 +23,6 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
   const calls: string[] = [];
   let account: string | undefined = ACC;
   let shown: string | undefined;
-  const presence: Presence = { visible: true, locked: false, idleSec: 0 };
   const p = { playing: false, position: 0, duration: 300, rate: 1, rates: [0.5, 1, 1.25, 1.5, 2], asking: false, resume: false, ready: true, progressLine: true };
   const lmsKeeps = new Set<string>();
   let slow = false;
@@ -46,7 +45,11 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
       if (refresh && slow) await new Promise((r) => setTimeout(r, 60_000).unref());
       return statuses[courseId];
     },
-    open: async (_courseId, id) => { calls.push(`open:${id}`); shown = id; Object.assign(p, { playing: false, position: 0, rate: 1 }); },
+    open: async (_courseId, id, opts) => {
+      calls.push(opts?.background ? `open:${id}:bg` : `open:${id}`);
+      shown = id;
+      Object.assign(p, { playing: false, position: 0, rate: 1 });
+    },
     shownItem: () => shown,
     player: {
       state: async () => {
@@ -61,7 +64,6 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
         return { ready: p.ready, playing: p.playing, ended: p.position >= p.duration, rate: p.rate, position: p.position, duration: p.duration, rates: p.rates, asking: p.asking, resume: p.resume };
       },
       play: async () => { calls.push("play"); p.playing = true; },
-      pause: async () => { calls.push("pause"); p.playing = false; },
       setRate: async (r) => { calls.push(`rate:${r}`); p.rate = r; },
       resume: async () => { calls.push("resume"); if (p.resume) Object.assign(p, { asking: false, resume: false, playing: true }); },
       progress: async () => {
@@ -71,8 +73,8 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
         return { completed: !!it?.completed, text: it?.completed ? "학습 진행 상태: 5분(100%) 완료" : "학습 진행 상태: 0초(0%) 미완료" };
       },
     },
-    presence: async () => ({ ...presence }),
-    closeWindow: () => { calls.push("close"); },
+    setWindowBackground: (bg) => { calls.push(`bg:${bg ? "on" : "off"}`); },
+    closeWindow: () => { calls.push("close"); shown = undefined; },
     now: () => NOW,
     tickMs: 1,
     loadMs: 200,
@@ -81,7 +83,7 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
   };
   const service = new WatchQueueService(options);
   return {
-    service, calls, p, presence, lmsKeeps,
+    service, calls, p, lmsKeeps,
     setAccount: (a: string | undefined) => { account = a; },
     setShown: (s: string | undefined) => { shown = s; },
     slowStatus: (on: boolean) => { slow = on; },
@@ -103,25 +105,77 @@ describe("WatchQueueService (WBS-121)", () => {
     await until(() => service.status().phase !== "running", "run ends");
     const s = service.status();
     assert.equal(s.phase, "done");
+    assert.equal(s.background, false);
     assert.deepEqual(s.steps.map((x) => [x.ref, x.state, x.message]), [["11", "done", "LMS 학습 완료"], ["21", "done", "LMS 학습 완료"]]);
     assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress", "close"]);
   });
 
-  it("closes the window only when the last lecture is completed and still shown (WBS-124)", async () => {
-    { // the LMS does not count the last one: the window stays for the student to check
+  it("plays in background mode when chosen, and closes the hidden window on completion, failure, or stop", async () => {
+    { // normal background completion
+      const { service, calls } = setup();
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 1.5, true);
+      await until(() => service.status().phase !== "running", "run ends");
+      const s = service.status();
+      assert.equal(s.phase, "done");
+      assert.equal(s.background, true);
+      assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11:bg", "play", "rate:1.5", "progress", "open:21:bg", "play", "rate:1.5", "progress", "close"]);
+    }
+    { // last lecture failed in background: hidden window is still closed so it does not linger invisibly
       const { service, calls, lmsKeeps } = setup();
       lmsKeeps.add("21");
       const plan = await service.plan([`${C1}:16`]);
-      service.start(plan.planId, 2);
+      service.start(plan.planId, 2, true);
+      await until(() => service.status().phase !== "running", "run ends");
+      assert.equal(service.status().steps[1]!.state, "failed");
+      assert.ok(calls.includes("close"));
+    }
+    { // stopped in background: hidden window is closed
+      const { service, calls, p } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2, true);
+      await until(() => calls.includes("play"), "starts");
+      const stopped = await service.stop();
+      assert.equal(stopped.phase, "cancelled");
+      assert.equal(stopped.background, true);
+      assert.ok(calls.includes("close"));
+    }
+  });
+
+  it("switches between visible and background mode live while running", async () => {
+    const { service, calls, p } = setup();
+    p.duration = 1_000_000;
+    p.asking = true;
+    const plan = await service.plan([`${C1}:16`]);
+    service.start(plan.planId, 2, true);
+    await until(() => /백그라운드 재생을 끄면/.test(service.status().steps[0]!.message ?? ""), "explains how to show the hidden window");
+    const visible = service.setBackground(false);
+    assert.equal(visible.background, false);
+    assert.ok(calls.includes("bg:off"));
+    await until(() => service.status().steps[0]!.message === "플레이어의 안내 창에 답해 주세요.", "updates message once visible");
+    const hidden = service.setBackground(true);
+    assert.equal(hidden.background, true);
+    assert.ok(calls.includes("bg:on"));
+    await service.stop();
+    assert.ok(calls.includes("close"));
+  });
+
+  it("closes the visible window only when the last lecture is completed and still shown (WBS-124)", async () => {
+    { // the LMS does not count the last one: the visible window stays for the student to check
+      const { service, calls, lmsKeeps } = setup();
+      lmsKeeps.add("21");
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2, false);
       await until(() => service.status().phase !== "running", "run ends");
       assert.equal(service.status().steps[1]!.state, "failed");
       assert.ok(!calls.includes("close"));
     }
-    { // stopped by the student: the lecture stays in its window
+    { // stopped by the student in visible mode: the lecture stays in its window
       const { service, calls, p } = setup();
       p.duration = 1_000_000;
       const plan = await service.plan([`${C1}:16`]);
-      service.start(plan.planId, 2);
+      service.start(plan.planId, 2, false);
       await until(() => calls.includes("play"), "starts");
       await service.stop();
       assert.ok(!calls.includes("close"));
@@ -149,16 +203,12 @@ describe("WatchQueueService (WBS-121)", () => {
     assert.equal(calls.filter((c) => c.startsWith("status:")).length, 2, "one course read per lecture");
   });
 
-  it("answers the player's question to go on from where the student stopped, only while the student is there (WBS-123)", async () => {
-    const { service, calls, p, presence } = setup();
+  it("automatically answers the player's question to go on from where the student stopped (WBS-123)", async () => {
+    const { service, calls, p } = setup();
     p.duration = 1_000_000;
     p.asking = true; p.resume = true;
-    presence.idleSec = 600;
     const plan = await service.plan([`${C1}:16`]);
-    service.start(plan.planId, 2);
-    await until(() => /'예'를 눌러/.test(service.status().steps[0]!.message ?? ""), "waits for the student");
-    assert.ok(!calls.includes("resume"));
-    presence.idleSec = 0;
+    service.start(plan.planId, 2, true);
     await until(() => calls.includes("rate:2"), "resumes and plays at speed");
     assert.ok(calls.includes("resume"));
     assert.ok(!calls.includes("play"), "the answer starts it; no extra play press");
@@ -178,64 +228,31 @@ describe("WatchQueueService (WBS-121)", () => {
     assert.equal(itemOf("about:blank"), "");
   });
 
-  it("does not start without recent input; the student's own play press is followed", async () => {
-    const { service, calls, presence, p } = setup();
-    presence.idleSec = 600;
-    const plan = await service.plan([`${C1}:16`]);
-    service.start(plan.planId, 1.5);
-    await until(() => service.status().steps[0]!.message === "자리에 계시면 창에서 재생을 눌러 주세요.", "waits for the student");
-    assert.ok(!calls.includes("play"));
-    p.playing = true; // the student pressed play in the player
-    presence.idleSec = 0;
-    await until(() => service.status().phase !== "running", "run ends");
-    assert.equal(service.status().phase, "done");
-    assert.ok(calls.includes("rate:1.5"));
-  });
-
-  it("pauses when the window is covered and resumes when it is seen again with recent input", async () => {
-    const { service, calls, presence, p } = setup();
-    p.duration = 1_000_000; // long enough to look at it while it plays
-    const plan = await service.plan([`${C1}:16`]);
-    service.start(plan.planId, 2);
-    await until(() => calls.includes("play"), "starts");
-    presence.visible = false;
-    await until(() => calls.includes("pause"), "pauses when covered");
-    assert.match(service.status().steps[0]!.message!, /창이 가려져/);
-    const plays = calls.filter((c) => c === "play").length;
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(calls.filter((c) => c === "play").length, plays, "no play while covered");
-    presence.visible = true;
-    await until(() => calls.filter((c) => c === "play").length > plays, "resumes");
-    await service.stop();
-  });
-
-  it("pauses after a long time without input and waits for the student", async () => {
-    const { service, calls, presence, p } = setup();
-    p.duration = 1_000_000;
-    const plan = await service.plan([`${C1}:16`]);
-    service.start(plan.planId, 2);
-    await until(() => calls.includes("play"), "starts");
-    presence.idleSec = AWAY_IDLE_SEC;
-    await until(() => calls.includes("pause"), "pauses when away");
-    await until(() => service.status().steps[0]!.message === "자리에 계시면 창에서 재생을 눌러 주세요.", "asks for the student");
-    assert.equal(calls.filter((c) => c === "play").length, 1);
-    await service.stop();
-  });
-
-  it("leaves a lecture the student paused as it is", async () => {
-    const { service, calls, p } = setup();
-    p.duration = 1_000_000;
-    const plan = await service.plan([`${C1}:16`]);
-    service.start(plan.planId, 2);
-    await until(() => calls.includes("rate:2"), "plays at speed");
-    p.playing = false; // the student pressed pause
-    await until(() => /직접 일시 정지함/.test(service.status().steps[0]!.message ?? ""), "notes the student's pause");
-    await new Promise((r) => setTimeout(r, 20));
-    assert.equal(calls.filter((c) => c === "play").length, 1, "not played again");
-    const stopped = await service.stop();
-    assert.equal(stopped.phase, "cancelled");
-    assert.ok(!calls.includes("pause"), "stopping leaves the lecture as it is");
-    assert.equal(stopped.steps[1]!.state, "skipped");
+  it("leaves a lecture the student paused in a visible window as it is, but resumes unexpected pauses in background mode", async () => {
+    { // visible window: manual pause is respected
+      const { service, calls, p } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2, false);
+      await until(() => calls.includes("rate:2"), "plays at speed");
+      p.playing = false; // the student pressed pause
+      await until(() => /직접 일시 정지함/.test(service.status().steps[0]!.message ?? ""), "notes the student's pause");
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(calls.filter((c) => c === "play").length, 1, "not played again");
+      const stopped = await service.stop();
+      assert.equal(stopped.phase, "cancelled");
+      assert.equal(stopped.steps[1]!.state, "skipped");
+    }
+    { // background window: unexpected pause resumes automatically
+      const { service, calls, p } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2, true);
+      await until(() => calls.includes("rate:2"), "plays at speed");
+      p.playing = false;
+      await until(() => calls.filter((c) => c === "play").length >= 2, "resumes in background");
+      await service.stop();
+    }
   });
 
   it("waits for the lecture's own video before the speed and shows no empty position (intro clip)", async () => {

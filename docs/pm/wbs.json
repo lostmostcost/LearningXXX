@@ -4141,6 +4141,59 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-129.md"
       ]
+    },
+    {
+      "id": "WBS-130",
+      "title": "CR-054 정책 변경: 온라인 강의 이어 보기 백그라운드 재생 토글 및 가시성·자리비움 자동 일시 정지 제거",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-121",
+        "WBS-123",
+        "WBS-124"
+      ],
+      "areas": [
+        "host",
+        "ui",
+        "shared"
+      ],
+      "paths": [
+        "packages/contracts/src/learning.ts",
+        "packages/contracts/src/ipc.ts",
+        "packages/contracts/test/contracts.test.ts",
+        "apps/desktop/host/src/lms-session.ts",
+        "apps/desktop/host/src/learning-status.ts",
+        "apps/desktop/host/src/lms-player.ts",
+        "apps/desktop/host/src/watch-queue.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/src/preload.cjs",
+        "apps/desktop/host/test/watch-queue.test.ts",
+        "apps/desktop/host/scripts/app-control-smoke.mjs",
+        "apps/desktop/ui/src/WatchQueuePanel.tsx",
+        "apps/desktop/ui/src/catch-up.ts",
+        "apps/desktop/ui/src/fake-host.ts",
+        "apps/desktop/ui/src/styles.css",
+        "apps/desktop/ui/test/catch-up.test.ts",
+        "docs/plans/PLAN-054-learning-status.md",
+        "docs/specs/PRD-001.md",
+        "docs/specs/SPEC-003.md",
+        "docs/specs/SPEC-007.md",
+        "docs/pm/wbs.json",
+        "docs/pm/reviews/WBS-130.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "acceptance": "대시보드 '온라인 강의 이어 보기'에서 백그라운드 재생 토글로 창 띄우기 또는 백그라운드(숨김 창·음소거) 재생을 선택할 수 있고 선택 상태가 저장된다. 실행 중에도 토글로 시청 창을 즉시 보이거나 숨길 수 있다. 창 가림·화면 잠금·자리비움 자동 일시 정지가 제거되어 자율적으로 재생되며, 이어 재생 질문에는 자동으로 [예]를 누른다. 백그라운드 모드는 완료·실패·중지 시 숨김 창을 닫아 백그라운드에 남지 않으며, 수동 'LMS에서 시청'과 퀴즈 열기는 기존처럼 보이는 창으로 열린다. 진도 보고 위조·건너뛰기·플레이어 제공 배속 초과는 하지 않는다.",
+      "status": "Done",
+      "branch": "feat/WBS-130-watch-background-toggle",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-09): CR-054 정책을 변경해 온라인 강의 이어 보기를 백그라운드 숨김 창으로도 동작하게 하고, 화면 가림·자리비움 자동 일시 정지를 없애며, 창 띄우기/백그라운드 재생을 토글로 선택할 수 있게 수정.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-130.md"
+      ]
     }
   ],
   "qaPolicy": {

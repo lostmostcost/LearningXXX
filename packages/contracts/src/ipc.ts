@@ -177,10 +177,12 @@ export const IpcChannels = {
    * course of the account, read fresh; `skip` as for catchup.plan. Changes nothing.
    */
   "watchlist.plan": { request: z.object({ skip: z.array(z.string().max(600)).max(2000).optional() }), response: WatchPlan },
-  /** Plays the confirmed lectures one after another in the LMS player window, at most at `rate`. */
-  "watchlist.start": { request: z.object({ planId: Id, rate: WatchRate }), response: WatchState },
+  /** Plays the confirmed lectures one after another in the LMS player, visible or in a hidden background window. */
+  "watchlist.start": { request: z.object({ planId: Id, rate: WatchRate, background: z.boolean().optional() }), response: WatchState },
   "watchlist.status": { request: z.object({}), response: WatchState },
-  /** Stops moving on; the lecture playing now is left as it is in its window. */
+  /** Switches the active watch window between visible and hidden background playback. */
+  "watchlist.setBackground": { request: z.object({ background: z.boolean() }), response: WatchState },
+  /** Stops moving on; closes the window in background mode or leaves it open when visible. */
   "watchlist.stop": { request: z.object({}), response: WatchState },
   /**
    * CR-054 / WBS-056: the user opened this LMS material (PDF) in the app; let

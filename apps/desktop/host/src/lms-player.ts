@@ -1,11 +1,12 @@
-import { powerMonitor, type BrowserWindow, type WebFrameMain } from "electron";
-import { itemOf, rateButtonId, type LmsProgress, type PlayerState, type Presence } from "./watch-queue.ts";
+import type { BrowserWindow, WebFrameMain } from "electron";
+import { itemOf, rateButtonId, type LmsProgress, type PlayerState } from "./watch-queue.ts";
 
 /**
- * WBS-121: the official Commons player inside the LMS watch window, as the
- * student would use it. Only the player's own buttons are pressed (play,
- * pause, a speed from its speed menu); the video element is read, never
- * seeked, sped up past the menu or muted, and nothing is sent to the LMS.
+ * WBS-121 (CR-054 policy updated 2026-12-09): the official Commons player inside
+ * the LMS watch window (visible or hidden background window). Only the player's
+ * own buttons are pressed (play, resume, a speed from its speed menu); the
+ * video element is read, never seeked or sped up past the menu, and nothing is
+ * sent to the LMS.
  * Measured 2026-12-06: LMS item page → LearningX attendance frame →
  * `commons.khu.ac.kr/em/<id>` player with `.vc-front-screen-play-btn`,
  * `.vc-pctrl-play-pause-btn` and `#vc-pctrl-playback-rate-{05,10,12.5,15,20}`.
@@ -43,13 +44,6 @@ if (playing) return "playing";
 const front = document.querySelector(".vc-front-screen-play-btn");
 if (visible(front)) { front.click(); return "front"; }
 const button = document.querySelector(".vc-pctrl-play-pause-btn.vc-pctrl-on-pause");
-if (button) { button.click(); return "control"; }
-return "none";
-})()`;
-
-export const PAUSE_SCRIPT = `(() => { ${MAIN}
-if (!playing) return "paused";
-const button = document.querySelector(".vc-pctrl-play-pause-btn");
 if (button) { button.click(); return "control"; }
 return "none";
 })()`;
@@ -97,7 +91,7 @@ export function createLmsPlayer(window: () => BrowserWindow | undefined) {
   const run = async <T>(script: string, prefix = PLAYER_ORIGIN): Promise<T | undefined> => {
     const frame = frameAt(window(), prefix);
     if (!frame) return undefined;
-    // A user gesture, as a click by the student would be, so the player may start with sound.
+    // A user gesture, as a click by the student would be, so the player may start playback.
     return (await frame.executeJavaScript(script, true)) as T;
   };
   return {
@@ -108,19 +102,9 @@ export function createLmsPlayer(window: () => BrowserWindow | undefined) {
     player: {
       state: () => run<PlayerState>(STATE_SCRIPT),
       play: async () => { await run(PLAY_SCRIPT); },
-      pause: async () => { await run(PAUSE_SCRIPT); },
       setRate: async (rate: number) => { await run(rateScript(rate)); },
       resume: async () => { await run(RESUME_SCRIPT); },
       progress: () => run<LmsProgress>(PROGRESS_SCRIPT, ATTENDANCE_PAGE),
-    },
-    presence: async (): Promise<Presence> => {
-      const w = window();
-      const idleSec = powerMonitor.getSystemIdleTime();
-      const locked = powerMonitor.getSystemIdleState(1) === "locked";
-      if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) return { visible: false, locked, idleSec };
-      // macOS reports a fully covered window as hidden to the page.
-      const shown = await w.webContents.executeJavaScript("document.visibilityState", false).catch(() => "hidden");
-      return { visible: shown === "visible", locked, idleSec };
     },
   };
 }

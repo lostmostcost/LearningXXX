@@ -189,8 +189,8 @@ export interface LearningStatusOptions {
    * "failed" otherwise. Absent, view records are not offered.
    */
   openItemPage?: (page: { sourceCourseId: string; moduleItemId: string }) => Promise<"recorded" | "sign_in" | "failed">;
-  /** WBS-057/059: open an LMS page (a lecture or a quiz) in a visible window; resolves when the user closes it. */
-  openWatchWindow?: (page: { sourceCourseId: string; title: string } & ({ moduleItemId: string } | { quizId: string })) => Promise<void>;
+  /** WBS-057/059: open an LMS page (a lecture or a quiz) in the watch window (visible by default, or hidden background when requested); resolves when closed. */
+  openWatchWindow?: (page: { sourceCourseId: string; title: string } & ({ moduleItemId: string } | { quizId: string }), options?: { background?: boolean }) => Promise<void>;
   /** WBS-057: after the watch window closed and the status was read again. */
   onWatchClosed?: (courseId: string, moduleItemId: string) => void;
 }
@@ -290,7 +290,7 @@ export class LearningStatusService {
    * the user watches; the app reports nothing itself. When it closes, the
    * status is read again so the attendance shown matches the LMS.
    */
-  async watch(courseId: string, moduleItemId: string): Promise<void> {
+  async watch(courseId: string, moduleItemId: string, options?: { background?: boolean }): Promise<void> {
     const open = this.#o.openWatchWindow;
     if (!open) fail("NOT_FOUND", "LMS 시청 창을 열 수 없습니다.");
     const account = this.#o.accountKey();
@@ -300,7 +300,7 @@ export class LearningStatusService {
     if (!item || (item.kind !== "video" && item.kind !== "live")) fail("SCOPE_VIOLATION", "LMS 동영상 강의만 시청 창으로 엽니다.");
     if (item.period === "not_open") fail("SCOPE_VIOLATION", "아직 열리지 않은 강의입니다.");
     await this.#o.ensureSignedIn().catch(() => undefined);
-    const closed = open({ sourceCourseId: course.sourceCourseId, moduleItemId, title: item.title.slice(0, 120) });
+    const closed = open({ sourceCourseId: course.sourceCourseId, moduleItemId, title: item.title.slice(0, 120) }, options);
     void closed.then(async () => {
       if (this.#o.accountKey() !== account) return;
       await this.status(courseId, true).catch(() => undefined);

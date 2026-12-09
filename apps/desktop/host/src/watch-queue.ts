@@ -3,18 +3,12 @@ import type { Course, CourseLearningStatus, LearningItem, WatchPlan, WatchRate, 
 import { itemKey } from "./catch-up.ts";
 
 /**
- * WBS-121: online lectures one after another in the LMS's own player window,
- * only while the student is in front of it. Owner direction 2026-12-06 within
- * CR-054: the student watches; the app never plays in a hidden window, never
- * seeks, skips or reports progress, and never goes beyond the player's own
- * speed buttons (at most 2×).
- *
- * Presence: the player window is shown and not covered, the screen is not
- * locked, and the student used the Mac recently. A lecture starts or resumes
- * by itself only with input in the last START_IDLE seconds; a playing lecture
- * is paused when the window is hidden, the screen locks, or nothing was
- * touched for AWAY_IDLE seconds. Otherwise the student presses the player's
- * play button, and the queue follows from there.
+ * WBS-121 (CR-054 policy updated 2026-12-09): online lectures one after another
+ * in the LMS's own player, either in a visible browser window or in a hidden
+ * muted background window according to the user's toggle. Window-covered,
+ * screen-lock, and away-idle auto-pause are removed so the student decides
+ * freely how to watch. The app never seeks, skips, or reports progress itself,
+ * and never goes beyond the player's own speed buttons (at most 2×).
  */
 
 /** What the player frame shows; read from the official player's own page. */
@@ -40,20 +34,12 @@ export interface LmsProgress {
   text: string;
 }
 
-export interface Presence {
-  /** The player window is shown, not minimized and not covered. */
-  visible: boolean;
-  locked: boolean;
-  /** Seconds since the last keyboard or mouse input on this Mac. */
-  idleSec: number;
-}
-
 export interface WatchQueueOptions {
   accountKey: () => string | undefined;
   courses: () => Promise<Course[]>;
   status: (courseId: string, refresh: boolean) => Promise<CourseLearningStatus | undefined>;
   /** Opens (or loads into) the LMS player window: LearningStatusService.watch. */
-  open: (courseId: string, moduleItemId: string) => Promise<void>;
+  open: (courseId: string, moduleItemId: string, options?: { background?: boolean }) => Promise<void>;
   /**
    * The module item the player window shows now: undefined when the window is
    * closed, "" while it shows something else (loading, the school sign-in).
@@ -62,15 +48,15 @@ export interface WatchQueueOptions {
   player: {
     state: () => Promise<PlayerState | undefined>;
     play: () => Promise<void>;
-    pause: () => Promise<void>;
     setRate: (rate: number) => Promise<void>;
     /** Answers [예] to the player's question to go on from where the student stopped. */
     resume: () => Promise<void>;
     /** Presses the page's "학습 상태 확인" button; undefined when the page has none. */
     progress: () => Promise<LmsProgress | undefined>;
   };
-  presence: () => Promise<Presence>;
-  /** WBS-124: closes the player window (after the last lecture the LMS counts as completed). */
+  /** Switches the active watch window between visible and hidden background playback. */
+  setWindowBackground?: (background: boolean) => void;
+  /** WBS-124: closes the player window (after the last lecture completes, or when a background run ends). */
   closeWindow?: () => void;
   now?: () => Date;
   tickMs?: number;
@@ -79,11 +65,6 @@ export interface WatchQueueOptions {
   /** Time between presses of the page's "학습 상태 확인" button after a lecture ends. */
   settleMs?: number;
 }
-
-/** Starts or resumes by itself only after input this recent. */
-export const START_IDLE_SEC = 5 * 60;
-/** A playing lecture is paused after this long without input. */
-export const AWAY_IDLE_SEC = 30 * 60;
 
 /** An open lecture the LMS does not count as completed yet. */
 export function watchable(item: LearningItem, now: Date): item is LearningItem & { moduleItemId: string } {
@@ -126,6 +107,7 @@ export class WatchQueueService {
   readonly #o: WatchQueueOptions;
   #plan: { id: string; account: string; steps: WatchStep[] } | undefined;
   #state: WatchState = { phase: "idle", steps: [] };
+  #background = false;
   #abort: AbortController | undefined;
   #done: Promise<void> = Promise.resolve();
 
@@ -155,19 +137,30 @@ export class WatchQueueService {
     return { planId: this.#plan.id, steps: steps.map((s) => ({ ...s })), problems };
   }
 
-  start(planId: string, rate: WatchRate): WatchState {
+  start(planId: string, rate: WatchRate, background = false): WatchState {
     if (this.#state.phase === "running") throw Object.assign(new Error("busy"), { appError: { code: "INVALID_REQUEST", message: "이미 이어 보는 중입니다.", retryable: false } });
     const plan = this.#plan;
     if (!plan || plan.id !== planId || plan.account !== this.#o.accountKey()) throw Object.assign(new Error("stale plan"), { appError: { code: "INVALID_REQUEST", message: "확인한 목록이 바뀌었습니다. 다시 확인하세요.", retryable: false } });
     this.#plan = undefined;
+    this.#background = background;
     const abort = new AbortController();
     this.#abort = abort;
-    this.#state = { phase: "running", steps: plan.steps.map((s) => ({ ...s })), rate, startedAt: this.#now().toISOString().replace(/\.\d{3}Z$/, "Z") };
+    this.#state = { phase: "running", steps: plan.steps.map((s) => ({ ...s })), rate, background, startedAt: this.#now().toISOString().replace(/\.\d{3}Z$/, "Z") };
     this.#done = this.#run(plan.account, rate, abort.signal);
     return this.status();
   }
 
-  /** Stops moving on. The lecture playing now stays as it is in its window. */
+  /** Switches the active watch window between visible and hidden background playback. */
+  setBackground(background: boolean): WatchState {
+    this.#background = background;
+    if (this.#state.phase === "running") {
+      this.#state = { ...this.#state, background };
+      this.#o.setWindowBackground?.(background);
+    }
+    return this.status();
+  }
+
+  /** Stops moving on. Closes the hidden window in background mode; leaves a visible window open. */
   async stop(): Promise<WatchState> {
     if (this.#state.phase === "running") { this.#abort?.abort(); await this.#done; }
     return this.status();
@@ -203,20 +196,22 @@ export class WatchQueueService {
         await this.#lecture(step, account, rate, signal);
       }
       this.#finish("done");
-      // WBS-124: the last lecture is completed and still shown: nothing is left to watch in the window.
+      // WBS-124: close the window when the last lecture is completed and still shown,
+      // or always when running in hidden background mode so no invisible window lingers.
       const last = this.#state.steps.at(-1);
-      if (last?.state === "done" && this.#o.shownItem() === last.ref) this.#o.closeWindow?.();
+      if (this.#background || (last?.state === "done" && this.#o.shownItem() === last.ref)) this.#o.closeWindow?.();
     } catch (error) {
       if (error instanceof Stop) this.#finish(error.phase, error.message === "중지했습니다." ? undefined : error.message);
       else this.#finish("stopped", messageOf(error));
+      if (this.#background) this.#o.closeWindow?.();
     }
   }
 
-  /** One lecture: open, play while the student is there, then read whether the LMS counts it. */
+  /** One lecture: open, play in the official player, then read whether the LMS counts it. */
   async #lecture(step: WatchStep, account: string, rate: WatchRate, signal: AbortSignal): Promise<void> {
     const tick = this.#o.tickMs ?? 1_000;
     step.message = "강의를 여는 중";
-    try { await this.#o.open(step.courseId, step.ref); }
+    try { await this.#o.open(step.courseId, step.ref, { background: this.#background }); }
     catch (error) { step.state = "failed"; step.message = messageOf(error); return; }
     // Wait for this lecture's page and its player (the school sign-in may come first).
     const loadUntil = Date.now() + (this.#o.loadMs ?? 90_000);
@@ -228,7 +223,6 @@ export class WatchQueueService {
       if (Date.now() > loadUntil) { step.state = "failed"; step.message = "LMS 플레이어가 열리지 않았습니다. 학교 로그인이나 강의 페이지를 확인하세요."; return; }
       await this.#wait(tick, signal);
     }
-    let pausedByUs = false;
     let started = false;
     let rateTried = false;
     for (;;) {
@@ -239,36 +233,29 @@ export class WatchQueueService {
       const p = await this.#o.player.state().catch(() => undefined);
       if (!p?.ready) { step.message = "플레이어를 기다리는 중"; await this.#wait(tick, signal); continue; }
       if (p.ended) break;
-      const presence = await this.#o.presence();
-      const here = presence.visible && !presence.locked;
       // Empty until the lecture's own video is known (a short intro may play first).
       const where = clock(p.duration) ? ` · ${clock(p.position) || "0:00"}/${clock(p.duration)}` : "";
-      if (p.asking && p.resume && here && presence.idleSec < (started ? AWAY_IDLE_SEC : START_IDLE_SEC)) {
-        // The player asks whether to go on from where the student stopped: yes, as the student would.
+      if (p.asking && p.resume) {
+        // The player asks whether to go on from where the student stopped: yes.
         await this.#o.player.resume();
         step.message = "이전에 본 곳부터 이어서 재생하는 중";
-      } else if (p.asking) step.message = p.resume ? (!presence.visible ? "창이 보이면 이어서 재생합니다." : presence.locked ? "화면 잠금을 풀면 이어서 재생합니다." : "자리에 계시면 창에서 '예'를 눌러 이어서 재생하세요.") : "플레이어의 안내 창에 답해 주세요.";
-      else if (p.playing) {
-        started = true; pausedByUs = false;
-        if (!here || presence.idleSec >= AWAY_IDLE_SEC) {
-          await this.#o.player.pause();
-          pausedByUs = true;
-          step.message = !presence.visible ? "창이 가려져 일시 정지했습니다. 창을 보이면 이어집니다." : presence.locked ? "화면이 잠겨 일시 정지했습니다." : "오래 입력이 없어 일시 정지했습니다. 창에서 재생을 누르면 이어집니다.";
-        } else {
-          // Once per lecture, with the player's own speed button; a player that keeps another speed is left as it is.
-          const target = rateFor(rate, p.rates);
-          // Only once the lecture's own video plays (a short intro clip may come first).
-          if (!rateTried && p.duration !== undefined) { rateTried = true; if (target !== undefined && Math.abs((p.rate ?? 1) - target) > 1e-6) await this.#o.player.setRate(target); }
-          step.message = `재생 중 · ${p.rate ?? 1}배속${where}`;
-        }
-      } else if (!started || pausedByUs) {
-        if (here && presence.idleSec < START_IDLE_SEC) {
-          await this.#o.player.play();
-          step.message = "재생을 시작하는 중";
-        } else {
-          step.message = !presence.visible ? "창이 보이면 재생합니다." : presence.locked ? "화면 잠금을 풀면 재생합니다." : "자리에 계시면 창에서 재생을 눌러 주세요.";
-        }
-      } else step.message = `직접 일시 정지함${where} · 다시 재생하면 이어집니다.`;
+      } else if (p.asking) {
+        step.message = this.#background
+          ? "플레이어의 안내 창에 답해 주세요. 백그라운드 재생을 끄면 창을 볼 수 있습니다."
+          : "플레이어의 안내 창에 답해 주세요.";
+      } else if (p.playing) {
+        started = true;
+        // Once per lecture, with the player's own speed button; a player that keeps another speed is left as it is.
+        const target = rateFor(rate, p.rates);
+        // Only once the lecture's own video plays (a short intro clip may come first).
+        if (!rateTried && p.duration !== undefined) { rateTried = true; if (target !== undefined && Math.abs((p.rate ?? 1) - target) > 1e-6) await this.#o.player.setRate(target); }
+        step.message = `재생 중 · ${p.rate ?? 1}배속${where}`;
+      } else if (!started || this.#background) {
+        await this.#o.player.play();
+        step.message = "재생을 시작하는 중";
+      } else {
+        step.message = `직접 일시 정지함${where} · 다시 재생하면 이어집니다.`;
+      }
       await this.#wait(tick, signal);
     }
     // The player reports the end to the LMS itself. Press the page's own "학습 상태 확인"

@@ -252,53 +252,67 @@ export function openLmsItemPage(
   });
 }
 
-let watching: { window: BrowserWindow; closed: Promise<void>; open: (page: string) => void; close: () => void } | undefined;
+let watching: {
+  window: BrowserWindow;
+  closed: Promise<void>;
+  open: (page: string) => void;
+  close: () => void;
+  setBackground: (background: boolean) => void;
+} | undefined;
 
 /** WBS-121: the LMS watch window while it is open, for the lecture queue that follows it. */
 export function watchWindow(): BrowserWindow | undefined {
   return watching && !watching.window.isDestroyed() ? watching.window : undefined;
 }
 
+/** Switches the active watch window between visible (with sound) and hidden background (muted) mode. */
+export function setWatchWindowBackground(background: boolean): void {
+  if (watching && !watching.window.isDestroyed()) watching.setBackground(background);
+}
+
 /**
- * WBS-124: closes the watch window when the lecture queue is done. The page's
- * own beforeunload still runs (the player sends its position), and the app does
- * not ask "떠날까요?" for a close it makes itself.
+ * WBS-124: closes the watch window when the lecture queue is done or stopped in
+ * background mode. The page's own beforeunload still runs (the player sends its
+ * position), and the app does not ask "떠날까요?" for a close it makes itself.
  */
 export function closeWatchWindow(): void {
   if (watching && !watching.window.isDestroyed()) watching.close();
 }
 
 /**
- * CR-054 / WBS-057: the lecture's LMS page in a window the user sees, in the
- * sign-in session, so the user really watches it in the official player and
- * the LMS counts it the way it always does. Sound is on; the app does not
- * play, skip or report anything itself. One such window at a time: opening
- * another lecture loads it in the same window. School pages only; pop-ups are
- * refused. Resolves when the user closes the window.
+ * CR-054 / WBS-057 (policy updated 2026-12-09): the lecture's LMS page in the
+ * sign-in session, either in a visible window (default, sound on) or in a
+ * hidden muted background window when requested by the user's toggle. One such
+ * window at a time: opening another lecture loads it in the same window.
+ * School pages only; pop-ups are refused. Resolves when the window closes.
  */
 export function openLmsWatchWindow(
   target: { sourceCourseId: string; title: string } & ({ moduleItemId: string } | { quizId: string }),
   signInAgain: (contents: Electron.WebContents) => Promise<boolean>,
+  options?: { background?: boolean },
 ): Promise<void> {
   const { sourceCourseId, title } = target;
+  const background = options?.background === true;
   // WBS-059: a quiz the weekly page does not list opens at its Canvas quiz page.
   const path = "moduleItemId" in target ? `modules/items/${encodeURIComponent(target.moduleItemId)}` : `quizzes/${encodeURIComponent(target.quizId)}`;
   const page = `${KHU_CANVAS_BASE_URL}/courses/${encodeURIComponent(sourceCourseId)}/${path}`;
   if (watching && !watching.window.isDestroyed()) {
     watching.window.setTitle(`LMS에서 시청 · ${title}`);
+    watching.setBackground(background);
     watching.open(page);
-    watching.window.show();
-    watching.window.focus();
     return watching.closed;
   }
   const window = new BrowserWindow({
-    show: true,
+    show: !background,
+    paintWhenInitiallyHidden: true,
     width: 1280,
     height: 860,
     title: `LMS에서 시청 · ${title}`,
-    webPreferences: { partition: LMS_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: { partition: LMS_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const contents = window.webContents;
+  let inBackground = background;
+  contents.setAudioMuted(inBackground);
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   // Keep our title, not the page's.
   window.on("page-title-updated", (event) => event.preventDefault());
@@ -306,27 +320,45 @@ export function openLmsWatchWindow(
     const target = new URL(url);
     if (target.protocol !== "https:" || !KHU_HOST.test(target.hostname)) event.preventDefault();
   };
+  let currentPage = page;
   let signedInAgain = false;
   contents.on("did-navigate", (_event, url) => {
     if (!isSchoolSignIn(url) || signedInAgain) return;
     signedInAgain = true;
-    void signInAgain(contents).then((ok) => { if (ok && !window.isDestroyed()) void contents.loadURL(page).catch(() => undefined); }, () => undefined);
+    void signInAgain(contents).then((ok) => { if (ok && !window.isDestroyed()) void contents.loadURL(currentPage).catch(() => undefined); }, () => undefined);
   });
   contents.on("will-navigate", (event, url) => schoolOnly(event, url));
   contents.on("will-redirect", (event, url) => schoolOnly(event, url));
   // WBS-123: the lecture page asks before it is left (beforeunload). Electron
   // would cancel the load silently, so the next lecture never opened. A page the
-  // app opens on the student's request (or the queue's next lecture) leaves at
-  // once; any other leave (the student's own link) asks the student here.
+  // app opens on the student's request (or the queue's next lecture), or any
+  // navigation while hidden in background mode, leaves at once; a manual leave
+  // in a visible window asks the student here.
   let leaving = false;
   contents.on("will-prevent-unload", (event) => {
-    if (leaving) { event.preventDefault(); return; }
+    if (leaving || inBackground) { event.preventDefault(); return; }
     const choice = dialog.showMessageBoxSync(window, { type: "question", buttons: ["떠나기", "머무르기"], defaultId: 1, cancelId: 1, message: "이 LMS 페이지를 떠날까요?", detail: "강의 페이지가 떠나기 전에 확인을 요청했습니다." });
     if (choice === 0) event.preventDefault();
   });
   contents.on("did-navigate", () => { leaving = false; });
   contents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => { if (isMainFrame) leaving = false; });
-  const open = (url: string) => { leaving = true; void window.loadURL(url).catch(() => undefined); };
+  const open = (url: string) => {
+    currentPage = url;
+    signedInAgain = false;
+    leaving = true;
+    void window.loadURL(url).catch(() => undefined);
+  };
+  const setBackground = (next: boolean) => {
+    inBackground = next;
+    if (window.isDestroyed()) return;
+    contents.setAudioMuted(next);
+    if (next) {
+      if (window.isVisible()) window.hide();
+    } else {
+      window.show();
+      window.focus();
+    }
+  };
   const close = () => {
     leaving = true;
     window.close();
@@ -334,7 +366,7 @@ export function openLmsWatchWindow(
     setTimeout(() => { leaving = false; }, 5_000).unref?.();
   };
   const closed = new Promise<void>((resolve) => window.on("closed", () => { watching = undefined; resolve(); }));
-  watching = { window, closed, open, close };
+  watching = { window, closed, open, close, setBackground };
   open(page);
   return closed;
 }

@@ -25,7 +25,7 @@ import { runLmsProbe } from "./lms-probe.ts";
 import { lmsSessionReport, runLmsStatusProbe, runLmsWatch } from "./lms-status-probe.ts";
 import { CredentialService } from "./credential-service.ts";
 import { CredentialStore } from "./credential-store.ts";
-import { createCanvasHttp, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
+import { createCanvasHttp, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, setWatchWindowBackground, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
 import { pageSchoolLogin, schoolLogin } from "./school-login.ts";
 import { readBuildInfo } from "./build-info.ts";
 import { captureRegion } from "./native-capture.ts";
@@ -713,7 +713,7 @@ app.whenReady().then(async () => {
     courses: () => library.courses(),
     accountKey: () => library.accountKey(),
     openItemPage: (page) => openLmsItemPage(page, (contents) => credentials.signInAgain((id, pw) => pageSchoolLogin(schoolDeps(), windowSignInPage(contents), id, pw))),
-    openWatchWindow: (page) => openLmsWatchWindow(page, (contents) => credentials.signInAgain((id, pw) => pageSchoolLogin(schoolDeps(), windowSignInPage(contents), id, pw))),
+    openWatchWindow: (page, options) => openLmsWatchWindow(page, (contents) => credentials.signInAgain((id, pw) => pageSchoolLogin(schoolDeps(), windowSignInPage(contents), id, pw)), options),
     onWatchClosed: (courseId, moduleItemId) => { for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "learning.watchClosed", courseId, moduleItemId }); },
   });
   catchUp = new CatchUpService({
@@ -729,12 +729,13 @@ app.whenReady().then(async () => {
     transcriptionPaused: () => media.transcriptionPaused(),
     resumeTranscription: () => media.resumeTranscription(),
   });
-  // WBS-121: lectures one after another in the LMS player window, while the student is there.
+  // WBS-121 (CR-054 policy updated 2026-12-09): lectures one after another in the LMS player, visible or in the background.
   watchQueue = new WatchQueueService({
     accountKey: () => library.accountKey(), courses: () => library.courses(),
     status: (courseId, refresh) => learning.status(courseId, refresh),
-    open: (courseId, moduleItemId) => learning.watch(courseId, moduleItemId),
+    open: (courseId, moduleItemId, options) => learning.watch(courseId, moduleItemId, options),
     ...createLmsPlayer(watchWindow),
+    setWindowBackground: setWatchWindowBackground,
     closeWindow: closeWatchWindow,
   });
   // WBS-055 check: reads every course's learning status once and writes counts (no titles) to a file.
@@ -806,8 +807,9 @@ app.whenReady().then(async () => {
     "catchup.status": async () => catchUp!.status(),
     "catchup.cancel": () => catchUp!.cancel(),
     "watchlist.plan": ({ skip }) => watchQueue!.plan(skip),
-    "watchlist.start": async ({ planId, rate }) => watchQueue!.start(planId, rate),
+    "watchlist.start": async ({ planId, rate, background }) => watchQueue!.start(planId, rate, background ?? false),
     "watchlist.status": async () => watchQueue!.status(),
+    "watchlist.setBackground": async ({ background }) => watchQueue!.setBackground(background),
     "watchlist.stop": () => watchQueue!.stop(),
     "study.list": async ({ courseId }) => ({ notes: await study.list(courseId) }),
     "study.make": ({ courseId, weekId, kind }) => study.make(courseId, weekId, kind),
@@ -869,7 +871,8 @@ app.whenReady().then(async () => {
   }
   app.on("activate", () => {
     if (closing) return;
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    const watch = watchWindow();
+    if (!BrowserWindow.getAllWindows().some((w) => w !== watch && !w.isDestroyed())) createWindow();
   });
 }).catch(error => {
   if (!agent) throw error;

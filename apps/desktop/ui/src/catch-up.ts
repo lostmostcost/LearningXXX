@@ -53,3 +53,8 @@ export function savedRate(storage: Pick<Storage, "getItem">): WatchRate {
   const r = Number(storage.getItem(WATCH_RATE_KEY));
   return (WATCH_RATES as readonly number[]).includes(r) ? (r as WatchRate) : 2;
 }
+/** Whether the student chose hidden background playback last time, kept on this Mac. */
+export const WATCH_BACKGROUND_KEY = "learningxxx.watchBackground";
+export function savedBackground(storage: Pick<Storage, "getItem">): boolean {
+  return storage.getItem(WATCH_BACKGROUND_KEY) === "1";
+}

@@ -127,6 +127,7 @@ const CHANNELS = new Set([
   "watchlist.plan",
   "watchlist.start",
   "watchlist.status",
+  "watchlist.setBackground",
   "watchlist.stop",
   "study.list",
   "study.make",

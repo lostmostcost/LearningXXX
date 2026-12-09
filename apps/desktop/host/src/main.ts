@@ -12,7 +12,7 @@ import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirect
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
 import { statfsSync } from "node:fs";
-import { app, BrowserWindow, Menu, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, safeStorage, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, Menu, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AppModifier, createDockerVerifier, launchWatchdog, locateDocker } from "@learningxxx/app-modifier";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
@@ -736,6 +736,15 @@ app.whenReady().then(async () => {
     open: (courseId, moduleItemId, options) => learning.watch(courseId, moduleItemId, options),
     ...createLmsPlayer(watchWindow),
     setWindowBackground: setWatchWindowBackground,
+    keepAwake: () => {
+      const id = powerSaveBlocker.start("prevent-app-suspension");
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (powerSaveBlocker.isStarted(id)) powerSaveBlocker.stop(id);
+      };
+    },
     closeWindow: closeWatchWindow,
   });
   // WBS-055 check: reads every course's learning status once and writes counts (no titles) to a file.

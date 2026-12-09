@@ -56,6 +56,8 @@ export interface WatchQueueOptions {
   };
   /** Switches the active watch window between visible and hidden background playback. */
   setWindowBackground?: (background: boolean) => void;
+  /** Prevents OS app suspension while lectures are running; returns a release callback. */
+  keepAwake?: () => () => void;
   /** WBS-124: closes the player window (after the last lecture completes, or when a background run ends). */
   closeWindow?: () => void;
   now?: () => Date;
@@ -189,6 +191,7 @@ export class WatchQueueService {
   }
 
   async #run(account: string, rate: WatchRate, signal: AbortSignal): Promise<void> {
+    const releaseAwake = this.#o.keepAwake?.();
     try {
       for (const step of this.#state.steps) {
         this.#check(account, signal);
@@ -204,6 +207,8 @@ export class WatchQueueService {
       if (error instanceof Stop) this.#finish(error.phase, error.message === "중지했습니다." ? undefined : error.message);
       else this.#finish("stopped", messageOf(error));
       if (this.#background) this.#o.closeWindow?.();
+    } finally {
+      try { releaseAwake?.(); } catch { /* ignore release failures on shutdown */ }
     }
   }
 

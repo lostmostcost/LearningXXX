@@ -74,6 +74,7 @@ function setup(over: Partial<WatchQueueOptions> = {}) {
       },
     },
     setWindowBackground: (bg) => { calls.push(`bg:${bg ? "on" : "off"}`); },
+    keepAwake: () => { calls.push("awake:start"); return () => { calls.push("awake:stop"); }; },
     closeWindow: () => { calls.push("close"); shown = undefined; },
     now: () => NOW,
     tickMs: 1,
@@ -107,7 +108,7 @@ describe("WatchQueueService (WBS-121)", () => {
     assert.equal(s.phase, "done");
     assert.equal(s.background, false);
     assert.deepEqual(s.steps.map((x) => [x.ref, x.state, x.message]), [["11", "done", "LMS 학습 완료"], ["21", "done", "LMS 학습 완료"]]);
-    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress", "close"]);
+    assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["awake:start", "open:11", "play", "rate:2", "progress", "open:21", "play", "rate:2", "progress", "close", "awake:stop"]);
   });
 
   it("plays in background mode when chosen, and closes the hidden window on completion, failure, or stop", async () => {
@@ -119,7 +120,7 @@ describe("WatchQueueService (WBS-121)", () => {
       const s = service.status();
       assert.equal(s.phase, "done");
       assert.equal(s.background, true);
-      assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["open:11:bg", "play", "rate:1.5", "progress", "open:21:bg", "play", "rate:1.5", "progress", "close"]);
+      assert.deepEqual(calls.filter((c) => !c.startsWith("status:")), ["awake:start", "open:11:bg", "play", "rate:1.5", "progress", "open:21:bg", "play", "rate:1.5", "progress", "close", "awake:stop"]);
     }
     { // last lecture failed in background: hidden window is still closed so it does not linger invisibly
       const { service, calls, lmsKeeps } = setup();
@@ -326,6 +327,32 @@ describe("WatchQueueService (WBS-121)", () => {
     await until(() => service.status().phase !== "running", "stops");
     assert.equal(service.status().message, "계정이 바뀌어 멈췄습니다.");
     await assert.rejects(async () => service.start(plan.planId, 2), /stale plan/);
+  });
+
+  it("prevents app suspension while running and always releases on stop or interruption (WBS-131)", async () => {
+    { // released on manual stop
+      const { service, calls, p } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      assert.ok(!calls.includes("awake:start"), "planning does not block sleep");
+      service.start(plan.planId, 2, true);
+      await until(() => calls.includes("play"), "starts");
+      assert.equal(calls.filter((c) => c === "awake:start").length, 1);
+      assert.equal(calls.filter((c) => c === "awake:stop").length, 0);
+      await service.stop();
+      assert.equal(calls.filter((c) => c === "awake:stop").length, 1);
+    }
+    { // released when interrupted by closing the window or changing accounts
+      const { service, calls, p, setShown } = setup();
+      p.duration = 1_000_000;
+      const plan = await service.plan([`${C1}:16`]);
+      service.start(plan.planId, 2, false);
+      await until(() => calls.includes("play"), "starts");
+      setShown(undefined);
+      await until(() => service.status().phase !== "running", "stops");
+      assert.equal(calls.filter((c) => c === "awake:start").length, 1);
+      assert.equal(calls.filter((c) => c === "awake:stop").length, 1);
+    }
   });
 
   it("plans nothing without an account", async () => {

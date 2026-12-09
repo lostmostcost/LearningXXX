@@ -4194,6 +4194,39 @@
       "review_evidence": [
         "docs/pm/reviews/WBS-130.md"
       ]
+    },
+    {
+      "id": "WBS-131",
+      "title": "온라인 강의 이어 보기 실행 중 prevent-app-suspension 절전 방지 유지 및 종료 시 해제",
+      "phase": "MVP 검수",
+      "priority": "P1",
+      "deps": [
+        "WBS-130"
+      ],
+      "areas": [
+        "host"
+      ],
+      "paths": [
+        "apps/desktop/host/src/watch-queue.ts",
+        "apps/desktop/host/src/main.ts",
+        "apps/desktop/host/test/watch-queue.test.ts",
+        "docs/specs/SPEC-003.md",
+        "docs/pm/wbs.json",
+        "docs/pm/reviews/WBS-131.md"
+      ],
+      "spec": "SPEC-003",
+      "requirements": [
+        "REQ-002",
+        "REQ-009"
+      ],
+      "acceptance": "온라인 강의 이어 보기(WatchQueueService)가 실행되는 동안 Electron powerSaveBlocker.start('prevent-app-suspension')을 활성화해 화면이 꺼지거나 유휴 상태가 되어도 macOS 시스템 절전·App Nap으로 재생이 중단되지 않게 한다. 계획 확인(plan) 단계에서는 활성화하지 않으며, 완료·중지·창 닫힘·계정 변경·오류 등 어떤 경로로 실행이 끝나도 반드시 해제(powerSaveBlocker.stop)된다.",
+      "status": "Done",
+      "branch": "feat/WBS-131-watch-prevent-app-suspension",
+      "qa_mode": "appropriate_checks_only",
+      "scope_note": "소유자 지시(2026-12-09): 백그라운드 재생 시 화면 꺼짐·절전 진입으로 중단되는 문제를 prevent-app-suspension으로 방지. 설치는 기존 실행 중인 백그라운드 강의가 끝난 뒤 소유자 요청 시 진행.",
+      "review_evidence": [
+        "docs/pm/reviews/WBS-131.md"
+      ]
     }
   ],
   "qaPolicy": {

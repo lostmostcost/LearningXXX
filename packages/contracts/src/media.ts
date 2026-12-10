@@ -281,6 +281,8 @@ export const AutomationSettings = z.object({
   autoSync: z.boolean().default(true),
   /** With no window open, stay in the menu bar (no Dock icon) so alerts and collection go on. */
   menuBar: z.boolean().default(true),
+  /** A Mac alert when a class in the timetable starts, suggesting a recording. */
+  classAlerts: z.boolean().default(true),
 });
 export type AutomationSettings = z.infer<typeof AutomationSettings>;
 export const DEFAULT_AUTOMATION: AutomationSettings = AutomationSettings.parse({});

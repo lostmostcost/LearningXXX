@@ -15,7 +15,7 @@ export const WINDOWS_H = [24, 3] as const;
 export const MAX_SEPARATE = 3;
 const KEEP_MS = 45 * 86_400_000;
 
-export interface Alert { title: string; body: string; courseId?: string; section?: "tasks" | "notice" | "book" }
+export interface Alert { title: string; body: string; courseId?: string; section?: "tasks" | "notice" | "book" | "media" }
 export interface NotifierCourse { id: string; title: string; accountKey: string }
 
 export interface NotifierOptions {

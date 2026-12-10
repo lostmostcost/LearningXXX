@@ -183,6 +183,37 @@
       "branch": "feat/WBS-136-course-section-labels",
       "scope_note": "합성 LMS에 같은 과목명의 02·03분반을 두고 debug로 내 과목 → 각 카드 → 제목 확인, 일정 → 과제 → 제출 확인·취소를 검증한다. assist의 식별자는 유지하고 조회 결과에서 과목명과 분반을 읽는다. 네이티브 제출 실행은 검증하지 않는다.",
       "review_evidence": "docs/pm/reviews/WBS-136.md"
+    },
+    {
+      "id": "WBS-137",
+      "title": "주간 시간표 색상 블록과 온라인 강의 목록",
+      "deps": [
+        "WBS-134",
+        "WBS-136"
+      ],
+      "areas": [
+        "UI",
+        "CLI"
+      ],
+      "paths": [
+        "apps/desktop/ui",
+        "apps/desktop/host/scripts",
+        "docs/specs/SPEC-003.md"
+      ],
+      "spec": "SPEC-003/007",
+      "req_ids": [
+        "REQ-003",
+        "REQ-008"
+      ],
+      "acceptance": [
+        "요일·시각 축 위에 수업별 색상 블록, 겹치는 시간과 주말 유지",
+        "시간표 아래 온라인 강의의 마감·공개·완료 확인과 주차 이동",
+        "기존 수업 시간 편집·취소·복원 검증"
+      ],
+      "status": "Done",
+      "branch": "feat/WBS-137-weekly-schedule",
+      "scope_note": "debug에서 일정 → 색 블록·수업 시간 편집 → 취소·저장, 아래 온라인 강의 → 일치하는 과목 주차 → 원래 일정으로 돌아오는 흐름을 같은 renderer로 검사한다. 입력·저장·시청은 assist가 단축하지 않는다. 빈 일정과 좁은 창도 확인한다.",
+      "review_evidence": "docs/pm/reviews/WBS-137.md"
     }
   ]
 }

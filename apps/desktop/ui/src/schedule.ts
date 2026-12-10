@@ -45,3 +45,41 @@ export function inText(min: number): string {
   if (min < 1440) return `${Math.round(min / 60)}시간 뒤`;
   return `${Math.round(min / 1440)}일 뒤`;
 }
+
+export interface TimetableBlock extends Slot {
+  title: string;
+  start: number;
+  end: number;
+  lane: number;
+  lanes: number;
+}
+
+type TimetableCourse = { courseId: string; title: string; meetings: readonly CourseMeeting[] };
+
+/** Cluster intersecting meetings and pack each cluster into parallel lanes. */
+export function timetableDays(courses: readonly TimetableCourse[]) {
+  return WEEKDAYS.map((day, index) => {
+    const blocks = courses.flatMap(({ courseId, title, meetings }) => meetings.filter(m => m.day === day).map(meeting => ({
+      courseId, title, meeting, start: minutes(meeting.start), end: minutes(meeting.end), lane: 0, lanes: 1,
+    }))).sort((a, b) => a.start - b.start || b.end - a.end);
+    let cluster: TimetableBlock[] = [];
+    let clusterEnd = 0;
+    let laneEnds: number[] = [];
+
+    for (const block of blocks) {
+      if (block.start >= clusterEnd) {
+        for (const previous of cluster) previous.lanes = laneEnds.length;
+        cluster = [];
+        clusterEnd = 0;
+        laneEnds = [];
+      }
+      const free = laneEnds.findIndex(end => end <= block.start);
+      block.lane = free < 0 ? laneEnds.length : free;
+      laneEnds[block.lane] = block.end;
+      cluster.push(block);
+      clusterEnd = Math.max(clusterEnd, block.end);
+    }
+    for (const block of cluster) block.lanes = laneEnds.length;
+    return { day, blocks, weekend: index >= 5 };
+  }).filter(day => !day.weekend || day.blocks.length > 0);
+}

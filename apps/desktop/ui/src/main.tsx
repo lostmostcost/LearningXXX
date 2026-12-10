@@ -24,3 +24,4 @@ createRoot(root).render(
 );
 
 import "./semester.css";
+import "./timetable.css";

@@ -91,6 +91,27 @@ await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) =
   await until(s => s.text.includes('수집 완료'));
   await click('자료 수집');
   await until(s => s.text.includes('수집 완료'));
+  await click('일정', '학기 탐색');
+  await until(s => s.controls.some(c => c.name.includes('수요일 12:00–13:15')) &&
+    s.controls.some(c => c.name.includes('목요일 10:30–11:45')));
+  await cmd({ op: 'render', name: 'weekly-timetable' });
+  await click(/02분반.*수요일 12:00–13:15/);
+  await until(s => s.controls.some(c => c.name === '학습 주차'));
+  await click('일정', '학기 탐색');
+  await cmd({ op: 'resize', width: 700, height: 640 });
+  await until(s => s.controls.some(c => c.name.includes('수요일 12:00–13:15')));
+  const { snapshot: schedule } = await cmd({ op: 'render', name: 'weekly-timetable-narrow' });
+  if (!schedule.controls.some(c => c.context === '온라인 강의' && c.name.startsWith('실습 온라인 강의'))) {
+    const page = schedule.controls.find(c => c.name === '일정 화면');
+    assert(page);
+    await cmd({ op: 'scroll', target: page.id, dy: 450 });
+  }
+  await until(s => s.controls.some(c => c.context === '온라인 강의' && c.name.startsWith('실습 온라인 강의')));
+  await cmd({ op: 'render', name: 'scheduled-online-lecture' });
+  await click(/^실습 온라인 강의/, '온라인 강의');
+  await until(s => s.controls.some(c => c.name === '학습 주차' && c.value === '1') &&
+    s.controls.some(c => c.name.startsWith('동영상 강의 실습 온라인 강의')));
+  await cmd({ op: 'resize', width: 1280, height: 800 });
   await click('내 과목', '학기 탐색');
   await click(/^실습 학기 · 디지털 논리\s+02분반$/);
   await click('강의 정보', '과목 활동');

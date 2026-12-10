@@ -436,8 +436,17 @@ export function App() {
       <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
       <section className="home-view" aria-label="학기 작업공간" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
-      {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
-        if (!next || courseRef.current !== id || !entry) return;
+      {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry,weekLabel)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
+        if (!next || courseRef.current !== id) return;
+        if (weekLabel !== undefined) {
+          // 기타 자료 also contains the videos whose LMS week has no matching label.
+          const index = next.weeks.findIndex(({ week }) => week.label === weekLabel);
+          autoWeek.current = { courseId: id, index, withStatus: true };
+          setWeekIndex(index);
+          setSelected(undefined);
+          setTray(true);
+        }
+        if (!entry) return;
         selectEntry(entry, next);
         if (entry.resource.kind === 'assignment') setSection('tasks');
         if (entry.resource.kind === 'notice') setSection('notice');

@@ -18,3 +18,5 @@ createRoot(root).render(
     {browserPreview ? <GuidedPreview /> : new URLSearchParams(window.location.search).has("mediaFixture") && window.host === undefined ? <TranscriptDemo /> : <App />}
   </StrictMode>,
 );
+
+import "./semester.css";

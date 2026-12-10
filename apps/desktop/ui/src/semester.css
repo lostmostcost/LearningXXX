@@ -1,0 +1,73 @@
+.semester-app {
+  --nav-width: 172px;
+  --surface: var(--bg);
+  --wash: color-mix(in srgb, var(--focus) 8%, var(--bg));
+}
+.study-app.semester-app:not(.sidebar-edge):not(.sidebar-pinned) {padding-left:var(--nav-width);transition:none}
+.semester-nav {position:fixed;inset:0 auto 0 0;width:var(--nav-width);display:flex;flex-direction:column;gap:5px;padding:22px 12px;background:#182f39;color:#eef5f6;overflow:auto;z-index:35}
+.semester-brand {width:120px;max-width:100%;align-self:center;object-fit:contain;margin:0 0 28px;background:#fffaf2;border-radius:9px;padding:7px}
+.semester-nav button {display:flex;align-items:center;gap:12px;min-height:44px;text-align:left;color:inherit;font-weight:550;background:transparent;border:0;border-radius:8px;padding:9px 12px}
+.semester-nav button:hover {background:#27414a}
+.semester-nav button[aria-current="page"] {background:#355b61;box-shadow:inset 3px 0 #97dfc0}
+.semester-nav button.resume-course {margin-top:auto;border-top:1px solid #42606a;border-radius:0;font-size:12px}
+.semester-app .topbar {min-height:50px;gap:8px;padding:6px 16px}
+.workspace-title {margin-right:auto;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:min(38vw,380px)}
+.semester-app .semester-page {padding:clamp(20px,3vw,44px);scrollbar-gutter:stable}
+.semester-heading {display:flex;align-items:baseline;flex-wrap:wrap;gap:16px;margin:0 0 24px;border-bottom:1px solid var(--line);padding-bottom:14px}
+.semester-page .semester-heading h1 {font-size:clamp(28px,3vw,40px);letter-spacing:-.065em;margin:0}
+.semester-heading time {color:var(--muted);font-variant-numeric:tabular-nums}
+.semester-page .class-now {background:var(--wash);border:1px solid var(--line);border-left:4px solid var(--focus);text-align:left;border-radius:12px;padding:18px 22px;min-height:96px}
+.today-columns,.schedule-columns {display:grid;grid-template-columns:minmax(0,1.45fr) minmax(200px,1fr);align-items:start;gap:18px}
+.today-columns>section,.schedule-columns>section,.semester-page .course-overview {min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:18px}
+.semester-page h2 {margin:0 0 14px;font-size:18px}
+.semester-page .agenda-row {border-bottom:1px solid var(--line)}
+.semester-page .agenda {min-height:50px}
+.semester-page .course-cards {grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr))}
+.semester-page .course-cards button {text-align:left;min-height:100px}
+.semester-app .course-activities,.settings-categories,.recording-modes {display:flex;gap:5px;align-items:center;overflow-x:auto;flex:none}
+.course-activities {padding:8px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.course-activities button,.settings-categories button,.recording-modes button {flex:none;border:1px solid transparent;background:transparent;color:var(--muted);border-radius:7px;padding:7px 11px;font:inherit;font-size:13px}
+.course-activities button[aria-pressed="true"],.settings-categories button[aria-pressed="true"],.recording-modes button[aria-pressed="true"] {background:var(--wash);color:var(--text);border-color:var(--line);font-weight:650}
+.semester-app .workspace-main>.panels {padding-top:0;min-height:0}
+.semester-app .workspace-main>.panels.mode-book {grid-template-columns:224px minmax(0,1fr)}
+.semester-app .workspace-main>.panels.show-review,.semester-app .workspace-main>.mode-book:not(:has(.week-browser)) {grid-template-columns:minmax(0,1fr)}
+.week-browser {overflow:auto;min-width:0;padding:16px 12px;border-right:1px solid var(--line);background:var(--panel)}
+.week-browser>label {display:grid;gap:5px;font-size:12px;color:var(--muted);margin-bottom:12px}
+.week-browser select {width:100%;font:inherit;font-size:14px;padding:6px}
+.week-items {display:grid;gap:6px}
+.week-items>button,.week-items .video-file {text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere}
+.resource-row {display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid transparent;border-radius:7px;background:transparent;min-height:36px;padding:7px}
+.resource-row[aria-pressed="true"] {background:var(--surface);border-color:var(--focus)}
+.week-list-toggle {display:none}
+.settings-categories {margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.semester-app .recordings .recording-modes {grid-column:1/-1}
+.semester-app .recordings:has(.recording-modes) {display:flex;flex-direction:column;align-items:stretch}
+.semester-app .recordings [hidden],.semester-app .signin [hidden] {display:none!important}
+.semester-app .recording-capture {max-width:640px;width:100%;align-self:center}
+.semester-app .assignment-tabs {position:sticky;top:0;background:var(--surface);z-index:1}
+@container(max-width:780px) {
+  .today-columns,.schedule-columns {grid-template-columns:minmax(0,1fr)}
+  .semester-app .workspace-main>.panels.mode-book:has(.week-browser) {grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .week-browser {border:0;border-bottom:1px solid var(--line);padding:5px 12px;max-height:38vh}
+  .week-browser>label {display:inline-flex;align-items:center;margin:0 8px 0 0}
+  .week-browser select {width:auto}
+  .week-list-toggle {display:inline-block}
+  .week-items:not(.expanded) {display:none}
+}
+@media(max-width:1000px) {
+  .semester-app {--nav-width:64px}
+  .semester-nav {padding:12px 4px;gap:4px}
+  .semester-brand {width:54px;margin:0 0 12px;padding:3px}
+  .semester-nav button {flex-direction:column;justify-content:center;gap:2px;font-size:10px;padding:6px 1px;text-align:center}
+  .semester-nav button.resume-course {font-size:10px}
+  .semester-app .workspace-main>.panels:not(.mode-book) {grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+  .semester-app .panels:not(.mode-book)>.library:not([hidden]) {display:block;max-height:24vh;overflow:auto;border-bottom:1px solid var(--line)}
+  .semester-app .course-activities {padding:4px 6px}
+}
+
+@media (max-width:800px) {
+  .semester-app .media-page-heading {margin-bottom:10px}
+  .semester-app .recording-capture {padding:14px}
+  .semester-app .capture-symbol {width:36px;height:36px;margin-bottom:4px}
+  .semester-nav .resume-course span {max-width:4em;word-break:keep-all}
+}

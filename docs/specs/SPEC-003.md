@@ -3,6 +3,10 @@
 Source: https://app.notion.com/p/40bbd7ec20cd81b7b48ee8eed191724e?pvs=204
 Baseline snapshot: 2026-11-03 · v0.4.3; approved additive CR-111/112: 2026-11-10 · v0.4.5. Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).; historical sections are preserved.
 
+## 현재 화면 구조 (WBS-134)
+
+학기 탐색은 오늘·일정·내 과목·학기 현황·일괄 작업으로 구성한다. 과목 안에서는 강의 자료·녹음과 전사·과제·공지·복습과 시험·강의 정보로 이동한다. 상단 도구는 열린 자료와 독립적으로 사용한다. F01–F28의 세부 화면과 검수 경로는 [학습 작업공간 설계](learning-workspace.md)를 따른다. 아래의 이전 레일과 트레이 명세는 결정 이력이다.
+
 ## 화면 원칙
 REQ-003/006/009. 자료를 읽는 화면과 자유 채팅이 중심이다. CR-047(2026-11-03 사용자 직접 승인): 시작 화면은 실제 수집 과목·과제 일정·개인 할 일 대시보드다. 과목 선택 후 PDF·채팅 중심 화면으로 전환한다. 초기 이미지 시안은 참고이며 최신 회의의 자유 채팅 결정을 따른다.
 

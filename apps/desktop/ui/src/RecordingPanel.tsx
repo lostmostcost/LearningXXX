@@ -12,6 +12,8 @@ import { elapsedOf, recordingSession, useRecordingSession } from "./recording-se
 
 export interface RecordingPanelProps {
   courseId: string;
+  mode?: "capture" | "review";
+  onMode?: (mode: "capture" | "review") => void;
   view?: "recording" | "transcripts" | "combined";
   /** WBS-102: go to the course whose recording is running (when it is another course). */
   onOpenCourse?: (courseId: string) => void;
@@ -37,7 +39,7 @@ const NO_LECTURES: readonly Lecture[] = [];
  * WBS-102: the capture itself lives in recording-session.ts, so leaving this
  * course (another course, its AI chat) keeps the recording going.
  */
-export function RecordingPanel({ courseId, view = "recording", onOpenCourse, weeks = NO_WEEKS, lectures = NO_LECTURES, status, selectedAssetId, onSelectAsset, onChanged }: RecordingPanelProps) {
+export function RecordingPanel({ courseId, mode = "capture", onMode, view = "recording", onOpenCourse, weeks = NO_WEEKS, lectures = NO_LECTURES, status, selectedAssetId, onSelectAsset, onChanged }: RecordingPanelProps) {
   const session = useRecordingSession();
   /** The recording running for this course; one running for another course is shown as a note. */
   const mine = session.active?.courseId === courseId ? session.active : undefined;
@@ -56,8 +58,8 @@ export function RecordingPanel({ courseId, view = "recording", onOpenCourse, wee
   const estimated = useMemo(() => estimateWeek(weeks, status, new Date())?.id, [weeks, status]);
   const place: Place = choice ?? (estimated ? { weekId: estimated } : {});
   const recordingNow = recordings.find((r) => r.id === active);
-  const listeners = useRef({ onSelectAsset, onChanged });
-  listeners.current = { onSelectAsset, onChanged };
+  const listeners = useRef({ onSelectAsset, onChanged, onMode });
+  listeners.current = { onSelectAsset, onChanged, onMode };
 
   const reload = useCallback(async () => {
     const result = await invoke("recording.list", { courseId });
@@ -95,7 +97,15 @@ export function RecordingPanel({ courseId, view = "recording", onOpenCourse, wee
   // Lists follow every start and stop, wherever it happened; a just-saved original of this course is shown.
   useEffect(() => { void reload(); }, [reload, session.changes]);
   const saved = session.saved;
-  useEffect(() => { if (saved?.courseId === courseId) listeners.current.onSelectAsset?.(saved.assetId); }, [saved?.seq, saved?.courseId, saved?.assetId, courseId]);
+  const lastSave = useRef(saved?.seq);
+  useEffect(() => {
+    if (!saved || lastSave.current === saved.seq) return;
+    lastSave.current = saved.seq;
+    if (saved.courseId === courseId) {
+      listeners.current.onSelectAsset?.(saved.assetId);
+      listeners.current.onMode?.("review");
+    }
+  }, [saved, courseId]);
 
   useEffect(() => {
     if (!mine) return setElapsedMs(0);
@@ -104,8 +114,13 @@ export function RecordingPanel({ courseId, view = "recording", onOpenCourse, wee
     return () => clearInterval(timer);
   }, [mine]);
 
+  const capture = view === "recording" || view === "combined" && mode === "capture";
   return <section className="recordings" aria-label="녹음과 전사">
-    <div className="recording-capture" hidden={view === "transcripts"}>
+    {view === "combined" && <nav className="recording-modes" aria-label="녹음 작업">
+      <button aria-pressed={capture} onClick={() => onMode?.("capture")}>녹음·가져오기</button>
+      <button aria-pressed={!capture} onClick={() => onMode?.("review")}>원본·전사 보기</button>
+    </nav>}
+    <div className="recording-capture" hidden={!capture}>
       {elsewhere ? <p className="notice-box" role="status">다른 과목에서 녹음하고 있습니다(과목을 옮겨도 녹음은 계속됩니다).{onOpenCourse ? <> <button className="link-button" onClick={() => onOpenCourse(elsewhere.courseId)}>그 과목으로 가기</button></> : null}</p> : null}
       <div className={active ? (paused ? "capture-symbol paused" : "capture-symbol active") : "capture-symbol"}><Icon name="mic" /></div>
       <h3>{active ? (paused ? "녹음을 잠시 멈췄어요" : "강의를 녹음하고 있어요") : "강의 녹음"}</h3>
@@ -120,9 +135,9 @@ export function RecordingPanel({ courseId, view = "recording", onOpenCourse, wee
       </div>
     </div>
     {notice ? <p role="status" className="notice-box">{notice}</p> : null}
-    {view !== "transcripts" ? <UnfiledRecordings recordings={recordings} weeks={weeks} lectures={lectures} status={status} onAssign={assign} /> : null}
-    {view !== "transcripts" && !session.active ? <details className="import-details"><summary>다른 앱으로 녹음한 파일 가져오기</summary><ImportPanel courseId={courseId} weeks={weeks} lectures={lectures} status={status} onDone={() => void reload()} /></details> : null}
-    <MediaLibrary key={courseId} courseId={courseId} weeks={weeks} lectures={lectures} view={view === 'combined' ? 'transcripts' : view} selectedAssetId={selectedAssetId ?? undefined} place={placeOf} onSelectAsset={view === 'combined' ? onSelectAsset : undefined} />
+    {capture ? <UnfiledRecordings recordings={recordings} weeks={weeks} lectures={lectures} status={status} onAssign={assign} /> : null}
+    {capture && !session.active ? <details className="import-details"><summary>다른 앱으로 녹음한 파일 가져오기</summary><ImportPanel courseId={courseId} weeks={weeks} lectures={lectures} status={status} onDone={() => void reload()} /></details> : null}
+    <div hidden={view === "combined" && capture}><MediaLibrary key={courseId} courseId={courseId} weeks={weeks} lectures={lectures} view={view === 'combined' ? 'transcripts' : view} selectedAssetId={selectedAssetId ?? undefined} place={placeOf} onSelectAsset={view === 'combined' ? onSelectAsset : undefined} /></div>
   </section>;
 }
 

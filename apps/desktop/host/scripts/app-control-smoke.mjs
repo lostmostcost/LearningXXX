@@ -73,15 +73,21 @@ try {
     await click('맞아요');
     await until(s => !s.text.includes('시작하기') && !s.controls.some(c => c.name === '맞아요'));
     checks.push('Getting started: timetable confirmed from the card, card closes');
-    await click('시간표 보기');
+    await click('일정');
     await until(s => s.controls.some(c => c.name === '시간 편집'));
-    const returnToTop = () => click('대시보드', '목적별 탐색');
-    await returnToTop();
-    await click('할 일 보기');
-    await returnToTop();
-    await click('출결·성적 보기');
+    await command({ op: 'render', name: 'schedule' });
+    await click(/^마감 지난 과제/);
+    await click(/^과제 1: 진리표 작성.*합성 과목/);
+    await click(/^초안 준비하기/);
+    await click('제출·예약');
+    await click('제출할 파일 고르기');
+    await click('취소');
+    await command({ op: 'render', name: 'assignment-submission' });
+    checks.push('Schedule opens the matching assignment, moves through draft and submission, cancels the fixture file choice');
+
+    await click('학기 현황');
     await command({ op: 'render', name: 'course-overview' });
-    await returnToTop();
+    await click('일괄 작업');
     await until(s => s.controls.some(c => c.name === '한 번에 처리' && !c.disabled));
     await click('한 번에 처리');
     await until(s => s.text.includes('밀린 학습을 한 번에 처리할까요?'));
@@ -136,23 +142,19 @@ try {
       await command({ op: 'navigate', section: 'home' });
       checks.push('Assist opens course/material/tool without menu steps and labels shortcut evidence');
     }
-    assert(!snapshot.controls.some(c => c.context === '과목 선택'));
-    await click('과목 선택 열기');
-    await until(s => s.controls.some(c => c.context === '과목 선택' && c.name.startsWith('합성 과목')));
-    await click('합성 과목 (디지털 논리 예제)', '과목 선택');
-    await command({ op: 'wait', ms: 300 });
-    assert(!snapshot.controls.some(c => c.context === '과목 선택'));
-    checks.push('Closed drawer unavailable; course opened through drawer');
-    await click(/주차 ⌄$/);
-    await until(s => s.controls.some(c => c.name === '1주차'));
-    await click('1주차');
+    await click('내 과목');
+    await click('합성 과목 (디지털 논리 예제)');
+    const selectWeek = async value => {
+      await command({ op: 'snapshot' });
+      await command({ op: 'select', target: find('학습 주차').id, value });
+    };
+    await selectWeek('0');
     await until(s => s.controls.some(c => c.name.startsWith('동영상 강의 합성 1차시')));
+    await selectWeek('-1');
     assert(!snapshot.controls.some(c => /녹음본|합성.*녹음|주차를 확인할 녹음/.test(c.name)));
-    await click('기타 자료');
-    assert(!snapshot.controls.some(c => /녹음본|합성.*녹음|주차를 확인할 녹음/.test(c.name)));
-    await click('1주차');
+    await selectWeek('0');
     checks.push('Materials week and other-material menus contain no saved recordings; PDFs and online lectures remain');
-    await click(/^불 대수 기초 \(텍스트 PDF\)/);
+    await click(/^불 대수 기초 \(텍스트 PDF\).*완료$/);
     await until(s => !s.text.includes('LMS 열람 기록 중') && s.controls.some(c => c.selectableText && c.ready));
     assert.equal(find('이전 쪽').disabled, true);
     const disabled = await command({ op: 'click', target: find('이전 쪽').id }, false); assert.match(disabled.error, /DISABLED/);
@@ -174,14 +176,14 @@ try {
     assert.equal(find('메시지 전송').disabled, false);
     await click('메시지 전송');
     await click('채팅 닫기');
-    await click('대시보드');
+    await click('오늘');
     await command({ op: 'wait', ms: 200 });
     await click('채팅 열기');
     await until(s => s.text.includes('실제 Claude 응답이 아닙니다'));
     // KaTeX output replaces the TeX source; the money text stays as written.
     assert(snapshot.text.includes('$5와 $') && !/\$Y|\$\$|\\cdot|\\overline/.test(snapshot.text), 'math renders, money stays text (WBS-122)');
     checks.push('Conversation created, React input updated; response retained across close and Home navigation; math rendered (WBS-122)');
-    await click('강의 자료');
+    await click('수업으로 복귀');
     await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     checks.push('Home navigation retains the hidden PDF viewer and current page');
     const rendered = await command({ op: 'render', name: 'pdf-chat' });
@@ -193,8 +195,15 @@ try {
       await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '닫아도 유지할 채팅 초안' });
       await click('채팅 닫기');
       assert(!snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
-      for (const [name, label] of [['대시보드','대시보드'], ['강의 정보','강의 정보'], ['과제','과제'], ['공지','공지'], ['녹음·전사','녹음·전사'], ['강의 자료','강의 자료']]) {
+      for (const [name, label] of [['오늘','오늘'], ['강의 정보','강의 정보'], ['복습·시험','복습·시험'], ['과제','과제'], ['공지','공지'], ['녹음·전사','녹음·전사'], ['강의 자료','강의 자료']]) {
+        if (name === '강의 정보') await click('수업으로 복귀');
         await click(name);
+        if (name === '복습·시험') {
+          await click('주차별 노트');
+          assert(find('노트 주차').options.length >= 3);
+          await click('시험 범위');
+          await command({ op: 'render', name: 'exam-workspace' });
+        }
         await click('채팅 열기');
         assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
         assert(snapshot.text.replace(/\s+/g, ' ').includes(`현재 화면 · ${label}`), snapshot.text);
@@ -225,8 +234,11 @@ try {
       assert(snapshot.controls.some(c => c.name === '메모'));
       await click('메모 패널 닫기');
       await click('녹음·전사');
+      await click('원본·전사 보기');
       await until(s => s.controls.some(c => c.name === '녹음·전사 원본 선택' && c.options?.length > 1));
+      await click('녹음·가져오기');
       assert(snapshot.controls.some(c => c.name === '녹음 시작'));
+      await click('원본·전사 보기');
       const first = find('녹음·전사 주차').options.find(o => o.name.startsWith('1주차 ('));
       const second = find('녹음·전사 주차').options.find(o => o.name.startsWith('2주차 ('));
       const empty = find('녹음·전사 주차').options.find(o => o.name.startsWith('3주차 ('));
@@ -236,7 +248,9 @@ try {
       const firstSource = find('녹음·전사 원본 선택').options.find(o => o.name.includes('합성 1주차 녹음'));
       assert(firstSource);
       await command({ op: 'select', target: find('녹음·전사 원본 선택').id, value: firstSource.value });
+      if (!snapshot.text.includes('1주차 녹음의 전사 예제입니다.')) await scrollMedia(350);
       await until(s => s.text.includes('1주차 녹음의 전사 예제입니다.'));
+      await scrollMedia(-700);
       // WBS-126: this week's lectures → confirm in place → queued; cancel asks nothing of Claude.
       const batchTitle = '이 주차 전사마다 Claude Code(구독)로 교정한 뒤 정리본을 만듭니다. 이미 된 강의는 건너뜁니다.';
       await click(batchTitle);
@@ -254,7 +268,9 @@ try {
       const secondSource = find('녹음·전사 원본 선택').options.find(o => /합성 2주차.*녹음/.test(o.name));
       assert(secondSource);
       await command({ op: 'select', target: find('녹음·전사 원본 선택').id, value: secondSource.value });
+      if (!snapshot.text.includes('2주차 (보강) 녹음의 전사 예제입니다.')) await scrollMedia(350);
       await until(s => s.text.includes('2주차 (보강) 녹음의 전사 예제입니다.'));
+      await scrollMedia(-700);
       await command({ op: 'render', name: 'media-week-2' });
       await command({ op: 'select', target: find('녹음·전사 주차').id, value: empty.value });
       assert.equal(find('녹음·전사 원본 선택').options.length, 1);
@@ -276,6 +292,7 @@ try {
       await click('전사 도구 · 수정·번역·정리');
       await click('Claude Code(구독)로 읽기 쉬운 정리본 만들기');
       await until(s => s.text.includes('정리본을 만들었습니다.'));
+      await command({ op: 'wait', ms: 300 });
       await click('앱 정리본(Claude)');
       await until(s => s.text.includes('합성 UI 예제 문서입니다.'));
       // WBS-125: the note is Markdown as a chat answer (no "## " or "$…$" left as text).
@@ -295,7 +312,7 @@ try {
       if (flow === 'assist') {
         await command({ op: 'navigate', section: 'home' });
         await command({ op: 'navigate', tab: 'chat' });
-        assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 대시보드'));
+        assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
         await command({ op: 'navigate', section: 'media', tab: 'chat' });
         assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 녹음·전사'));
         await click('채팅 닫기');
@@ -316,16 +333,18 @@ try {
     if (process.argv.includes('--layout')) {
       await click('채팅 닫기');
       await click('녹음·전사');
+      await click('녹음·가져오기');
       assert(snapshot.controls.some(c => c.name === '녹음 시작'));
       await command({ op: 'render', name: 'layout-narrow-media' });
-      await scrollMedia(500);
+      await click('원본·전사 보기');
       await until(s => s.controls.some(c => c.name === '녹음·전사 주차'));
+      await command({ op: 'wait', ms: 300 });
       const narrowWeek = find('녹음·전사 주차').options.find(o => o.name.startsWith('2주차 ('));
       await command({ op: 'select', target: find('녹음·전사 주차').id, value: narrowWeek.value });
       const narrowSource = find('녹음·전사 원본 선택').options.find(o => /합성 2주차.*녹음/.test(o.name));
       await command({ op: 'select', target: find('녹음·전사 원본 선택').id, value: narrowSource.value });
       await command({ op: 'render', name: 'media-narrow-week-picker' });
-      await scrollMedia(350);
+      for (let step = 0; step < 5 && !snapshot.text.includes('2주차 (보강) 녹음의 전사 예제입니다.'); step++) await scrollMedia(240);
       await until(s => s.text.includes('2주차 (보강) 녹음의 전사 예제입니다.'));
       checks.push('Narrow media page uses a single scrollable column; week/source selectors and transcript remain reachable');
     }
@@ -334,7 +353,7 @@ try {
     assert(!snapshot.text.includes('합성 데이터'));
     assert(snapshot.text.includes('NATIVE_REQUIRED'));
     await click('채팅 열기');
-    assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 대시보드'));
+    assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
     await click('채팅 닫기');
     if (flow === 'assist') {
       await command({ op: 'navigate', section: 'media', tab: 'chat' });
@@ -342,13 +361,13 @@ try {
       await click('채팅 닫기');
       await command({ op: 'navigate', section: 'home' });
       await command({ op: 'navigate', tab: 'chat' });
-      assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 대시보드'));
+      assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
       await click('채팅 닫기');
       checks.push('Global tools and assist navigation work without a selected course; tool-only intent preserves Home');
     }
     await click('설정');
-    assert(!snapshot.controls.some(c => c.name === '대시보드'));
-    await click(/^학교 로그인/);
+    assert(!snapshot.controls.some(c => c.name === '오늘'));
+    await click('화면·언어');
     await until(s => s.controls.some(c => c.name === '화면 테마'));
     await command({ op: 'select', target: find('화면 테마').id, value: 'dark' });
     assert.equal(find('화면 테마').value, 'dark');

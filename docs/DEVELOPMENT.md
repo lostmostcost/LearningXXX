@@ -49,7 +49,7 @@ node apps/desktop/host/scripts/app-control.mjs --flow assist
 node apps/desktop/host/scripts/app-control-smoke.mjs --assist
 ```
 
-assist에서 `{"op":"catalog"}`로 과목과 현재 자료 ID를 읽은 뒤 `{"op":"navigate","courseId":"목록의 UUID","resourceId":"자료의 UUID","tab":"memo"}`처럼 바로 이동할 수 있습니다. `section`은 home/book/info/tasks/notice/media, `tab`은 chat/memo/recording/transcripts입니다. debug는 이 두 명령을 거부합니다. assist 결과에는 flow/단축 사용 횟수가 남으며 사용자 여정 검증의 통과 근거로 쓰지 않습니다. 제출·삭제·권한 등은 단축하지 않습니다. 이 CLI는 실행한 세션을 제어하며 기존 일반 앱 채팅에 자동 연결되는 도구 등록은 포함하지 않습니다.
+assist에서 `{"op":"catalog"}`로 과목과 현재 자료 ID를 읽은 뒤 `{"op":"navigate","courseId":"목록의 UUID","resourceId":"자료의 UUID","tab":"memo"}`처럼 바로 이동할 수 있습니다. `section`은 home/schedule/courses/grades/batch/book/info/tasks/notice/media/review, `tab`은 chat/memo/recording/transcripts입니다. debug는 이 두 명령을 거부합니다. assist 결과에는 flow/단축 사용 횟수가 남으며 사용자 여정 검증의 통과 근거로 쓰지 않습니다. 제출·삭제·권한 등은 단축하지 않습니다. 이 CLI는 실행한 세션을 제어하며 기존 일반 앱 채팅에 자동 연결되는 도구 등록은 포함하지 않습니다.
 
 기본 `fixture`는 실제 UI 코드와 합성 서비스를 씁니다. 실제 LMS·Claude·녹음 검증과 구분하세요. `local`은 전용 프로필의 실제 host를 씁니다. 마이크·파일 선택·학교 로그인·외부 창은 `NATIVE_REQUIRED`로 멈추며 별도 실제 앱 확인이 필요합니다. 일반 앱 프로필을 복사하거나 CLI에 넘기지 마세요. 자세한 명령·증거·제약은 [SPEC-007](specs/SPEC-007.md), 검토/검사 결과는 [WBS-109 리뷰(보관)](archive/pm/reviews/WBS-109.md)에 있습니다.
 

@@ -41,6 +41,6 @@ export function GuidedPreview() {
   };
   return <main className="guided-preview"><header><strong>합성 UI 검사</strong><span>실제 AI·파일·계정 호출 없음</span><SignInSettings /></header>
     <output aria-label="합성 요청 횟수">생성 {calls.generate}회 · PDF {calls.pdf}회</output>
-    <AssignmentPanel workspace={{ state, error, opening: false, pending, action, refresh: () => {}, cancel: async () => {} }} instructions={<article><h2>주차 학습 과제</h2><p>강의 내용을 정리하고 도표의 관계를 설명하세요.</p></article>} />
+    <AssignmentPanel submission={<p>합성 과제 · 제출 예시</p>} workspace={{ state, error, opening: false, pending, action, refresh: () => {}, cancel: async () => {} }} instructions={<article><h2>주차 학습 과제</h2><p>강의 내용을 정리하고 도표의 관계를 설명하세요.</p></article>} />
   </main>;
 }

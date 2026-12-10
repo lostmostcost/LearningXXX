@@ -102,8 +102,9 @@ export function AssignmentPanel({ workspace, instructions, presentation }: { wor
         {opening ? <p role="status">과제 자료를 준비하고 있습니다…</p> : null}
         {error || state?.error ? <p role="alert" className="chat-error">{error || state?.error}</p> : null}
         <div className="assignment-actions assignment-main-actions">
-          {version ? <button className="primary-action" disabled={locked} onClick={pdf}>{version.pdf ? 'PDF 열기' : '검토한 초안 PDF로 저장'}</button>
+          {version ? <button className="primary-action" disabled={locked} onClick={pdf}>{version.pdf ? '저장한 초안 PDF 열기' : '검토한 초안 PDF로 저장'}</button>
             : <button className="primary-action" disabled={locked || !characters} onClick={requestDraft}>{characters > 500_000 ? '자료 범위 확인' : '초안 만들기'}</button>}
+          {version?.pdf && <button onClick={() => setTab('instructions')}>안내와 제출로 이동</button>}
           {presentation ? <button disabled={locked} onClick={() => setPresentationOpen(true)}>발표 초안 · PPTX/PDF</button> : null}
           {working ? <button onClick={() => void cancel()}>작업 취소</button> : null}
           <Details title="더보기" className="assignment-more">

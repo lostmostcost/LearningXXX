@@ -10,7 +10,7 @@ export function LoginItemSetting() {
   const [state, setState] = useState<LoginItem>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  useEffect(() => { void invoke('app.loginItem', {}).then((r) => { if (r.ok) setState(r.data); }).catch(() => undefined); }, []);
+  useEffect(() => { void invoke('app.loginItem', {}).then((r) => { if (r.ok) setState(r.data); else setNote(r.error.message); }).catch(() => setNote('Mac 로그인 항목을 확인하지 못했습니다. 설정을 다시 열어 주세요.')); }, []);
   const set = async (enabled: boolean) => {
     setBusy(true); setNote('');
     try { const r = await invoke('app.setLoginItem', { enabled }); if (r.ok) setState(r.data); else setNote(r.error.message); }

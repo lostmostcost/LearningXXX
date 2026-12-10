@@ -82,9 +82,6 @@ blockquote { margin: 0 0 4px; padding-left: 8px; border-left: 3px solid var(--li
 .course-picker { font-size: 12px; color: var(--muted); }
 .course-picker select { font: inherit; max-width: 16em; }
 
-.modify { padding: 12px 16px; border-bottom: 1px solid var(--line); max-height: 60vh; overflow: auto; }
-.modify textarea { display: block; width: 100%; min-height: 72px; margin-bottom: 8px; box-sizing: border-box; }
-.modify pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .media-demo { padding: 20px; max-width: 1280px; margin: auto; }
 .media-demo h1 { font-size: 22px; }
@@ -535,3 +532,16 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .mail-draft{margin:8px 0 14px}.mail-kinds{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.mail-kinds button[aria-checked="true"]{border-color:var(--text);font-weight:600}
 .mail-draft textarea,.mail-result input{width:100%;box-sizing:border-box}.mail-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .mail-result{display:flex;flex-direction:column;gap:8px;margin-top:10px}.mail-result label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+
+/* Keep destinations and recording actions legible without hover. */
+.icon-rail button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:54px;height:auto;min-height:45px;padding:4px 1px}
+.icon-rail button small {font-family:inherit;font-size:10px;line-height:1.2;font-weight:500;white-space:nowrap}
+.icon-rail {overflow-y:auto;overflow-x:hidden}
+.dashboard-jumps {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.dashboard-jumps button {padding:6px 12px}
+.capture-actions .capture-action {display:inline-flex;align-items:center;justify-content:center;gap:6px;width:auto;padding:0 15px;border-radius:24px;font-weight:600}
+.local-video-action {display:block;color:var(--focus);font-size:12px;margin-top:3px}
+.automation-group {margin:12px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.automation-group legend {font-weight:650;padding:0 5px}
+
+.screen-reader-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}

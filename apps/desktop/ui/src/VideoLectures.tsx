@@ -79,12 +79,12 @@ export function useVideoLectures(courseId: string | undefined, active: boolean) 
 
 /** One lecture in the week menu: play it when downloaded, otherwise download it. */
 export function VideoFile({ row, playing, onPlay, onDownload, lms }: { row: VideoRow; playing: boolean; onPlay: (asset: MediaAsset) => void; onDownload: (sourceId: string) => void; /** LMS attendance badges (WBS-055). */ lms?: React.ReactNode }) {
-  const label = row.state === "downloaded" ? "재생" : row.state === "downloading" ? "받는 중" : row.state === "failed" ? "다시 받기" : "받기";
+  const label = row.state === "downloaded" ? "보관한 영상 재생" : row.state === "downloading" ? "받는 중" : row.state === "failed" ? "다시 받기" : "원본 받기";
   return (
     <button className={`video-file ${row.state}`} aria-pressed={playing} disabled={row.state === "downloading"} title={`${row.title} · ${row.status}`} aria-label={`동영상 강의 ${row.title}, ${row.status}, ${label}`}
       onClick={() => (row.asset ? onPlay(row.asset) : onDownload(row.sourceId))}>
       <Icon name={row.state === "downloaded" ? "play" : row.state === "downloading" ? "video" : "download"} />
-      <span><span className="video-title">{row.title}</span><small>{row.status}{lms}</small></span>
+      <span><span className="video-title">{row.title}</span><small>{row.status}{lms}</small><span className="local-video-action">{label}</span></span>
     </button>
   );
 }
@@ -108,7 +108,7 @@ export function VideoViewer({ courseId, asset }: { courseId: string; asset: Medi
     <section className="video-viewer" aria-label="동영상 강의">
       <h2>{asset.title}</h2>
       {error ? <p role="alert" className="notice-box">{error} <button className="link-button" onClick={() => void invoke("media.open", { courseId, assetId: asset.id }).then((r) => { if (!r.ok) setError(r.error.message); })}>시스템 플레이어로 열기</button></p> : url ? <video controls src={url} /> : <p role="status">영상을 여는 중…</p>}
-      <p className="meta">전사문은 오른쪽 전사 탭에서 볼 수 있습니다.</p>
+      <p className="meta">이 Mac에 보관한 영상입니다. 출석은 ‘LMS에서 시청’, 전사문은 ‘녹음·전사’에서 확인하세요.</p>
     </section>
   );
 }

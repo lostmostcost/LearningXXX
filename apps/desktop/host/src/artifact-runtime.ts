@@ -4,7 +4,6 @@ import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { locateDocker } from '@learningxxx/app-modifier';
 import type { IpcResponse } from '@learningxxx/contracts';
 
 type Run = (file: string, args: string[], options?: { cwd?: string; signal?: AbortSignal; timeoutMs?: number; pathEntries?: string[] }) => Promise<string>;
@@ -16,6 +15,12 @@ interface Helpers { runProgram: Run; assertFile(path: string, signature?: string
 const IMAGE = 'learningxxx-artifact-pdf:1';
 const fail: (message: string) => never = message => { throw Object.assign(new Error(message), { appError: { code: 'INVALID_REQUEST', message, retryable: false } }); };
 const first = (paths: string[]) => paths.find(p => existsSync(p));
+
+/** Finder-started apps do not get the shell PATH. */
+function locateDocker(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | undefined {
+  const fromPath = (env.PATH ?? "").split(":").filter(Boolean).map((dir) => join(dir, "docker"));
+  return [...fromPath, "/usr/local/bin/docker", "/opt/homebrew/bin/docker", join(home, ".docker/bin/docker"), "/Applications/Docker.app/Contents/Resources/bin/docker"].find(existsSync);
+}
 
 /** Fixed local programs; no model/renderer command, environment or image names. */
 export class ArtifactRuntimes {

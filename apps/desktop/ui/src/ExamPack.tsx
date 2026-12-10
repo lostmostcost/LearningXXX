@@ -33,12 +33,13 @@ export function ExamPackPanel({ courseId, weeks, packs, onMade }: { courseId: st
     <p className="meta">시험 범위 주차를 고르면 Claude Code가 그 주차의 복습 노트·정리본·강의 전사·PDF로 범위 요약, 핵심 개념, 예상 문제와 풀이를 만듭니다.</p>
     {!picking ? <button className="primary-action" onClick={() => { setPicking(true); setError(''); }}>시험 범위 고르기</button> : <div className="exam-picker">
       <div className="exam-quick">
-        <button onClick={() => setPicked(new Set(ordered.map((w) => w.id)))}>전체</button>
-        <button onClick={() => setPicked(new Set(halfOf(ordered, 'first').map((w) => w.id)))}>앞 절반</button>
-        <button onClick={() => setPicked(new Set(halfOf(ordered, 'second').map((w) => w.id)))}>뒤 절반</button>
-        <button onClick={() => setPicked(new Set())}>모두 해제</button>
+        <button disabled={busy} onClick={() => setPicked(new Set(ordered.map((w) => w.id)))}>전체</button>
+        <button disabled={busy} onClick={() => setPicked(new Set(halfOf(ordered, 'first').map((w) => w.id)))}>앞 절반</button>
+        <button disabled={busy} onClick={() => setPicked(new Set(halfOf(ordered, 'second').map((w) => w.id)))}>뒤 절반</button>
+        <button disabled={busy} onClick={() => setPicked(new Set())}>모두 해제</button>
       </div>
       <div className="exam-weeks">{ordered.map((w) => <label key={w.id}><input type="checkbox" checked={picked.has(w.id)} disabled={busy} onChange={() => toggle(w.id)} />{w.label}</label>)}</div>
+      {picked.size > 0 && <p className="meta">선택 범위 · {examRangeLabel(ordered, [...picked])}</p>}
       <div className="knowledge-actions">
         <button className="primary-action" disabled={busy || !picked.size} onClick={() => void make()}>{busy ? '만드는 중… 1~3분' : picked.size ? `시험 대비 노트 만들기 (${picked.size}개 주차)` : '주차를 고르세요'}</button>
         <button disabled={busy} onClick={() => { setPicking(false); setPicked(new Set()); }}>취소</button>

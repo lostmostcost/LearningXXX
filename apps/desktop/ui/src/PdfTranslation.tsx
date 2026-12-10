@@ -67,7 +67,7 @@ export function TranslatablePdf(props: {
 
   const make = async () => {
     if (!translator) return;
-    const a = Number(from || page), b = Number(to || page + DEFAULT_SPAN - 1);
+    const a = Number(from || page), b = Number(to || a + DEFAULT_SPAN - 1);
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a) return setNote("쪽 범위를 확인하세요(예: 3–12).");
     if (b - a + 1 > MAX_SPAN) return setNote(`한 번에 ${MAX_SPAN}쪽까지 만들 수 있습니다.`);
     setBusy(true); setNote(`${a}–${b}쪽을 ${LANGUAGE_NAMES[translator.language]}로 번역하는 중… 쪽 수에 따라 몇 분 걸릴 수 있습니다.`);

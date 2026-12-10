@@ -171,9 +171,6 @@ importers:
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.301
         version: 0.3.301(@anthropic-ai/sdk@0.135.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.1(zod@4.6.7))(zod@4.6.7)
-      '@learningxxx/app-modifier':
-        specifier: workspace:*
-        version: link:../../../packages/app-modifier
       '@learningxxx/cli-adapter':
         specifier: workspace:*
         version: link:../../../packages/cli-adapter
@@ -263,25 +260,6 @@ importers:
       vite:
         specifier: 8.3.4
         version: 8.3.4(@types/node@24.19.2)(esbuild@0.28.2)
-
-  packages/app-modifier:
-    dependencies:
-      '@learningxxx/cli-adapter':
-        specifier: workspace:*
-        version: link:../cli-adapter
-      '@learningxxx/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      zod:
-        specifier: 4.6.7
-        version: 4.6.7
-    devDependencies:
-      '@types/node':
-        specifier: 24.19.2
-        version: 24.19.2
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
 
   packages/cli-adapter:
     dependencies:

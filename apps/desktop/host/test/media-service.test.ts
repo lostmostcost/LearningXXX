@@ -106,7 +106,7 @@ test("legacy recording IPC cannot list or play another account and rejects/stops
   const s = await setup(), recorder = new RecordingService({ dataRoot: s.root, micPermission: async () => "granted", freeBytes: () => 1024 ** 3, encode: async () => { throw new Error("WAV"); } });
   const media = s.make([], { originals: () => recorder.originals(), recordings: (courseId) => recorder.list({ courseId }).recordings });
   type Args = Parameters<typeof createHandlers>;
-  const handlers = createHandlers({} as Args[0], {} as Args[1], {} as Args[2], undefined, undefined, undefined, recorder, media);
+  const handlers = createHandlers({} as Args[0], {} as Args[1], {} as Args[2], undefined, undefined, recorder, media);
   const started = await handlers["recording.start"]!({ courseId: s.course.id });
   await handlers["recording.chunk"]!({ recordingId: started.recording.id, seq: 0, pcm: new Uint8Array(3200) });
   s.switchAccount();
@@ -152,7 +152,7 @@ test("WBS-065: recordings are filed only under a week of their own course, and n
   const week = "33333333-3333-4333-8333-000000000001";
   const library = { manifest: async (courseId: string) => (courseId === s.course.id ? { weeks: [{ id: week }] } : undefined) };
   type Args = Parameters<typeof createHandlers>;
-  const handlers = createHandlers({} as Args[0], library as unknown as Args[1], {} as Args[2], undefined, undefined, undefined, recorder, media);
+  const handlers = createHandlers({} as Args[0], library as unknown as Args[1], {} as Args[2], undefined, undefined, recorder, media);
   const invalid = (e: unknown) => (e as { appError?: { code: string } }).appError?.code === "INVALID_REQUEST";
   await assert.rejects(handlers["recording.start"]!({ courseId: s.course.id, weekId: "33333333-3333-4333-8333-000000000099" }), invalid);
   assert.equal(recorder.activeId, undefined, "an unknown week starts nothing");

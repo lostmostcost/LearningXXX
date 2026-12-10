@@ -40,8 +40,8 @@ export function ChatOutputs({ appSessionId, busy, onClose }: { appSessionId: str
       {files.map(f => <li key={f.id}>
         <span className="chat-output-name" title={f.location}>{f.name}<small className="meta">{f.where === 'folder' ? (f.location === f.name ? '대화 폴더' : `대화 폴더 · ${f.location}`) : f.location} · {outputSize(f.bytes)} · {outputTime(f.modifiedAt)}</small></span>
         <span className="chat-output-actions">
-          {f.kind === 'text' ? <button onClick={() => void view(f)}>보기</button> : null}
-          {f.openable ? <button onClick={() => void show(f, 'open')}>열기</button> : null}
+          {f.kind === 'text' ? <button onClick={() => void view(f)}>미리보기</button> : null}
+          {f.openable ? <button onClick={() => void show(f, 'open')}>기본 앱에서 열기</button> : null}
           <button onClick={() => void show(f, 'reveal')} title="Finder에서 보기">Finder</button>
         </span>
       </li>)}

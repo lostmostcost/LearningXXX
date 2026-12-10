@@ -70,9 +70,10 @@ export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; r
         <button className="primary-action" disabled={busy || !!plan.problem} onClick={() => setAsking('now')}>지금 제출</button>
         {a.dueAt ? <><select aria-label="자동 제출 시각" value={before} onChange={(e) => setBefore(Number(e.target.value))}>{BEFORE.map(([m, l]) => <option key={m} value={m}>마감 {l} 전</option>)}</select>
           <button disabled={busy || (!!plan.problem && !/아직 제출 기간/.test(plan.problem))} onClick={() => setAsking('rule')}>자동 제출 걸기</button></> : null}
+        <button disabled={busy} onClick={() => void choose()}>다른 파일 고르기</button>
         <button disabled={busy} onClick={() => setPlan(undefined)}>취소</button>
       </div>
-      <ConfirmDialog open={asking !== undefined} title={asking === 'rule' ? '자동 제출 걸기' : 'LMS에 제출'} approve={asking === 'rule' ? '자동 제출 걸기' : '제출하기'} busy={busy}
+      <ConfirmDialog open={asking !== undefined} title={asking === 'rule' ? '자동 제출 걸기' : 'LMS에 제출'} approve={asking === 'rule' ? '예약 등록' : 'LMS에 지금 제출'} busy={busy}
         onCancel={() => setAsking(undefined)} onApprove={() => void (asking === 'rule' ? schedule() : submitNow())}>
         <p><strong>{a.name}</strong>에 <strong>{plan.fileName}</strong>({sizeText(plan.bytes ?? 0)})을(를) {asking === 'rule' ? `마감 ${label} 전까지 직접 제출하지 않으면 자동으로` : '지금'} 제출합니다.</p>
         <p>마감 {a.dueAt ? formatSeoul(a.dueAt) : '없음'}{a.attempt ? ` · 이미 ${a.attempt}회 제출함(새 제출로 추가됩니다)` : ''}{plan.warning ? ` · ${plan.warning}` : ''}</p>
@@ -81,6 +82,6 @@ export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; r
     </div> : null}
     {notice ? <p className="meta" role="status">{notice}</p> : null}
     {rules.length ? <ul className="submit-rules">{rules.map((r) => <li key={r.id}>{formatSeoul(r.at)} · {r.fileName} · {STATE[r.state]}{r.message ? ` · ${r.message}` : ''}
-      {r.state === 'waiting' ? <button className="link-button" onClick={() => void invoke('submit.cancelRule', { ruleId: r.id }).then(() => loadRules())}>취소</button> : null}</li>)}</ul> : null}
+      {r.state === 'waiting' ? <button className="link-button" onClick={() => void invoke('submit.cancelRule', { ruleId: r.id }).then(result => { if (!result.ok) setNotice(result.error.message); return loadRules(); })}>예약 취소</button> : null}</li>)}</ul> : null}
   </section>;
 }

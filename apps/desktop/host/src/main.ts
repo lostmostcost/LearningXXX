@@ -14,7 +14,6 @@ import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
 import { statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
-import { AppModifier, createDockerVerifier, launchWatchdog, locateDocker } from "@learningxxx/app-modifier";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
@@ -105,7 +104,7 @@ const agentNativeChannels = new Set([
   'mail.open',
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
-  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'app.setLoginItem', 'calendar.export', 'submit.choose',
+  'app.openSettings', 'app.claudeSetup', 'app.setLoginItem', 'calendar.export', 'submit.choose',
   'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
 ]);
 let closing = false;
@@ -371,31 +370,6 @@ app.whenReady().then(async () => {
       return { bytes, mediaType, sha256: asset?.sha256 ?? "" };
     },
     translate: async ({ language, lines, signal }) => parseTranslation(await claudeText({ prompt: pdfTranslatePrompt(language, lines), what: "PDF 번역", signal }), lines.length),
-  });
-  const dockerPath = locateDocker();
-  const modifier = new AppModifier({
-    root: join(dataRoot, "app-modifier"),
-    // Only this app's own git checkout can be changed; the packaged app is not one, so it refuses.
-    expectedSource: appRoot,
-    startCli,
-    verifier: createDockerVerifier(dockerPath),
-    chooseFolder: async () => {
-      const picked = await dialog.showOpenDialog({ title: "앱 소스 폴더 선택", properties: ["openDirectory"] });
-      return picked.canceled ? undefined : picked.filePaths[0];
-    },
-    confirm: async (message, detail, action) => {
-      const { response } = await dialog.showMessageBox({ type: "warning", message, detail, buttons: ["취소", action], defaultId: 0, cancelId: 0 });
-      return response === 1;
-    },
-    // The watchdog starts the new app once this one is gone, then restores the last good app if it never comes up.
-    restart: (planPath) => {
-      launchWatchdog(process.execPath, planPath);
-      app.exit(0);
-    },
-    launch: { execPath: process.execPath, args: process.argv.slice(1), cwd: process.cwd() },
-    onJob: (job) => {
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "modify.job", job });
-    },
   });
   let media: MediaService;
   const sttRoot = join(app.getPath("userData"), "stt");
@@ -877,7 +851,7 @@ app.whenReady().then(async () => {
   }
   // WBS-061: read once; a development run shows which code it is in the top bar.
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
-  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, modifier, recordings, media, conversations, stt, learning, importer), "app.build": async () => build,
+  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer), "app.build": async () => build,
     'artifacts.inputs': async request => artifacts.inputs(request),
     'artifacts.prepare': async request => artifacts.prepare(request),
     'artifacts.list': async request => artifacts.list(request.courseId),

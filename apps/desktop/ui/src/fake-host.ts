@@ -83,7 +83,11 @@ export function installFakeHost(courseTitle: string): void {
       return out.stream;
     };
   }
-  let fixtureEngine = new URLSearchParams(window.location.search).has('engineMissing') ? 'missing' : 'ready';
+  // Getting started: `?fresh` is a Mac that just installed the app (no Claude Code, no engine, nothing saved).
+  const fresh = new URLSearchParams(window.location.search).has('fresh');
+  if (fresh) fakeCredentials = { ...fakeCredentials, school: false };
+  let fakeClaude: 'ready' | 'not_installed' | 'not_logged_in' = fresh ? 'not_installed' : 'ready';
+  let fixtureEngine = fresh || new URLSearchParams(window.location.search).has('engineMissing') ? 'missing' : 'ready';
   let fixtureJob = new URLSearchParams(window.location.search).has('engineMissing') ? { ...SAMPLE_JOBS[3]!, errorCode: 'ENGINE_UNAVAILABLE' } : SAMPLE_JOBS[2]!;
   const engineStatus = () => ({ state: fixtureEngine, message: fixtureEngine === 'installing' ? '음성 모델 준비 중 · 합성 예시' : fixtureEngine === 'ready' ? '이 Mac에서 자동 전사할 준비가 됐습니다.' : '전사 엔진 또는 음성 모델 준비가 필요합니다.' });
   const fixtureMemos = new Map<string, { text: string; updatedAt: string | null; canUndo: boolean }>();
@@ -98,6 +102,9 @@ export function installFakeHost(courseTitle: string): void {
     },
     'memo.pageText': () => ok({ text: 'Synthetic PDF page text · 합성 메모 예제' }),
     'stt.status': () => ok(engineStatus()),
+    'app.claudeStatus': () => ok({ state: fakeClaude, message: fakeClaude === 'ready' ? 'Claude Code가 구독 계정으로 로그인돼 있습니다.' : '합성 예시: Claude Code 준비 필요', ...(fakeClaude === 'ready' ? { version: '2.1.317' } : {}), checkedAt: new Date().toISOString() }),
+    // The fixture's Terminal: installing then logging in, one step per press.
+    'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },
     'stt.prepare': () => { fixtureEngine = 'installing'; setTimeout(() => { if (fixtureEngine === 'installing') { fixtureEngine = 'ready'; fixtureJob = SAMPLE_JOBS[2]!; } }, 1800); return ok(engineStatus()); },
     'stt.cancel': () => { fixtureEngine = 'missing'; return ok(engineStatus()); },
     'media.videos': () => ok({ videos: [{ sourceId: 'synthetic01', title: '합성 1차시 강의', week: '1주차' }, { sourceId: 'synthetic02', title: '합성 2차시 강의', week: '1주차' }] }),

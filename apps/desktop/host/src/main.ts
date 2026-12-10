@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
 import { weekNotes } from "./week-notes.ts";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
@@ -17,6 +17,7 @@ import { AppModifier, createDockerVerifier, launchWatchdog, locateDocker } from 
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
+import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
 import { createHandlers } from "./handlers.ts";
@@ -57,7 +58,7 @@ import { Submissions } from "./submissions.ts";
 import { Preferences } from "./preferences.ts";
 import { runFilesSmoke, runUiSmoke } from "./ui-smoke.ts";
 import { allowsRendererPermission, WEB_PREFERENCES, WINDOW_SIZE } from "./window-options.ts";
-import { agentFlow, agentMode, attachAgent, startFixtureAgent } from './agent-runtime.ts';
+import { agentFixture, agentFlow, agentMode, attachAgent, startFixtureAgent } from './agent-runtime.ts';
 import { assertAgentProfile } from './agent-profile.ts';
 import { AssignmentWorkspaces } from "./assignment-workspaces.ts";
 import { assignmentSources } from "./assignment-sources.ts";
@@ -97,7 +98,7 @@ const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'),
 const agentNativeChannels = new Set([
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
-  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'submit.choose',
+  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'submit.choose',
   'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
 ]);
 let closing = false;
@@ -143,7 +144,7 @@ if (!diagnostic && !app.requestSingleInstanceLock()) {
 app.whenReady().then(async () => {
   if (!diagnostic && !app.hasSingleInstanceLock()) return;
   if (agent) app.dock?.hide();
-  if (agent === 'fixture') { await startFixtureAgent(uiEntry, agentOutput!, flow); return; }
+  if (agent === 'fixture') { await startFixtureAgent(uiEntry, agentOutput!, flow, agentFixture()); return; }
   const probeOut = process.argv.find((arg) => arg.startsWith("--probe-out="))?.split("=")[1];
   if (probeOut !== undefined) {
     await runGuiCliProbe(probeOut, "/opt/homebrew/bin/claude", tmpdir());
@@ -338,6 +339,7 @@ app.whenReady().then(async () => {
     trash: (path) => shell.trashItem(path),
   });
   const startCli = createCliRunner(process.env, undefined, join(dataRoot, 'cli-text-compatibility'));
+  const claudeReadiness = createClaudeReadiness({ env: process.env, home: homedir() });
   const claudeText = createClaudeTextRunner(startCli, join(dataRoot, "readable-runs"));
   // WBS-072: the original is looked up through the manifest and re-hashed, like any viewer request.
   const pdfTranslations = new PdfTranslationService({
@@ -776,6 +778,9 @@ app.whenReady().then(async () => {
     'assignment.export': request => assignments.export(request), 'assignment.showPdf': request => assignments.showPdf(request),
     // WBS-080: opens the macOS Settings pane for a permission the app needs; fixed addresses only.
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
+    // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
+    "app.claudeStatus": ({ refresh }) => claudeReadiness.status(refresh ?? false),
+    "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
     // WBS-081: files a conversation made, listed and opened by id only.
     "chat.outputs": ({ appSessionId }) => chatOutputs.list(appSessionId),
     "chat.readOutput": ({ appSessionId, id }) => chatOutputs.read(appSessionId, id),

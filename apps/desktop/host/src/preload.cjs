@@ -117,6 +117,8 @@ const CHANNELS = new Set([
   "media.removeOriginals",
   "app.preferences",
   "app.openSettings",
+  "app.claudeStatus",
+  "app.claudeSetup",
   "app.setPreferences",
   "automation.status",
   "automation.lectures",

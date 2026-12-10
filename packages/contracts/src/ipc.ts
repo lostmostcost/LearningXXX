@@ -58,7 +58,16 @@ export const ConversationState = z.object({
   commands: z.array(z.object({ name: z.string(), description: z.string(), argumentHint: z.string() })),
   permissions: z.array(z.object({ id: z.string(), tool: z.string(), input: z.record(z.string(), z.unknown()) })), totalCost: z.number(), tokens: z.number(), sessionId: z.string(),
 });
+/** Getting started: the official Claude Code on this Mac, as the student needs it. */
+export const ClaudeReadiness = z.object({
+  state: z.enum(["ready", "not_installed", "not_logged_in", "blocked", "failed"]),
+  message: z.string().max(400),
+  version: z.string().max(40).optional(),
+  checkedAt: z.string(),
+});
+export type ClaudeReadiness = z.infer<typeof ClaudeReadiness>;
 export const SttStatus = z.object({ state: z.enum(['missing', 'installing', 'ready', 'failed', 'unsupported']), message: z.string() });
+export type SttStatus = z.infer<typeof SttStatus>;
 export const IpcChannels = {
   'artifacts.inputs': { request: ArtifactScope.superRefine(checkArtifactScope), response: ArtifactInput },
   'artifacts.prepare': { request: ArtifactScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }).superRefine(checkArtifactScope), response: ArtifactJob },
@@ -109,6 +118,14 @@ export const IpcChannels = {
   /** WBS-080: open the macOS Settings pane for a permission (screen recording, microphone). */
   "app.openSettings": { request: z.object({ pane: z.enum(["screen", "microphone"]) }), response: z.object({}) },
   "app.preferences": { request: z.object({}), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
+  /**
+   * Getting started: whether the official Claude Code is installed and logged in
+   * with a subscription on this Mac. Runs `claude --version` and `claude auth
+   * status` only (no model request); the answer never carries e-mail or org.
+   */
+  "app.claudeStatus": { request: z.object({ refresh: z.boolean().optional() }), response: ClaudeReadiness },
+  /** Opens Terminal with the official installer (when missing) and then `claude` to log in; the student finishes there. */
+  "app.claudeSetup": { request: z.object({}), response: z.object({}) },
   /** Any part may be given; the others stay as they are. */
   "app.setPreferences": { request: z.object({ language: PreferredLanguage.optional(), automation: AutomationSettings.partial().optional(), theme: ThemePreference.optional() }), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
   /** WBS-083: automatic steps waiting, running and recently finished. */

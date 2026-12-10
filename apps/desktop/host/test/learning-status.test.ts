@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Course } from "@learningxxx/contracts";
-import { LearningStatusService, lectureVideos, mapLearningX, mergeCanvas, utc, watchedSeconds, type LearningSources, type LearningStatusOptions } from "../src/learning-status.ts";
+import { LearningStatusService, gradeOf, lectureVideos, mapLearningX, mergeCanvas, utc, watchedSeconds, type LearningSources, type LearningStatusOptions } from "../src/learning-status.ts";
 
 /** Synthetic LearningX modules shaped like the WBS-054 measurement. */
 const MODULES = [
@@ -62,6 +62,24 @@ test("Canvas adds submission state to listed assignments and keeps unlisted ones
   assert.equal(byRef.get("assignment:79")!.quiz!.lockdownBrowser, true);
   assert.equal(byRef.get("quiz:6")!.kind, "quiz", "a quiz with no assignment still shows");
   assert.equal(merged.length, items.length + 3);
+});
+
+test("released scores and the course total are read; hidden ones stay null", async () => {
+  const merged = mergeCanvas([], [
+    { id: 1, name: "채점됨", points_possible: 10, submission: { workflow_state: "graded", score: 8.5 } },
+    { id: 2, name: "공개 전", points_possible: 10, submission: { workflow_state: "graded", score: null } },
+    { id: 3, name: "점수 없음", submission: { workflow_state: "submitted" } },
+  ], []);
+  assert.deepEqual(merged.map((i) => [i.submission!.score, i.submission!.pointsPossible]), [[8.5, 10], [null, 10], [null, null]]);
+  assert.deepEqual(gradeOf([{ type: "StudentEnrollment", grades: { current_score: 91.2, current_grade: "A" } }]), { currentScore: 91.2, currentGrade: "A" });
+  assert.deepEqual(gradeOf([{ type: "StudentEnrollment", grades: { current_score: null } }]), { currentScore: null, currentGrade: null });
+  assert.equal(gradeOf([{ type: "StudentEnrollment" }]), undefined);
+  const { s, course } = service({ enrollments: async () => [{ type: "StudentEnrollment", grades: { current_score: 77 } }] });
+  assert.deepEqual((await s.status(course.id))!.grade, { currentScore: 77, currentGrade: null });
+  const failing = service({ enrollments: async () => { throw new Error("hidden"); } });
+  const st = (await failing.s.status(failing.course.id))!;
+  assert.equal(st.grade, undefined);
+  assert.deepEqual(st.errors, [], "a course that hides its total is not an error");
 });
 
 test("dates that are missing or unreadable stay null", () => {

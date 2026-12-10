@@ -52,6 +52,10 @@ export const LearningItem = z.object({
       allowedExtensions: z.array(z.string().max(20)).max(50),
       /** -1 = unlimited. */
       allowedAttempts: z.number().int().nullable(),
+      /** The score as the LMS shows it to the student; null until graded and released. */
+      score: z.number().nullable().optional(),
+      /** Points the assignment is out of; null or absent when it is not scored. */
+      pointsPossible: z.number().nonnegative().nullable().optional(),
     })
     .optional(),
   quiz: z
@@ -74,6 +78,11 @@ export const CourseLearningStatus = z.object({
   items: z.array(LearningItem),
   /** Parts that could not be read (e.g. a course with quizzes turned off); the rest still shows. */
   errors: z.array(AppError),
+  /**
+   * The course total as the LMS grade page shows it to the student (graded work
+   * so far). Absent when not read; fields null when the instructor hides it.
+   */
+  grade: z.object({ currentScore: z.number().nullable(), currentGrade: z.string().max(20).nullable() }).optional(),
 });
 export type CourseLearningStatus = z.infer<typeof CourseLearningStatus>;
 

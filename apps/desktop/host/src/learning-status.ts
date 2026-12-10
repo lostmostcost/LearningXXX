@@ -111,7 +111,18 @@ function submissionOf(a: Json): LearningItem["submission"] {
     types: (Array.isArray(a.submission_types) ? a.submission_types : []).map(String).slice(0, 10),
     allowedExtensions: (Array.isArray(a.allowed_extensions) ? a.allowed_extensions : []).map((x) => String(x).toLowerCase()).slice(0, 50),
     allowedAttempts: num(a.allowed_attempts) ?? null,
+    // Canvas leaves the score out (null) until the grade is released to the student.
+    score: num(s.score) ?? null,
+    pointsPossible: num(a.points_possible) !== undefined && num(a.points_possible)! >= 0 ? num(a.points_possible)! : null,
   };
+}
+
+/** The current total from the student's own enrollment, as the LMS grade page shows it. */
+export function gradeOf(enrollments: readonly unknown[]): CourseLearningStatus["grade"] {
+  const mine = enrollments.map(obj).find((e) => e.type === "StudentEnrollment" && Object.keys(obj(e.grades)).length) ?? enrollments.map(obj).find((e) => Object.keys(obj(e.grades)).length);
+  if (!mine) return undefined;
+  const g = obj(mine.grades);
+  return { currentScore: num(g.current_score) ?? null, currentGrade: str(g.current_grade)?.slice(0, 20) ?? null };
 }
 
 /**
@@ -171,6 +182,8 @@ export interface LearningSources {
   attendanceItem: (sourceCourseId: string, itemId: string) => Promise<unknown>;
   assignments: (sourceCourseId: string) => Promise<unknown[]>;
   quizzes: (sourceCourseId: string) => Promise<unknown[]>;
+  /** The student's own enrollments in the course (for the current total); optional. */
+  enrollments?: (sourceCourseId: string) => Promise<unknown[]>;
 }
 
 export interface LearningStatusOptions {
@@ -360,12 +373,15 @@ export class LearningStatusService {
     }
     const assignments = await sources.assignments(course.sourceCourseId).catch((error: unknown) => (errors.push(appError(error, "과제 제출 상태")), []));
     const quizzes = await sources.quizzes(course.sourceCourseId).catch(() => [] as unknown[]); // some courses turn quizzes off
+    // The total is extra: a course that does not show it still has everything else.
+    const grade = sources.enrollments ? gradeOf(await sources.enrollments(course.sourceCourseId).catch(() => [] as unknown[])) : undefined;
     const status = CourseLearningStatus.parse({
       schemaVersion: SCHEMA_VERSION,
       courseId: course.id,
       fetchedAt: now.toISOString().replace(/\.\d{3}Z$/, "Z"),
       items: mergeCanvas(items, assignments, quizzes),
       errors,
+      ...(grade ? { grade } : {}),
     });
     // Keep the last good reading when the LMS could not be read at all.
     const previous = this.#cached(account, course.id);
@@ -394,5 +410,7 @@ export function summarizeLearning(status: CourseLearningStatus): Record<string, 
     withDue: status.items.filter((i) => i.dueAt).length,
     watchedVideos: status.items.filter((i) => i.progressSec !== undefined).length,
     errors: status.errors.map((e) => e.code),
+    scored: status.items.filter((i) => typeof i.submission?.score === "number").length,
+    courseTotal: status.grade ? (status.grade.currentScore !== null || status.grade.currentGrade !== null ? "shown" : "hidden") : "unread",
   };
 }

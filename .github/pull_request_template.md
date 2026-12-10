@@ -1,23 +1,10 @@
-## Task and requirements
-WBS: <!-- WBS-NNN (docs/pm/wbs.json) -->
-REQ IDs:
-Spec version:
-Allowed paths:
+## 무엇이 바뀌었나 (학생 입장)
+<!-- 어느 화면에서 무엇을 하면 무엇을 보게 되는지, 전과 후 -->
 
-## User-visible behavior and why
-<!-- Concrete trigger, before/after; no invented implementation history. -->
+## 왜
+<!-- 학기 여정 지도(docs/ROADMAP.md)의 어느 항목인지, 내린 결정과 이유 -->
 
-## Validation
-<!-- Exact commands and actual results, plus untested areas. -->
+## 확인한 것
+<!-- 실제로 실행한 명령·앱 확인과 결과 -->
 
-## Explain this feature
-<!-- Input → processing → storage → output; Mac/server/Claude roles; automatic/manual; failures. -->
-
-## Real-app / real-engine check
-<!-- What the agent ran in the real app or with real engines/services, and what stayed unverified. Never fabricate an owner's test. -->
-
-## Changes and handoff
-Decisions (task / review / ADR):
-Known limitations:
-Next step:
-
+## 확인 못 한 것·남은 한계

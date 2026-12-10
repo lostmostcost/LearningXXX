@@ -2,7 +2,7 @@
 
 ## 앱 변경과 CLI를 함께 개발하는 순서 (WBS-110)
 
-새 기능이나 사용자 동작을 바꾸는 수정은 다음 순서로 진행합니다. 상세 의무는 [AGENTS.md](../AGENTS.md#mandatory-app-and-cli-co-development), 명령과 모드 계약은 [SPEC-007](specs/SPEC-007.md)을 따릅니다.
+새 기능이나 사용자 동작을 바꾸는 수정은 다음 순서로 진행합니다. 작업 방식은 [AGENTS.md](../AGENTS.md), 명령과 모드 계약은 [SPEC-007](specs/SPEC-007.md)을 따릅니다.
 
 1. **사용자 흐름 정의:** 진입 화면부터 탐색·선택·확인·결과까지의 순서와 영향 있는 실패·취소·재시도·재시작 경우를 정합니다.
 2. **CLI 검증 시나리오 선행:** debug에서 그대로 수행할 단계와 assist가 생략할 수 있는 탐색 단계를 먼저 정합니다. 작업 기록이나 관련 기존 테스트에 남기면 되며, 앱 구현 전에 CLI 전체를 완성하거나 매번 새 테스트 파일을 만들 필요는 없습니다.
@@ -45,7 +45,7 @@ node apps/desktop/host/scripts/app-control-smoke.mjs --assist
 
 assist에서 `{"op":"catalog"}`로 과목과 현재 자료 ID를 읽은 뒤 `{"op":"navigate","courseId":"목록의 UUID","resourceId":"자료의 UUID","tab":"memo"}`처럼 바로 이동할 수 있습니다. `section`은 home/book/info/tasks/notice/media, `tab`은 chat/memo/recording/transcripts입니다. debug는 이 두 명령을 거부합니다. assist 결과에는 flow/단축 사용 횟수가 남으며 사용자 여정 검증의 통과 근거로 쓰지 않습니다. 제출·삭제·권한 등은 단축하지 않습니다. 이 CLI는 실행한 세션을 제어하며 기존 일반 앱 채팅에 자동 연결되는 도구 등록은 포함하지 않습니다.
 
-기본 `fixture`는 실제 UI 코드와 합성 서비스를 씁니다. 실제 LMS·Claude·녹음 검증과 구분하세요. `local`은 전용 프로필의 실제 host를 씁니다. 마이크·파일 선택·학교 로그인·외부 창은 `NATIVE_REQUIRED`로 멈추며 별도 실제 앱 확인이 필요합니다. 일반 앱 프로필을 복사하거나 CLI에 넘기지 마세요. 자세한 명령·증거·제약은 [SPEC-007](specs/SPEC-007.md), 검토/검사 결과는 [WBS-109 리뷰](pm/reviews/WBS-109.md)에 있습니다.
+기본 `fixture`는 실제 UI 코드와 합성 서비스를 씁니다. 실제 LMS·Claude·녹음 검증과 구분하세요. `local`은 전용 프로필의 실제 host를 씁니다. 마이크·파일 선택·학교 로그인·외부 창은 `NATIVE_REQUIRED`로 멈추며 별도 실제 앱 확인이 필요합니다. 일반 앱 프로필을 복사하거나 CLI에 넘기지 마세요. 자세한 명령·증거·제약은 [SPEC-007](specs/SPEC-007.md), 검토/검사 결과는 [WBS-109 리뷰(보관)](archive/pm/reviews/WBS-109.md)에 있습니다.
 
 사용자 지시로 GitHub를 보존하는 로컬 작업에서는 원격 claim을 생성/삭제하지 않습니다. WBS-109는 기존 claim 도구의 `acquire(..., remote=<local .git>)`로 task/host/ui/shared ref를 create-only 방식으로 확보했고 로컬 receipt로 해제합니다. 일반 협업의 원격 claim 절차는 아래에 그대로 보존합니다.
 
@@ -59,21 +59,8 @@ These checks are WBS-001/002/005, not passed by the repository bootstrap.
 The initial image pins the Python patch tag and multi-platform base digest. Apt packages are installed from Debian repositories; the image build is not a complete reproducible-build guarantee. WBS-005 must record the final built image digest for both developers and pin service dependencies after the stack decision.
 The devcontainer uses the same read-only source mount for checks; edit source on the host. A writable app development service is added after the stack decision.
 
-## Parallel work claims (optional)
-The repository (docs/pm/wbs.json) is the task list; the old Notion board is archived. Claims are needed only when another person or agent works in this repository at the same time:
-
-```sh
-git fetch origin
-python3 scripts/claim.py acquire WBS-001
-git switch -c fix/WBS-001-short-name origin/main
-```
-
-The command reads the task's areas from docs/pm/wbs.json and atomically creates task and area refs; a competing claim fails without partial locks. Read current locks: `git ls-remote origin 'refs/heads/claims/*'`. Local receipts are in Git's common directory under learningxxx-claims. Release after merge or handoff with `python3 scripts/claim.py release WBS-001`; release cannot remove a newer owner's claim. Never force-steal a claim. This is coordination between trusted writers, not a security boundary.
-
-`python3 scripts/check_scope.py WBS-001 origin/main` lists committed paths outside the task's `paths`; use it as a review aid and update `paths` when a change legitimately grows.
-
 ## Completion
-Self-review + passing CI → the agent merges its own PR (squash; main requires `project-checks` and linear history). The agent verifies in the real app or with real engines/services when the change is observable there and records what stayed unverified; the owner's own hands-on test is optional.
+작업 순서와 완료 기준은 [AGENTS.md](../AGENTS.md)를 따른다: 자체 검토 → 실제 확인 → PR → CI 통과 후 squash 머지 → ROADMAP·CHANGELOG 갱신.
 Package checks do not by themselves establish successful real LMS/Claude calls, microphone capture or transcription quality. WBS-109 adds explicit background renderer checks; it does not replace those native/service checks.
 
 ## 전역 패널과 녹음·전사 화면 (WBS-111)

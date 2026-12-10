@@ -120,14 +120,11 @@ tests/                  # 합성 fixture · 도구 검사
 
 ## 개발 방식
 
-Claude Code 에이전트와 함께 개발했습니다. 요구사항(PRD)과 작업 목록(WBS)을 먼저 정하고,
-작업마다 영역을 선점해 충돌을 막고 브랜치 → 에이전트 자체 검토 → CI 통과 → PR 병합 순서로 진행했습니다.
-주요 기능 단계에서는 실제 앱을 직접 써 보고 결과를 기록했습니다.
+AI 에이전트(Claude Code)가 소유자의 방향 아래 개발을 이끕니다. 학생이 한 학기에 PC로 하는 일을 기준으로 [로드맵](docs/ROADMAP.md)에서 다음 일을 고르고,
+별도 브랜치에서 만들고 → 스스로 검토하고 → 실제 앱에서 돌려 본 뒤 → PR·CI를 거쳐 병합합니다. 학생이 체감하는 변화는 [CHANGELOG](CHANGELOG.md)에 남깁니다.
 
-- [요구사항 (PRD-001)](docs/specs/PRD-001.md) · [아키텍처 (ARCH-001)](docs/specs/ARCH-001.md) · [로드맵](docs/specs/ROADMAP-001.md)
-- [협업 규칙 (OPS-001)](docs/specs/OPS-001.md) · [에이전트 작업 규칙 (AGENTS.md)](AGENTS.md) · [개발 환경](docs/DEVELOPMENT.md)
-- 자가 테스트 기록: [A 단계](docs/qa/WBS-020-a-self-test.md) · [B 단계](docs/qa/WBS-028-b-self-test.md) · [MVP 정리](docs/qa/WBS-029-mvp-summary.md)
-- [작업 목록 (wbs.json)](docs/pm/wbs.json)
+- [작업 방식 (AGENTS.md)](AGENTS.md) · [개발 환경](docs/DEVELOPMENT.md) · [요구사항 (PRD-001)](docs/specs/PRD-001.md) · [아키텍처 (ARCH-001)](docs/specs/ARCH-001.md)
+- 2026-12-10 이전의 WBS·리뷰·QA 기록은 [docs/archive](docs/archive/)에 이력으로 남아 있습니다.
 
 공통 검사:
 
@@ -139,7 +136,7 @@ docker compose run --rm tools
 
 - 강의 원본, 녹음, 쿠키, 계정 정보, Claude 인증 정보는 저장소에 넣지 않습니다. 테스트는 합성 자료만 사용합니다.
 - 경희대 LMS 한 곳과 macOS(Apple Silicon)만 지원합니다.
-- 전사 정확도와 8GB Mac에서의 속도는 아직 측정하지 않았습니다. 알려진 문제는 [MVP 정리](docs/qa/WBS-029-mvp-summary.md)에 있습니다.
+- 전사 정확도와 8GB Mac에서의 속도는 아직 측정하지 않았습니다. 알려진 문제는 [MVP 정리(보관)](docs/archive/qa/WBS-029-mvp-summary.md)에 있습니다.
 - 개인 학습용 작품이며 경희대학교의 공식 서비스가 아닙니다.
 
 ## 팀

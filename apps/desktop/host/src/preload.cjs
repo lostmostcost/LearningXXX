@@ -138,6 +138,8 @@ const CHANNELS = new Set([
   "study.list",
   "study.make",
   "study.exam",
+  "mail.draft",
+  "mail.open",
   "media.addMentions",
   "media.mentions",
   "media.removeMention",

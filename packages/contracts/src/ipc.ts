@@ -126,6 +126,8 @@ export const IpcChannels = {
   "app.claudeStatus": { request: z.object({ refresh: z.boolean().optional() }), response: ClaudeReadiness },
   /** Opens Terminal with the official installer (when missing) and then `claude` to log in; the student finishes there. */
   "app.claudeSetup": { request: z.object({}), response: z.object({}) },
+  /** Alerts: the dashboard's hidden to-do keys (`<courseId>:<item>`), which get no deadline alerts. */
+  "alerts.skip": { request: z.object({ keys: z.array(z.string().max(600)).max(2000) }), response: z.object({}) },
   /** Any part may be given; the others stay as they are. */
   "app.setPreferences": { request: z.object({ language: PreferredLanguage.optional(), automation: AutomationSettings.partial().optional(), theme: ThemePreference.optional() }), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
   /** WBS-083: automatic steps waiting, running and recently finished. */
@@ -538,6 +540,8 @@ export const HostPush = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("learning.watchClosed"), courseId: Id, moduleItemId: z.string() }),
   /** WBS-058: a confirmed automatic submission ran (or found the work already submitted, or failed). */
   z.object({ kind: z.literal("submit.auto"), courseId: Id, title: z.string(), ok: z.boolean(), message: z.string().optional() }),
+  /** The student clicked a macOS alert about this course (or about the dashboard when no course). */
+  z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book"]).optional() }),
 ]);
 export type HostPush = z.infer<typeof HostPush>;
 

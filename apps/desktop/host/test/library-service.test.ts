@@ -105,6 +105,17 @@ test("a missing sign-in opens the login window and runs nothing", async () => {
   assert.equal((await s.library.run({ scope: "all_courses" }).catch(() => "refused-again")), "refused-again", "the lock was released");
 });
 
+test("a background (quiet) run never opens the login window", async () => {
+  const s = setup(lms({ status: 401 }));
+  await s.library.init();
+  await assert.rejects(s.library.run({ scope: "all_courses" }, { quiet: true }), (e: { appError?: { code: string } }) => e.appError?.code === "AUTH_REQUIRED");
+  assert.equal(s.logins(), 0);
+  const out = setup(lms({ signedOut: true }));
+  await out.library.init();
+  await assert.rejects(out.library.run({ scope: "all_courses" }, { quiet: true }));
+  assert.equal(out.logins(), 0);
+});
+
 test("signed out on real Canvas (users/self is 404) opens the login window and says so", async () => {
   const s = setup(lms({ signedOut: true }));
   await s.library.init();

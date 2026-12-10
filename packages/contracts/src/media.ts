@@ -275,6 +275,10 @@ export const AutomationSettings = z.object({
   review: z.boolean().default(false),
   /** A short "follow this class" note for the week a few hours before class (needs class times). */
   preview: z.boolean().default(false),
+  /** macOS alerts: work due in 24 h / 3 h, and new notices, assignments and materials after a collection. */
+  alerts: z.boolean().default(true),
+  /** While the app is open, collect again every 2 hours (only with a saved school sign-in, never opening a login window). */
+  autoSync: z.boolean().default(true),
 });
 export type AutomationSettings = z.infer<typeof AutomationSettings>;
 export const DEFAULT_AUTOMATION: AutomationSettings = AutomationSettings.parse({});

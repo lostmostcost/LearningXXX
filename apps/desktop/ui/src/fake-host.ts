@@ -53,7 +53,7 @@ export function installFakeHost(courseTitle: string): void {
   let fakeReadable = false;
   let fakeLanguage = "en";
   let fakeTheme = "system";
-  let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false };
+  let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
   const fakeMentions: Record<string, unknown>[] = [];

@@ -1,0 +1,134 @@
+.schedule-columns {
+  grid-template-columns: minmax(0, 1fr) minmax(210px, .43fr);
+}
+@container (max-width: 850px) {
+  .schedule-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+.timetable-edit-disclosure { margin-bottom: 12px; font-size: 13px; }
+.timetable-edit-disclosure summary { width: fit-content; cursor: pointer; color: var(--muted); }
+.timetable-empty { margin: 16px 0; }
+
+.timetable-scroll {
+  position: relative;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.timetable-scroll:focus-visible { outline-offset: 3px; }
+.timetable-grid {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--bg);
+}
+.timetable-grid :is(th, td) + :is(th, td) { border-inline-start: 1px solid var(--line); }
+.timetable-grid thead th {
+  padding: 9px 4px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+.timetable-grid thead .timetable-today {
+  background: color-mix(in srgb, var(--focus) 15%, var(--panel));
+  color: var(--text);
+}
+.timetable-grid td { position: relative; padding: 0; vertical-align: top; }
+.timetable-grid .timetable-axis {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 2;
+  width: 54px;
+  padding-inline: 6px;
+  background: var(--panel);
+  text-align: center;
+}
+.timetable-hour {
+  height: var(--timetable-hour);
+  padding-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.timetable-day {
+  position: relative;
+  height: var(--timetable-height);
+  background: repeating-linear-gradient(to bottom, transparent 0 calc(var(--timetable-hour) - 1px), var(--line) calc(var(--timetable-hour) - 1px) var(--timetable-hour));
+}
+.timetable-end {
+  display: block;
+  font-size: 10px;
+  padding-bottom: 3px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.timetable-block {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+  text-align: start;
+  color: var(--text);
+  background: color-mix(in srgb, var(--timetable-accent) 26%, var(--bg));
+  border: 0;
+  border-inline-start: 3px solid var(--timetable-accent);
+  border-radius: 5px;
+  padding: 2px 5px;
+  line-height: 1.2;
+}
+.timetable-block:hover { background: color-mix(in srgb, var(--timetable-accent) 38%, var(--bg)); }
+.timetable-block:focus-visible { z-index: 1; outline-offset: -2px; }
+.timetable-block strong {
+  flex-shrink: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.timetable-block :is(span, small) {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 10px;
+}
+.timetable-block[data-compact] strong { display: block; white-space: nowrap; text-overflow: ellipsis; }
+.timetable-block[data-compact] small { display: none; }
+
+.schedule-online { margin-top: 19px; padding-top: 14px; border-top: 1px solid var(--line); }
+.schedule-online > header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.schedule-online h3 { font-size: 15px; margin: 0; }
+.schedule-online > header button { font-size: 11px; }
+.schedule-online details { margin: 8px 0 0; }
+.schedule-online summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.schedule-lectures { list-style: none; margin: 8px 0 0; padding: 0; }
+.schedule-lectures li + li { border-top: 1px solid var(--line); }
+.schedule-lecture {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  text-align: left;
+  gap: 6px 12px;
+  min-height: 48px;
+  padding: 8px 6px;
+  border: 0;
+  background: transparent;
+}
+.schedule-lecture:hover { background: var(--wash); }
+.schedule-lecture-main { display: grid; gap: 3px; min-width: 0; }
+.schedule-lecture-main strong { font-size: 13px; overflow-wrap: anywhere; }
+.schedule-lecture small, .schedule-lecture-meta { color: var(--muted); font-size: 11px; }
+.schedule-lecture-meta, .schedule-lecture-badges { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.schedule-lecture-badges .badge { margin: 0; }
+.timetable-edit { border: 0; min-width: 0; padding: 0; }

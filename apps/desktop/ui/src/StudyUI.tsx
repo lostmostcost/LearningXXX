@@ -1,8 +1,9 @@
+import { OnlineLectureSchedule } from './OnlineLectureSchedule.tsx';
 import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { CourseName } from "./CourseName.tsx";
 import { GettingStarted } from "./GettingStarted.tsx";
 import { OPEN_TIMETABLE_EVENT, TIMETABLE_CONFIRMED_EVENT, confirmTimetable, readTimetableConfirmed } from './getting-started.ts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Course, CourseLearningStatus } from '@learningxxx/contracts';
 import { Badges } from './LearningBadges.tsx';
 import { itemForResource, kindLabel, todos, upcoming } from './learning.ts';
@@ -22,7 +23,7 @@ export function Icon({name}:{name:string}) {
 export const entriesOf=(l:Library)=>[...l.notices,...l.weeks.flatMap(w=>w.entries),...l.other];
 export function Dashboard({page, onPage, courses, onOpen, fixture, start}: {
  page: SemesterPage; onPage: (next: SemesterPage) => void;
- courses: Course[]; onOpen: (id: string, entry?: Entry) => void; fixture: boolean;
+ courses: Course[]; onOpen: (id: string, entry?: Entry, weekLabel?: string | null) => void; fixture: boolean;
  start?: { collecting: boolean; syncText: string; onCollect: () => void };
 }) {
  // WBS-085: class times, for "지금 수업" and the order of the course cards.
@@ -42,8 +43,31 @@ export function Dashboard({page, onPage, courses, onOpen, fixture, start}: {
  const [text,setText]=useState(''); const items=saved.scope===scope?saved.items:[];
  // LMS to-do across courses (WBS-055): unsubmitted work, lectures not attended, materials not completed.
  const [statuses,setStatuses]=useState<CourseLearningStatus[]>([]); const [lmsLoading,setLmsLoading]=useState(false); const [lmsError,setLmsError]=useState('');
- const loadLms=useCallback(async(refresh:boolean)=>{if(!courses.length||!window.host){setStatuses([]);return;}setLmsLoading(true);const rs=await Promise.all(courses.map(c=>invoke('learning.status',{courseId:c.id,refresh})));setLmsLoading(false);setStatuses(rs.flatMap(r=>r.ok&&r.data.status?[r.data.status]:[]));const failed=rs.find(r=>!r.ok);setLmsError(failed&&!failed.ok?failed.error.message:rs.some(r=>r.ok&&r.data.status?.errors.length)?'일부 과목의 LMS 상태를 읽지 못했습니다.':'');},[courses]);
- useEffect(()=>{void loadLms(false);},[loadLms]);
+ const lmsRequest = useRef(0);
+ const loadLms = useCallback(async (refresh: boolean) => {
+   const request = ++lmsRequest.current;
+   setLmsError('');
+   if (!courses.length || !window.host) {
+     setStatuses([]);
+     setLmsLoading(false);
+     return;
+   }
+   setLmsLoading(true);
+   const results = await Promise.allSettled(courses.map(course => invoke('learning.status', { courseId: course.id, refresh })));
+   if (lmsRequest.current !== request) return;
+   const replies = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+   setStatuses(replies.flatMap(reply => reply.ok && reply.data.status ? [reply.data.status] : []));
+   setLmsLoading(false);
+   const failure = replies.find(reply => !reply.ok);
+   if (failure && !failure.ok) setLmsError(failure.error.message);
+   else if (replies.length < results.length || replies.some(reply => reply.ok && reply.data.status?.errors.length)) {
+     setLmsError('일부 과목의 LMS 상태를 읽지 못했습니다.');
+   }
+ }, [courses]);
+ useEffect(() => {
+   void loadLms(false);
+   return () => { lmsRequest.current++; };
+ }, [loadLms]);
  const now=new Date(); const ownStatuses=statuses.filter(s=>courses.some(c=>c.id===s.courseId));
  // WBS-084: items taken off the list stay on this Mac only; work not open yet is listed apart.
  const hidden=useHiddenTodos(courses.map(c=>c.accountKey)); const [showHidden,setShowHidden]=useState(false);
@@ -66,6 +90,7 @@ export function Dashboard({page, onPage, courses, onOpen, fixture, start}: {
  // WBS-084: assignments past their deadline wait in a closed group below.
  const pastDue=(e:Entry)=>!!e.assignment?.dueAt&&Date.parse(e.assignment.dueAt)<=now.getTime();
  const assignmentRow=({course,e}:(typeof assignments)[number])=><div className="agenda-row" key={e.resource.id}><button className="agenda" onClick={()=>onOpen(course.id,e)}><span><strong>{e.resource.title}</strong><small>{displayName(course.title)}</small></span><span>{deadline(e.assignment!,new Date()).text}</span></button><button className="agenda-hide" title="목록에서 빼기 · LMS에는 영향 없음" aria-label={`${e.resource.title} 목록에서 빼기`} onClick={()=>hidden.toggle(course.accountKey,assignmentKey(course.id,e))}>×</button></div>;
+ const ownTimes = times.filter(t => courses.some(course => course.id === t.courseId));
  const title = semesterPages.find(item => item.id === page)!.title;
  return <section key={page} className={`dashboard semester-page page-${page}`} aria-label={`${title} 화면`} tabIndex={-1}>
    <header className="semester-heading"><h1>{title}</h1>{page === 'home' && <time>{now.toLocaleDateString('ko-KR', {timeZone:'Asia/Seoul', month:'long', day:'numeric', weekday:'long'})}</time>}</header>
@@ -77,7 +102,10 @@ export function Dashboard({page, onPage, courses, onOpen, fixture, start}: {
 </>}
 
    {page === 'courses' && <div className="course-cards">{orderByClass(courses,times,now).map((c,i)=><button key={c.id} onClick={()=>onOpen(c.id)}><span className={'course-mark color-'+i%4}><Icon name="book"/></span><strong><CourseName title={c.title}/></strong><Icon name="chevron"/></button>)}{!courses.length?<p>자료 수집 후 과목이 여기에 나타납니다.</p>:null}</div>}
-   {page === 'schedule' && <div className="schedule-columns"><section><h2>주간 시간표</h2><TimetablePanel times={times} onChange={setTimes}/>{timetableAccount&&!timetableConfirmed&&timesLoaded?<div className="timetable-confirm"><span className="subtle">시간이 맞으면 확인을 눌러 주세요. 나중에 언제든 고칠 수 있습니다.</span><button className="primary-action" onClick={()=>confirmTimetable(timetableAccount)}>시간표 확인 완료</button></div>:null}</section><section><h2>과제 일정 {window.host?<button className="calendar-export" aria-label="캘린더 일정 파일 저장" title="마감과 수업 시간을 .ics 파일로 저장해 캘린더 앱에 넣습니다" disabled={calendar.busy} onClick={()=>void exportCalendar()}>{calendar.busy?'만드는 중…':'일정 파일 저장 (.ics)'}</button>:null}</h2>{calendar.text?<p role="status" className="subtle">{calendar.text}</p>:null}{assignments.length?<>{assignments.filter(a=>!pastDue(a.e)).slice(0,showAllAssignments?undefined:5).map(assignmentRow)}{assignments.filter(a=>!pastDue(a.e)).length>5?<button className="list-more" onClick={()=>setShowAllAssignments(v=>!v)}>{showAllAssignments?"간단히 보기":"과제 일정 더 보기"}</button>:null}{assignments.some(a=>pastDue(a.e))?<details className="agenda-more"><summary>마감 지난 과제 {assignments.filter(a=>pastDue(a.e)).length}개</summary>{assignments.filter(a=>pastDue(a.e)).map(assignmentRow)}</details>:null}</>:<p className="subtle">{loading?'과제 정보를 불러오는 중…':loadError|| '등록된 과제 일정이 없습니다.'}</p>}{hiddenAssignments.length > 0 && <details><summary>숨긴 과제 일정 {hiddenAssignments.length}개</summary>{hiddenAssignments.map(({course,e}) => <div className="agenda-hidden" key={e.resource.id}><span>{displayName(course.title)} · {e.resource.title}</span><button onClick={() => hidden.toggle(course.accountKey,assignmentKey(course.id,e))}>되돌리기</button></div>)}</details>}</section></div>}
+   {page === 'schedule' && <div className="schedule-columns"><section><h2>주간 시간표</h2><TimetablePanel times={ownTimes} now={now} onChange={setTimes} onOpen={onOpen}/>
+     <OnlineLectureSchedule courses={courses} statuses={ownStatuses} now={now} loading={lmsLoading} error={lmsError}
+       onRefresh={()=>void loadLms(true)} onOpen={(id, weekLabel)=>onOpen(id, undefined, weekLabel ?? null)}/>
+     {timetableAccount&&!timetableConfirmed&&timesLoaded?<div className="timetable-confirm"><span className="subtle">시간이 맞으면 확인을 눌러 주세요. 나중에 언제든 고칠 수 있습니다.</span><button className="primary-action" onClick={()=>confirmTimetable(timetableAccount)}>시간표 확인 완료</button></div>:null}</section><section><h2>과제 일정 {window.host?<button className="calendar-export" aria-label="캘린더 일정 파일 저장" title="마감과 수업 시간을 .ics 파일로 저장해 캘린더 앱에 넣습니다" disabled={calendar.busy} onClick={()=>void exportCalendar()}>{calendar.busy?'만드는 중…':'일정 파일 저장 (.ics)'}</button>:null}</h2>{calendar.text?<p role="status" className="subtle">{calendar.text}</p>:null}{assignments.length?<>{assignments.filter(a=>!pastDue(a.e)).slice(0,showAllAssignments?undefined:5).map(assignmentRow)}{assignments.filter(a=>!pastDue(a.e)).length>5?<button className="list-more" onClick={()=>setShowAllAssignments(v=>!v)}>{showAllAssignments?"간단히 보기":"과제 일정 더 보기"}</button>:null}{assignments.some(a=>pastDue(a.e))?<details className="agenda-more"><summary>마감 지난 과제 {assignments.filter(a=>pastDue(a.e)).length}개</summary>{assignments.filter(a=>pastDue(a.e)).map(assignmentRow)}</details>:null}</>:<p className="subtle">{loading?'과제 정보를 불러오는 중…':loadError|| '등록된 과제 일정이 없습니다.'}</p>}{hiddenAssignments.length > 0 && <details><summary>숨긴 과제 일정 {hiddenAssignments.length}개</summary>{hiddenAssignments.map(({course,e}) => <div className="agenda-hidden" key={e.resource.id}><span>{displayName(course.title)} · {e.resource.title}</span><button onClick={() => hidden.toggle(course.accountKey,assignmentKey(course.id,e))}>되돌리기</button></div>)}</details>}</section></div>}
 
    {page === 'grades' && <>{courses.length > 0 && <button disabled={lmsLoading} onClick={() => void loadLms(true)}>출결·성적 다시 읽기</button>}{lmsError && <p role="status">{lmsError}</p>}<CourseOverviewTable courses={courses} statuses={ownStatuses} loading={lmsLoading} onOpen={id=>onOpen(id)}/>{!courses.length && <p>과목을 가져오면 학교의 출결·성적을 확인할 수 있습니다.</p>}</>}
    {page === 'batch' && <>{window.host&&courses.length?<CatchUpCard accountKeys={courses.map(c=>c.accountKey)} onFinished={()=>void loadLms(true)}/>:null}{!courses.length && <p>과목을 가져오면 열람할 자료와 시청할 강의를 확인할 수 있습니다.</p>}</>}

@@ -9,6 +9,7 @@ import { LoginItemSetting } from './LoginItemSetting.tsx';
 const ITEMS: { key: keyof Settings; label: string; detail: string; ai: boolean }[] = [
   { key: 'alerts', label: '마감·새 공지 알림', detail: '과제·퀴즈·강의 마감 24시간·3시간 전과, 새 공지·과제·자료가 들어오면 Mac 알림을 보냅니다. 알림을 누르면 해당 과목이 열립니다.', ai: false },
   { key: 'autoSync', label: '켜져 있는 동안 2시간마다 새로 가져오기', detail: '학교 로그인을 설정에 저장해 둔 경우에만, 로그인 창 없이 조용히 다시 수집합니다.', ai: false },
+  { key: 'classAlerts', label: '수업 시작 때 녹음 알림', detail: '시간표의 수업이 시작될 즈음(5분 전~10분 뒤) Mac 알림을 보냅니다. 누르면 그 과목의 녹음 화면이 열리고, 녹음은 직접 시작합니다.', ai: false },
   { key: 'menuBar', label: '창을 닫아도 메뉴 막대에서 계속 실행', detail: '창을 모두 닫으면 Dock 대신 메뉴 막대의 학사모 아이콘으로 남아 알림·수집을 계속합니다. 아이콘에서 다음 마감 확인, 열기, 지금 새로 가져오기, 종료를 할 수 있습니다.', ai: false },
   { key: 'transcribe', label: '녹음 직후 전사', detail: '새 녹음과 받은 강의 영상을 바로 받아 적습니다(이 Mac에서, 구독 사용 없음). 끄면 전사가 멈춰 기다립니다.', ai: false },
   { key: 'correct', label: '전사 직후 자동 교정', detail: '잘못 알아들은 용어·띄어쓰기를 고친 판을 새로 만듭니다(원래 판은 남음).', ai: true },

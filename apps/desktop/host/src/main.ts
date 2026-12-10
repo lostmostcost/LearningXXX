@@ -21,6 +21,7 @@ import { createCliRunner } from "./cli-runner.ts";
 import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
 import { Notifier, seoulTime, type Alert } from "./notifier.ts";
 import { MenuBar } from "./menu-bar.ts";
+import { classesStarting } from "./class-reminder.ts";
 import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
@@ -815,6 +816,17 @@ app.whenReady().then(async () => {
   refreshMenuBar = () => menuBar?.refresh() ?? Promise.resolve();
   lastWindowClosed = () => { if (menuBar?.shown && !closing) app.dock?.hide(); };
   if (!agent) {
+    // A class in the timetable is starting: suggest recording it (the student starts the recording in the app).
+    const suggested = new Set<string>();
+    let times: { at: number; courses: Awaited<ReturnType<typeof timetable.get>>["courses"] } | undefined;
+    alertTimers.push(setInterval(() => void (async () => {
+      if (!preferences.get().automation.classAlerts || recordings.activeId || !Notification.isSupported()) return;
+      if (!times || Date.now() - times.at > 10 * 60_000) times = { at: Date.now(), courses: (await timetable.get()).courses };
+      for (const c of classesStarting(times.courses, new Date(), suggested)) {
+        suggested.add(c.key);
+        showAlert({ title: `수업 시작 · ${c.title}`, body: `${c.meeting.start}–${c.meeting.end}${c.meeting.place ? ` · ${c.meeting.place}` : ""} · 누르면 녹음 화면이 열립니다`, courseId: c.courseId, section: "media" });
+      }
+    })().catch(() => undefined), 60_000));
     const deadlines = () => void notifier?.checkDeadlines().catch(() => undefined).finally(() => void menuBar?.refresh());
     setTimeout(deadlines, 2 * 60_000);
     alertTimers.push(setInterval(deadlines, 30 * 60_000));

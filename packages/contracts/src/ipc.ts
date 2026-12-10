@@ -560,7 +560,7 @@ export const HostPush = z.discriminatedUnion("kind", [
   /** WBS-058: a confirmed automatic submission ran (or found the work already submitted, or failed). */
   z.object({ kind: z.literal("submit.auto"), courseId: Id, title: z.string(), ok: z.boolean(), message: z.string().optional() }),
   /** The student clicked a macOS alert about this course (or about the dashboard when no course). */
-  z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book"]).optional() }),
+  z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book", "media"]).optional() }),
 ]);
 export type HostPush = z.infer<typeof HostPush>;
 

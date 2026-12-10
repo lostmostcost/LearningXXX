@@ -121,6 +121,9 @@ export function installFakeHost(courseTitle: string): void {
     // As in the installed app: opening at login can be turned on and off.
     'app.loginItem': () => ok({ available: true, enabled: fakeLoginItem, needsApproval: false }),
     'app.setLoginItem': (p) => { fakeLoginItem = !!p.enabled; return ok({ available: true, enabled: fakeLoginItem, needsApproval: false }); },
+    // A synthetic professor email draft; nothing is sent and no mail app opens in the fixture.
+    'mail.draft': (p) => ok({ subject: `[${FIXTURE_MANIFEST.course.title}] ${p.kind === 'absence' ? '결석 사유 말씀드립니다' : '문의드립니다'}`, body: `합성교수 교수님, 안녕하세요.\n[학과] [학번] [이름]입니다.\n\n${p.detail}\n\n확인 부탁드립니다. 감사합니다.\n[이름] 드림`, to: 'synthetic.prof@example.ac.kr', professor: '합성교수' }),
+    'mail.open': () => ok({}),
     // A synthetic timetable as if read from the syllabus; the student may change it.
     'timetable.get': () => ok({ courses: fixtureTimes() }),
     'timetable.set': (p) => { if (p.meetings === null) fixtureOwnTimes = undefined; else fixtureOwnTimes = p.meetings as typeof fixtureOwnTimes; return ok({ courses: fixtureTimes() }); },

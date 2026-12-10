@@ -22,6 +22,7 @@ import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
 import { Notifier, seoulTime, type Alert } from "./notifier.ts";
 import { MenuBar } from "./menu-bar.ts";
 import { classesStarting } from "./class-reminder.ts";
+import { MailDrafter, mailtoUrl } from "./mail-draft.ts";
 import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
@@ -101,6 +102,7 @@ if (agent) {
 }
 const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'), { appError: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 단계는 실제 앱의 파일 선택·시스템 권한·외부 창에서 직접 확인해야 합니다. CLI로 건너뛰지 않습니다.', retryable: false } }); };
 const agentNativeChannels = new Set([
+  'mail.open',
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
   'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'app.setLoginItem', 'calendar.export', 'submit.choose',
@@ -531,6 +533,11 @@ app.whenReady().then(async () => {
     write: ({ prompt, signal }) => claudeText({ prompt, what: '메모 정리', signal }),
   });
   // WBS-083: review/preview notes per week, and the automation runner.
+  const mailDrafter = new MailDrafter({
+    course: async (courseId) => (await library.manifest(courseId))?.course.title,
+    syllabus: (courseId) => syllabus.get(courseId),
+    write: ({ prompt, signal }) => claudeText({ prompt, what: '교수님 메일 초안', signal }),
+  });
   const study = new StudyNotes({
     root: join(dataRoot, 'study-notes'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
     notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId)], summary: (courseId) => knowledge.markdown(courseId),
@@ -954,6 +961,8 @@ app.whenReady().then(async () => {
     "watchlist.stop": () => watchQueue!.stop(),
     "study.list": async ({ courseId }) => ({ notes: await study.list(courseId), exams: await study.exams(courseId) }),
     "study.exam": ({ courseId, weekIds }) => study.makeExam(courseId, weekIds),
+    "mail.draft": ({ courseId, kind, detail }) => mailDrafter.draft(courseId, kind, detail),
+    "mail.open": async ({ to, subject, body }) => { await shell.openExternal(mailtoUrl({ to, subject, body })); return {}; },
     "study.make": ({ courseId, weekId, kind }) => study.make(courseId, weekId, kind),
     // WBS-086: memos per course week.
     "memo.get": ({ courseId, weekId }) => memos.get(courseId, weekId),

@@ -3,6 +3,7 @@ import type { CourseSyllabus, SyllabusBlock, SyllabusDoc, SyllabusSource } from 
 import { invoke } from './host-api.ts';
 import { formatSeoul } from './library.ts';
 import { RichText } from './RichText.tsx';
+import { MailDraftPanel } from './MailDraft.tsx';
 import { SOURCE_KIND, currentPlanRow, gradingTotal, needsRead, orderedSources } from './syllabus.ts';
 
 /**
@@ -43,6 +44,7 @@ export function SyllabusInfo({ courseId, courseTitle, weekLabel, onOpenFile }: {
       {busy ? <span role="status">학교 사이트에서 강의계획서를 받는 중…</span> : <button onClick={() => void refresh()}>다시 받기</button>}
       {state?.refreshedAt ? <span className="meta">{formatSeoul(state.refreshedAt)} 받음 · 이 Mac에 저장됨</span> : null}
     </div>
+    <MailDraftPanel courseId={courseId} />
     {error ? <p className="chat-error" role="alert">{error}</p> : null}
     {state === undefined && !error ? <p className="meta" role="status">불러오는 중…</p> : null}
     {state && !sources.length ? <p className="notice-box">이 과목의 LMS에서 강의계획서를 찾지 못했습니다. 상단의 수집으로 자료를 다시 받은 뒤 다시 받기를 눌러 보세요. 교수님이 계획서를 올리지 않은 과목일 수도 있습니다.</p> : null}

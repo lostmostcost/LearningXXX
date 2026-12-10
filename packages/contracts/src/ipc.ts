@@ -148,6 +148,11 @@ export const IpcChannels = {
   "study.list": { request: z.object({ courseId: Id }), response: z.object({ notes: z.array(z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() })), exams: z.array(ExamPack).default([]) }) },
   /** An exam-prep note for the weeks the student picked, written by the official Claude Code. */
   "study.exam": { request: z.object({ courseId: Id, weekIds: z.array(Id).min(1).max(40) }), response: ExamPack },
+  /** A polite email to the professor drafted from the student's words; the recipient comes from the syllabus. Nothing is sent. */
+  "mail.draft": { request: z.object({ courseId: Id, kind: z.enum(["absence", "assignment", "grade", "question", "other"]), detail: z.string().trim().min(1).max(2000) }),
+    response: z.object({ subject: z.string().max(200), body: z.string().max(5000), to: z.string().nullable(), professor: z.string().nullable() }) },
+  /** Opens the draft in the student's own mail app (mailto:); the student sends it there. */
+  "mail.open": { request: z.object({ to: z.string().max(200).optional(), subject: z.string().max(200), body: z.string().max(5000) }), response: z.object({}) },
   "study.make": { request: z.object({ courseId: Id, weekId: Id, kind: z.enum(["review", "preview"]) }), response: z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() }) },
   "app.build": {
     request: z.object({}),

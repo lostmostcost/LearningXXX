@@ -98,6 +98,25 @@ export class Notifier {
     });
   }
 
+  /**
+   * The next deadlines still to do, soonest first, for the menu bar: the same
+   * list the alerts use (hidden items left out), whether alerts are on or not.
+   */
+  async upcoming(limit = 3): Promise<{ title: string; course: string; courseId: string; until: string }[]> {
+    const state = await this.#load();
+    const now = this.#now(), skip = new Set(state.skip);
+    const out: { title: string; course: string; courseId: string; until: string }[] = [];
+    for (const course of await this.#o.courses()) {
+      const status = await this.#o.status(course.id).catch(() => undefined);
+      if (!status) continue;
+      for (const todo of todos([status], now)) {
+        if (!todo.until || todo.overdue || skip.has(itemKey(course.id, todo.item))) continue;
+        out.push({ title: todo.item.title, course: course.title, courseId: course.id, until: todo.until });
+      }
+    }
+    return out.sort((a, b) => a.until.localeCompare(b.until)).slice(0, limit);
+  }
+
   /** Work due within 24 h / 3 h that is still to do. */
   checkDeadlines(): Promise<void> {
     return this.#serial(async () => {

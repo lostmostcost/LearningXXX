@@ -151,3 +151,17 @@ test("a broken state file starts over instead of failing", async () => {
 test("Seoul time label", () => {
   assert.equal(seoulTime("2026-12-10T14:59:00Z"), "12월 10일 (목) 23:59");
 });
+
+test("the menu bar's next deadlines: soonest first, past and hidden ones left out, even with alerts off", async () => {
+  const env = await setup(() => [
+    item({ moduleItemId: "late", title: "늦은 것", dueAt: "2026-12-20T00:00:00Z" }),
+    item({ moduleItemId: "soon", title: "곧", dueAt: "2026-12-11T00:00:00Z" }),
+    item({ moduleItemId: "past", title: "지남", dueAt: "2026-12-09T00:00:00Z" }),
+    item({ moduleItemId: "hid", title: "뺀 것", dueAt: "2026-12-12T00:00:00Z" }),
+  ], { enabled: () => false });
+  const n = env.make();
+  await n.setSkip([`${COURSE}:hid`]);
+  assert.deepEqual((await n.upcoming(3)).map((d) => [d.title, d.course]), [["곧", "논리회로"], ["늦은 것", "논리회로"]]);
+  assert.equal((await n.upcoming(1)).length, 1);
+  assert.deepEqual(env.shown, []);
+});

@@ -19,7 +19,8 @@ import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
 import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
-import { Notifier, type Alert } from "./notifier.ts";
+import { Notifier, seoulTime, type Alert } from "./notifier.ts";
+import { MenuBar } from "./menu-bar.ts";
 import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
@@ -101,10 +102,13 @@ const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'),
 const agentNativeChannels = new Set([
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
-  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'calendar.export', 'submit.choose',
+  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'app.setLoginItem', 'calendar.export', 'submit.choose',
   'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
 ]);
 let closing = false;
+/** Set once the app is ready: what to do when the last window closes, and how to bring the window back. */
+let lastWindowClosed: (() => void) | undefined;
+let reopenUi: (() => void) | undefined;
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -136,7 +140,7 @@ if (!diagnostic && !app.requestSingleInstanceLock()) {
   app.on("second-instance", () => {
     if (closing) return;
     const window = BrowserWindow.getAllWindows()[0];
-    if (!window) return;
+    if (!window) { if (!agent) reopenUi?.(); return; }
     if (window.isMinimized()) window.restore();
     if (agent) return;
     window.show();
@@ -211,6 +215,9 @@ app.whenReady().then(async () => {
   let externals: ExternalMaterials | undefined;
   // Alerts: deadlines and new LMS items (declared before the library reports runs).
   let notifier: Notifier | undefined;
+  let refreshMenuBar: (() => Promise<void>) | undefined;
+  /** How the last whole collection went, for the menu bar. */
+  let syncNote: string | undefined;
   const library = new LibraryService({
     root: join(dataRoot, "library"),
     extend: (manifest) => externals ? externals.merge(manifest) : Promise.resolve(manifest),
@@ -222,6 +229,11 @@ app.whenReady().then(async () => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "collection.progress", syncRun });
       if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) automation?.changed(syncRun.courseId);
       if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) void notifier?.checkNew([syncRun.courseId]).catch(() => undefined);
+    },
+    onFinished: ({ courses, failed, signIn }) => {
+      const at = seoulTime(new Date().toISOString());
+      syncNote = signIn ? `${at} 수집 멈춤 · 학교 로그인이 필요합니다` : failed === 0 ? `${at} 수집 완료` : failed < courses ? `${at} 수집 일부 완료 (${courses - failed}/${courses}과목)` : `${at} 수집 실패`;
+      void refreshMenuBar?.();
     },
     // One login window at a time; the user signs in there and runs collection again.
     openLogin: () => {
@@ -738,16 +750,26 @@ app.whenReady().then(async () => {
     resumeTranscription: () => media.resumeTranscription(),
   });
   // Alerts: macOS notifications for work due soon and new LMS items; a click opens the course. Not in CLI test sessions.
+  // The app window, opened again when only the menu bar was left; `target` opens a course in it.
+  const openUi = (target?: { courseId?: string | undefined; section?: Alert["section"] }) => {
+    if (closing) return;
+    let main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(uiUrl.href));
+    const fresh = !main;
+    if (!main) main = createWindow();
+    void app.dock?.show();
+    if (main.isMinimized()) main.restore();
+    main.show(); main.focus();
+    if (!target) return;
+    const push = { kind: "app.openCourse", ...(target.courseId ? { courseId: target.courseId } : {}), ...(target.section ? { section: target.section } : {}) };
+    // A new window gets it once its page has loaded (and read its courses).
+    if (fresh || main.webContents.isLoading()) main.webContents.once("did-finish-load", () => setTimeout(() => main.webContents.send(PUSH_CHANNEL, push), 800));
+    else main.webContents.send(PUSH_CHANNEL, push);
+  };
+  reopenUi = () => openUi();
   const showAlert = (alert: Alert) => {
     if (!Notification.isSupported()) return;
     const note = new Notification({ title: alert.title, body: alert.body });
-    note.on("click", () => {
-      const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(uiUrl.href));
-      if (!main) return;
-      if (main.isMinimized()) main.restore();
-      main.show(); main.focus();
-      main.webContents.send(PUSH_CHANNEL, { kind: "app.openCourse", ...(alert.courseId ? { courseId: alert.courseId } : {}), ...(alert.section ? { section: alert.section } : {}) });
-    });
+    note.on("click", () => openUi({ courseId: alert.courseId, section: alert.section }));
     note.show();
   };
   notifier = new Notifier({
@@ -761,8 +783,39 @@ app.whenReady().then(async () => {
   // While the app is open: deadlines every 30 minutes (and after waking), a fresh collection every 2 hours.
   // The background collection runs only with a saved, accepted school sign-in, so it never opens a login window.
   const alertTimers: ReturnType<typeof setInterval>[] = [];
+  // The menu bar: with no window open the app stays there (no Dock icon) and keeps alerting and collecting.
+  const canSync = () => { const saved = credentials.status(); return !!saved.school && !saved.schoolRejected; };
+  const menuBar = !agent && !diagnostic && process.platform === "darwin" ? new MenuBar({
+    icon: join(appRoot, "assets/branding/yolo-univ-menubarTemplate.png"),
+    state: async () => ({ deadlines: await notifier?.upcoming(3).catch(() => []) ?? [], canSync: canSync(), syncing: library.busy, note: syncNote }),
+    act: (action) => {
+      if (action.kind === "open") openUi();
+      else if (action.kind === "course") openUi({ courseId: action.courseId, section: "tasks" });
+      else if (action.kind === "quit") app.quit();
+      else if (action.kind === "sync" && !library.busy && canSync()) {
+        // Started: the menu shows it running; the end comes through onFinished.
+        void library.run({ scope: "all_courses" }, { quiet: true })
+          .catch((error: unknown) => { syncNote = `수집하지 못했습니다: ${(error as { appError?: { message?: string } }).appError?.message ?? "다시 시도하세요"}`; })
+          .finally(() => void menuBar?.refresh());
+      }
+    },
+  }) : undefined;
+  // Opening at Mac login: only the installed app registers itself, and only when the student turns it on.
+  const loginItem = () => {
+    const available = process.platform === "darwin" && app.isPackaged && !agent;
+    const state = available ? app.getLoginItemSettings() : undefined;
+    return { available, enabled: !!state?.openAtLogin, needsApproval: state?.status === "requires-approval" };
+  };
+  const applyMenuBar = () => {
+    if (!menuBar) return;
+    if (preferences.get().automation.menuBar) menuBar.show();
+    else { menuBar.hide(); void app.dock?.show(); }
+  };
+  applyMenuBar();
+  refreshMenuBar = () => menuBar?.refresh() ?? Promise.resolve();
+  lastWindowClosed = () => { if (menuBar?.shown && !closing) app.dock?.hide(); };
   if (!agent) {
-    const deadlines = () => void notifier?.checkDeadlines().catch(() => undefined);
+    const deadlines = () => void notifier?.checkDeadlines().catch(() => undefined).finally(() => void menuBar?.refresh());
     setTimeout(deadlines, 2 * 60_000);
     alertTimers.push(setInterval(deadlines, 30 * 60_000));
     powerMonitor.on("resume", () => setTimeout(deadlines, 60_000));
@@ -910,7 +963,13 @@ app.whenReady().then(async () => {
     "library.translatePdf": ({ courseId, assetId, language, from, to }) => pdfTranslations.make(courseId, assetId, language, from, to),
     "library.cancelPdfTranslation": async () => { pdfTranslations.cancel(); return {}; },
     // WBS-071: the preferred language, kept on this Mac.
-    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => preferences.set(request) });
+    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => { const next = preferences.set(request); applyMenuBar(); return next; },
+    "app.loginItem": async () => loginItem(),
+    "app.setLoginItem": async ({ enabled }) => {
+      if (!loginItem().available) throw Object.assign(new Error("dev"), { appError: { code: "INVALID_REQUEST", message: "설치한 앱에서만 로그인 항목을 켤 수 있습니다(지금은 개발 실행 중).", retryable: false } });
+      app.setLoginItemSettings({ openAtLogin: enabled });
+      return loginItem();
+    } });
   ipcMain.handle(INVOKE_CHANNEL, (event, envelope: unknown) => {
     if (event.senderFrame?.url !== uiUrl.href) {
       return { ok: false, error: { code: "SCOPE_VIOLATION", message: "허용되지 않은 요청입니다.", retryable: false } };
@@ -938,7 +997,14 @@ app.whenReady().then(async () => {
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
   }
-  const window = createWindow();
+  // Opened at Mac login with the menu bar on: no window until the student asks for it.
+  const startHidden = !agent && !process.argv.some((arg) => arg.startsWith("--ui-smoke=")) && !!menuBar?.shown && loginItem().available && app.getLoginItemSettings().wasOpenedAtLogin;
+  if (startHidden) app.dock?.hide();
+  const window = startHidden ? undefined : createWindow();
+  if (!window) {
+    app.on("activate", () => { if (!closing && !BrowserWindow.getAllWindows().some((w) => w !== watchWindow() && !w.isDestroyed())) openUi(); });
+    return;
+  }
   if (agent) { await new Promise<void>((resolve, reject) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.once('did-fail-load', () => reject(new Error('UI_LOAD_FAILED'))); }); await attachAgent(window, agentOutput!, agent, flow); return; }
   const smokeDir = process.argv.find((arg) => arg.startsWith("--ui-smoke="))?.split("=")[1];
   if (smokeDir !== undefined) {
@@ -949,7 +1015,7 @@ app.whenReady().then(async () => {
   app.on("activate", () => {
     if (closing) return;
     const watch = watchWindow();
-    if (!BrowserWindow.getAllWindows().some((w) => w !== watch && !w.isDestroyed())) createWindow();
+    if (!BrowserWindow.getAllWindows().some((w) => w !== watch && !w.isDestroyed())) openUi();
   });
 }).catch(error => {
   if (!agent) throw error;
@@ -959,4 +1025,5 @@ app.whenReady().then(async () => {
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
+  else lastWindowClosed?.();
 });

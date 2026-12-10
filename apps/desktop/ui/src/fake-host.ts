@@ -54,7 +54,8 @@ export function installFakeHost(courseTitle: string): void {
   let fakeLanguage = "en";
   let fakeTheme = "system";
   let fixtureExams: { id: string; weekIds: string[]; markdown: string; generatedAt: string }[] = [];
-  let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true };
+  let fakeLoginItem = false;
+  let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true, menuBar: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
   const fakeMentions: Record<string, unknown>[] = [];
@@ -115,6 +116,9 @@ export function installFakeHost(courseTitle: string): void {
       fixtureExams = [pack, ...fixtureExams.filter((e) => e.id !== pack.id)];
       return ok(pack);
     },
+    // As in the installed app: opening at login can be turned on and off.
+    'app.loginItem': () => ok({ available: true, enabled: fakeLoginItem, needsApproval: false }),
+    'app.setLoginItem': (p) => { fakeLoginItem = !!p.enabled; return ok({ available: true, enabled: fakeLoginItem, needsApproval: false }); },
     // The fixture's save dialog: as if the student chose the default file.
     'calendar.export': () => ok({ saved: true, deadlines: 3, classes: 2, fileName: 'YOLO UNIV 학기 일정.ics' }),
     'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },

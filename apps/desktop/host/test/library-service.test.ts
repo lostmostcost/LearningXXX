@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AccountKey, CollectionManifest, SCHEMA_VERSION, SyncRun } from "@learningxxx/contracts";
-import { CanvasClient, CollectionError } from "@learningxxx/collector";
+import { CanvasClient, CollectionError, collectCourse } from "@learningxxx/collector";
 import { createHandlers } from "../src/handlers.ts";
 import { LibraryService } from "../src/library-service.ts";
 import { createRouter } from "../src/router.ts";
@@ -212,4 +212,21 @@ test("collect all: enrolled courses are listed, with the configured course as fa
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(seen, expected);
   }
+});
+
+test("the end of a whole collection is reported once, with how many courses did not finish", async () => {
+  const outcomes: { courses: number; failed: number; signIn: boolean }[] = [];
+  const library = new LibraryService({
+    root: mkdtempSync(join(tmpdir(), "finished-")),
+    client: () => new CanvasClient({ baseUrl: BASE, fetch: lms(), getAuthHeaders: async () => ({}) }),
+    discoverCourses: async () => ["95899", "97001"],
+    collect: async (input) => { if (input.sourceCourseId === "97001") throw new Error("stop"); return collectCourse(input); },
+    onFinished: (o) => outcomes.push(o),
+  });
+  await library.init();
+  await library.run({ scope: "all_courses" });
+  assert.equal(library.busy, true);
+  for (let i = 0; i < 100 && !outcomes.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(outcomes, [{ courses: 2, failed: 1, signIn: false }]);
+  assert.equal(library.busy, false);
 });

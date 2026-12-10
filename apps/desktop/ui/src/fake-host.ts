@@ -104,6 +104,8 @@ export function installFakeHost(courseTitle: string): void {
     'stt.status': () => ok(engineStatus()),
     'app.claudeStatus': () => ok({ state: fakeClaude, message: fakeClaude === 'ready' ? 'Claude Code가 구독 계정으로 로그인돼 있습니다.' : '합성 예시: Claude Code 준비 필요', ...(fakeClaude === 'ready' ? { version: '2.1.317' } : {}), checkedAt: new Date().toISOString() }),
     // The fixture's Terminal: installing then logging in, one step per press.
+    // The fixture's save dialog: as if the student chose the default file.
+    'calendar.export': () => ok({ saved: true, deadlines: 3, classes: 2, fileName: 'YOLO UNIV 학기 일정.ics' }),
     'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },
     'stt.prepare': () => { fixtureEngine = 'installing'; setTimeout(() => { if (fixtureEngine === 'installing') { fixtureEngine = 'ready'; fixtureJob = SAMPLE_JOBS[2]!; } }, 1800); return ok(engineStatus()); },
     'stt.cancel': () => { fixtureEngine = 'missing'; return ok(engineStatus()); },

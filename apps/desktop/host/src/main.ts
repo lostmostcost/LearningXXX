@@ -31,7 +31,10 @@ import { runLmsProbe } from "./lms-probe.ts";
 import { lmsSessionReport, runLmsStatusProbe, runLmsWatch } from "./lms-status-probe.ts";
 import { CredentialService } from "./credential-service.ts";
 import { CredentialStore } from "./credential-store.ts";
-import { createCanvasHttp, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, setWatchWindowBackground, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
+import { LAB_LOGIN, LAB_TOKEN } from "./lms-lab-server.ts";
+import { activateLmsLab, labAllows, labFetch } from "./lms-lab.ts";
+import { installLabClock, parseLabDate } from "../../ui/src/lab-clock.ts";
+import { createCanvasHttp, LMS_PARTITION, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, setWatchWindowBackground, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
 import { pageSchoolLogin, schoolLogin } from "./school-login.ts";
 import { readBuildInfo } from "./build-info.ts";
 import { captureRegion } from "./native-capture.ts";
@@ -88,6 +91,12 @@ const appRoot = resolve(__dirname, "../../../..");
 const brandIcon = join(appRoot, "assets/branding/yolo-univ-icon.png");
 const uiEntry = join(__dirname, "../../ui/dist/index.html");
 const agent = agentMode();
+const labDate = process.argv.find(arg => arg.startsWith('--agent-lms-date='))?.slice('--agent-lms-date='.length);
+const labVisible = process.argv.includes('--agent-lms-visible');
+const labSignedOut = process.argv.includes('--agent-lms-signed-out');
+if (labDate !== undefined && process.argv.some(arg => arg.startsWith("--") && !arg.startsWith("--agent-"))) throw new Error("LMS lab cannot run with other diagnostic modes");
+if ((labDate !== undefined && agent !== 'local') || ((labSignedOut || labVisible) && labDate === undefined)) throw new Error('LMS lab requires local agent mode and an explicit date');
+const labTime = labDate === undefined ? undefined : parseLabDate(labDate);
 const flow = agent ? agentFlow() : 'debug';
 const uiUrl = pathToFileURL(uiEntry);
 if (agent && flow === 'assist') uiUrl.searchParams.set('agentFlow', flow);
@@ -95,7 +104,7 @@ const agentOutput = process.argv.find(a => a.startsWith('--agent-output='))?.sli
 if (agent) {
   const profile = process.argv.find(a => a.startsWith('--agent-profile='))?.slice('--agent-profile='.length);
   if (!profile || !agentOutput || !isAbsolute(profile)) throw new Error('Agent requires a dedicated profile and output directory');
-  const testProfile = assertAgentProfile(profile);
+  const testProfile = assertAgentProfile(profile, labTime === undefined ? 'learningxxx-agent' : 'learningxxx-lms-lab');
   app.setPath('userData', testProfile);
   app.setPath('sessionData', testProfile);
 }
@@ -127,7 +136,7 @@ function createWindow(): BrowserWindow {
     if (!agent && url.startsWith("https://")) void shell.openExternal(url);
     return { action: "deny" };
   });
-  if (!agent) window.once("ready-to-show", () => window.show());
+  if (!agent || labVisible) window.once("ready-to-show", () => window.show());
   void window.loadURL(uiUrl.href);
   return window;
 }
@@ -152,8 +161,13 @@ if (!diagnostic && !app.requestSingleInstanceLock()) {
 
 app.whenReady().then(async () => {
   if (!diagnostic && !app.hasSingleInstanceLock()) return;
-  if (agent) app.dock?.hide();
+  if (agent && !labVisible) app.dock?.hide();
   if (agent === 'fixture') { await startFixtureAgent(uiEntry, agentOutput!, flow, agentFixture()); return; }
+  if (labTime !== undefined) {
+    installLabClock(labTime);
+    await activateLmsLab(LMS_PARTITION, app.getPath('userData'), join(__dirname, '..'), labSignedOut);
+    uiUrl.searchParams.set('labTime', String(Date.now()));
+  }
   const probeOut = process.argv.find((arg) => arg.startsWith("--probe-out="))?.split("=")[1];
   if (probeOut !== undefined) {
     await runGuiCliProbe(probeOut, "/opt/homebrew/bin/claude", tmpdir());
@@ -172,16 +186,20 @@ app.whenReady().then(async () => {
   // Sign-in steps and HTTP statuses go to the terminal (never IDs, passwords or cookie values).
   const schoolDeps = () => schoolLoginDeps((step) => console.warn("[school-login]", step));
   const credentials = new CredentialService({
-    store: new CredentialStore(join(app.getPath("userData"), "credentials.bin"), {
+    store: new CredentialStore(join(app.getPath("userData"), labTime === undefined ? "credentials.bin" : "synthetic-credentials.json"), labTime !== undefined ? {
+      available: () => true, encrypt: text => Buffer.from(text), decrypt: data => data.toString(),
+    } : {
       available: () => safeStorage.isEncryptionAvailable(),
       encrypt: (plain) => safeStorage.encryptString(plain),
       decrypt: (data) => safeStorage.decryptString(data),
     }),
-    login: (schoolId, password) => schoolLogin(schoolDeps(), schoolId, password),
+    login: (schoolId, password) => labTime !== undefined && schoolId !== LAB_LOGIN.id
+      ? Promise.resolve("rejected") : schoolLogin(schoolDeps(), schoolId, password),
     signedIn: async () => (await learningxToken()) !== undefined,
     checkCanvasToken: async (token) => {
+      if (labTime !== undefined && token !== LAB_TOKEN) return "rejected";
       try {
-        await new CanvasClient({ getAuthHeaders: async () => ({ Authorization: `Bearer ${token}` }) }).getObject("/api/v1/users/self");
+        await new CanvasClient({ getAuthHeaders: async () => ({ Authorization: `Bearer ${token}` }), ...(labFetch() ? { fetch: labFetch()! } : {}) }).getObject("/api/v1/users/self");
         return "ok";
       } catch (error) {
         return error instanceof CollectionError && error.appError.code === "AUTH_REQUIRED" ? "rejected" : "failed";
@@ -239,7 +257,7 @@ app.whenReady().then(async () => {
     },
     // One login window at a time; the user signs in there and runs collection again.
     openLogin: () => {
-      if (agent) nativeRequired();
+      if (agent && !labVisible) nativeRequired();
       if (loginWindow && !loginWindow.isDestroyed()) return void loginWindow.focus();
       loginWindow = openLoginWindow();
     },
@@ -477,7 +495,7 @@ app.whenReady().then(async () => {
   };
   // WBS-107: the syllabus read by the app (school page linked from the LMS, LMS text, posted files), read only.
   const syllabus = new SyllabusService({
-    root: join(dataRoot, 'syllabus'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
+    root: join(dataRoot, 'syllabus'), ...(labFetch() ? { fetch: labFetch()! } : {}), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
     asset: async (courseId, assetId) => (await library.asset({ courseId, assetId })).bytes, pdfPages: (bytes) => pdfPageTexts(bytes),
   });
   // WBS-082: course.md, made on request from the syllabus, the material list and the transcripts.
@@ -867,7 +885,7 @@ app.whenReady().then(async () => {
     // WBS-080: opens the macOS Settings pane for a permission the app needs; fixed addresses only.
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
-    "app.claudeStatus": ({ refresh }) => claudeReadiness.status(refresh ?? false),
+    "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
     "alerts.skip": async ({ keys }) => { await notifier?.setSkip(keys); return {}; },
     "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
     // WBS-081: files a conversation made, listed and opened by id only.
@@ -958,7 +976,7 @@ app.whenReady().then(async () => {
     "library.translatePdf": ({ courseId, assetId, language, from, to }) => pdfTranslations.make(courseId, assetId, language, from, to),
     "library.cancelPdfTranslation": async () => { pdfTranslations.cancel(); return {}; },
     // WBS-071: the preferred language, kept on this Mac.
-    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => { const next = preferences.set(request); applyMenuBar(); return next; },
+    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => { const next = preferences.set(labTime === undefined ? request : { language: request.language, theme: request.theme }); applyMenuBar(); return next; },
     "app.loginItem": async () => loginItem(),
     "app.setLoginItem": async ({ enabled }) => {
       if (!loginItem().available) throw Object.assign(new Error("dev"), { appError: { code: "INVALID_REQUEST", message: "설치한 앱에서만 로그인 항목을 켤 수 있습니다(지금은 개발 실행 중).", retryable: false } });
@@ -971,7 +989,11 @@ app.whenReady().then(async () => {
     }
     // A native boundary remains a boundary. Never inject chosen file paths or silently open OS UI.
     const channel = (envelope as { channel?: unknown } | null)?.channel;
-    if (agent && typeof channel === 'string' && agentNativeChannels.has(channel)) return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 사용자 단계는 실제 앱에서 확인해야 합니다. CLI로 우회하지 않습니다.', retryable: false } };
+    const manualLabAction = labVisible && typeof channel === 'string' && ['submit.choose', 'learning.watch', 'learning.openQuiz'].includes(channel);
+    if (agent && !manualLabAction && typeof channel === 'string' && agentNativeChannels.has(channel)) return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 사용자 단계는 실제 앱에서 확인해야 합니다. CLI로 우회하지 않습니다.', retryable: false } };
+    if (labTime !== undefined && typeof channel === 'string' && !labAllows(channel)) {
+      return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'LMS 테스트에서는 이 외부 서비스나 시스템 동작을 실행하지 않습니다.', retryable: false } };
+    }
     return router(envelope);
   });
   const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
@@ -1000,7 +1022,7 @@ app.whenReady().then(async () => {
     app.on("activate", () => { if (!closing && !BrowserWindow.getAllWindows().some((w) => w !== watchWindow() && !w.isDestroyed())) openUi(); });
     return;
   }
-  if (agent) { await new Promise<void>((resolve, reject) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.once('did-fail-load', () => reject(new Error('UI_LOAD_FAILED'))); }); await attachAgent(window, agentOutput!, agent, flow); return; }
+  if (agent) { await new Promise<void>((resolve, reject) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.once('did-fail-load', () => reject(new Error('UI_LOAD_FAILED'))); }); await attachAgent(window, agentOutput!, agent, flow, labDate); return; }
   const smokeDir = process.argv.find((arg) => arg.startsWith("--ui-smoke="))?.split("=")[1];
   if (smokeDir !== undefined) {
     await runUiSmoke(window, smokeDir);

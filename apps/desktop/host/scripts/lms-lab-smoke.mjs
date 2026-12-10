@@ -1,0 +1,134 @@
+/** Uses the public debug CLI and visible controls on the real renderer. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+
+const dir = mkdtempSync(join(tmpdir(), 'learningxxx-lms-lab-'));
+const profile = join(dir, 'profile');
+const driver = fileURLToPath(new URL('./app-control.mjs', import.meta.url));
+
+async function visit(date, run, auth = 'signed-in') {
+  const child = spawn(process.execPath, [driver, '--mode', 'local', '--lms-date', date,
+    '--profile', profile, '--out', dir, '--lms-auth', auth], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const ended = once(child, 'close');
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  let screenshot;
+  const receive = async () => {
+    const line = await lines.next();
+    assert(!line.done, 'App stopped before responding');
+    const result = JSON.parse(line.value);
+    if (result.snapshot) screenshot = result.snapshot;
+    return result;
+  };
+  const cmd = async (command) => {
+    child.stdin.write(JSON.stringify(command) + '\n');
+    const result = await receive();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    return result;
+  };
+  const until = async predicate => {
+    for (let t = 0; t < 70; t++) {
+      if (predicate(screenshot)) return screenshot;
+      await cmd({ op: 'wait', ms: 220 });
+    }
+    throw new Error(screenshot.text);
+  };
+  const find = (name, context) => {
+    const control = screenshot.controls.find(c => (typeof name === 'string' ? c.name === name : name.test(c.name)) && (!context || c.context === context));
+    assert(control, `Missing visible control ${name}\n${screenshot.controls.map(c => c.name).join(', ')}`);
+    return control;
+  };
+  const click = async (name, context) => {
+    await cmd({ op: 'snapshot' });
+    await cmd({ op: 'click', target: find(name, context).id });
+  };
+  const select = async (name, value) => {
+    await cmd({ op: 'snapshot' });
+    await cmd({ op: 'select', target: find(name).id, value });
+  };
+  const fill = async (name, text) => {
+    await cmd({ op: 'snapshot' });
+    await cmd({ op: 'fill', target: find(name).id, text });
+  };
+  try {
+    const ready = await receive();
+    assert.equal(ready.flow, 'debug');
+    assert.equal(ready.source, 'lms-lab');
+    assert.equal(ready.labDate, date);
+    await run({ cmd, until, click, select, fill });
+    await cmd({ op: 'stop' });
+    assert.equal((await ended)[0], 0);
+  } catch (error) {
+    child.kill('SIGTERM');
+    await ended;
+    throw error;
+  }
+}
+
+await visit('2026-09-04T12:00:00+09:00', async ({ until, click, cmd }) => {
+  await until(s => s.text.includes('수집 완료'));
+  await click('내 과목', '학기 탐색');
+  await until(s => s.text.includes('실습 학기 · 글쓰기') && s.text.includes('실습 학기 · 디지털 논리'));
+  await click('실습 학기 · 디지털 논리');
+  await click('공지', '과목 활동');
+  assert(!(await cmd({ op: 'snapshot' })).snapshot.text.includes('실습 공지'));
+  await cmd({ op: 'render', name: 'before-opening' });
+});
+
+await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) => {
+  await until(s => s.text.includes('수집 완료'));
+  await click('자료 수집');
+  await until(s => s.text.includes('수집 완료'));
+  await click('내 과목', '학기 탐색');
+  await click('실습 학기 · 디지털 논리');
+  await click('강의 정보', '과목 활동');
+  await until(s => s.text.includes('합성 교수'));
+  await click('공지', '과목 활동');
+  await click('실습 공지');
+  await until(s => s.text.includes('합성 공지입니다.'));
+  await click('강의 자료', '과목 활동');
+  await select('학습 주차', '0');
+  await click(/^Commons 실습 PDF.*미완료$/);
+  await until(s => s.controls.some(c => c.ready && c.selectableText?.includes('Synthetic LMS material')) && s.controls.some(c => /^Commons 실습 PDF.* 완료$/.test(c.name)));
+  await cmd({ op: 'render', name: 'collected-pdf' });
+  await select('학습 주차', '1');
+  await click(/동영상 강의 실습 온라인 강의.*원본 받기$/);
+  await until(s => s.controls.some(c => c.name.endsWith('보관한 영상 재생')));
+  await cmd({ op: 'render', name: 'downloaded-video' });
+  await click('일괄 작업', '학기 탐색');
+  await until(s => s.controls.some(c => c.name === '이어 보기' && !c.disabled));
+  await click('백그라운드 재생');
+  await click('이어 보기');
+  await click('확인하고 시작');
+  await until(s => s.text.includes('모두 재생했습니다.'));
+  await cmd({ op: 'render', name: 'lecture-completed' });
+});
+
+await visit('2026-09-23T12:00:00+09:00', async ({ until, click, cmd }) => {
+  await until(s => s.text.includes('수집 완료'));
+  await click('일정', '학기 탐색');
+  await click(/^마감 지난 과제/);
+  await until(s => s.text.includes('진리표 과제') && /마감 (지남|지난)|기한 지남/.test(s.text));
+  await cmd({ op: 'render', name: 'after-deadline' });
+});
+
+await visit('2026-09-24T12:00:00+09:00', async ({ until, click, fill, cmd }) => {
+  await until(s => s.controls.some(c => c.name === '자료 수집'));
+  await click('자료 수집');
+  await until(s => s.text.includes('NATIVE_REQUIRED'));
+  await click('설정');
+  await fill('아이디(학번)', 'test-student');
+  await fill('비밀번호', 'test-password');
+  await click('확인 후 저장');
+  await until(s => s.text.includes('학교 로그인을 확인하고 저장했습니다.'));
+  await click('닫기');
+  await click('자료 수집');
+  await until(s => s.text.includes('수집 완료'));
+  await cmd({ op: 'render', name: 'after-login' });
+}, 'signed-out');
+console.log(JSON.stringify({ ok: true, flow: 'debug', screenshots: dir }));

@@ -116,6 +116,40 @@
       "branch": "feat/WBS-134-learning-workspace",
       "scope_note": "기능별 여정과 전역 탐색을 하나의 renderer에 적용",
       "review_evidence": "docs/pm/reviews/WBS-134.md"
+    },
+    {
+      "id": "WBS-135",
+      "title": "가상 날짜로 LMS 수집을 재현하는 로컬 HTTP 서버",
+      "deps": [
+        "WBS-134"
+      ],
+      "areas": [
+        "collector",
+        "host",
+        "UI",
+        "CLI"
+      ],
+      "paths": [
+        "apps/desktop",
+        "packages/collector"
+      ],
+      "spec": "SPEC-001/007",
+      "req_ids": [
+        "REQ-001",
+        "REQ-002",
+        "REQ-003",
+        "REQ-007",
+        "REQ-008"
+      ],
+      "acceptance": [
+        "합성 로그인과 Canvas·LearningX·Commons의 네트워크 수집",
+        "같은 시나리오의 개강·마감 전후 재현",
+        "debug에서 수집 → 과목 → PDF와 상태 확인, 오프라인 격리 검증"
+      ],
+      "status": "Done",
+      "branch": "feat/WBS-135-lms-lab",
+      "scope_note": "합성 학기를 사용하며 서버와 host/renderer 시각을 맞춘다. debug에서 실제 보이는 수집·일정·과목 버튼을 사용하고 assist는 탐색만 단축한다. 로그인 만료는 재로그인, 시간 이동은 CLI 재시작으로 확인한다.",
+      "review_evidence": "docs/pm/reviews/WBS-135.md"
     }
   ]
 }

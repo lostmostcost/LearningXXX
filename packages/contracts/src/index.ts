@@ -5,6 +5,7 @@ import type { AppError } from "./errors.ts";
 export * from "./common.ts";
 export * from "./errors.ts";
 export * from "./lms.ts";
+export * from "./course-title.ts";
 export * from "./sessions.ts";
 export * from "./files.ts";
 export * from "./media.ts";

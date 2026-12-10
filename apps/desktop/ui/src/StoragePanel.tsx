@@ -1,3 +1,4 @@
+import { qualifiedCourseTitle } from '@learningxxx/contracts';
 import { useCallback, useEffect, useState } from 'react';
 import type { IpcResponse } from '@learningxxx/contracts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -51,7 +52,7 @@ export function StoragePanel() {
     {data.courses.map((course) => {
       const removable = course.items.filter((i) => i.transcribed && !i.removedAt);
       return <details key={course.courseId}>
-        <summary>{course.title} · {sizeText(course.items.filter((i) => !i.removedAt).reduce((a, i) => a + i.bytes, 0))}</summary>
+        <summary>{qualifiedCourseTitle(course.title)} · {sizeText(course.items.filter((i) => !i.removedAt).reduce((a, i) => a + i.bytes, 0))}</summary>
         {removable.length ? <button disabled={busy} className="link-button" onClick={() => setChosen((c) => new Set([...c, ...removable.map((i) => i.assetId)]))}>전사 끝난 원본 모두 고르기</button> : null}
         <ul>{course.items.map((i) => <li key={i.assetId}>
           <label className={i.removedAt ? 'is-removed' : ''}>

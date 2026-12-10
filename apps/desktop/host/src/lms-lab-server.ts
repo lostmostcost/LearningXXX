@@ -19,8 +19,8 @@ const open = '2026-09-07T00:00:00Z';
 const due = '2026-09-14T14:59:00Z';
 const lock = '2026-09-21T14:59:00Z';
 const pdf = makeSyntheticPdf({ pages: ['Synthetic LMS material', 'Boolean algebra and truth tables'] });
-const course = { id: 1001, name: '실습 학기 · 디지털 논리', enrollment_term_id: 77 };
-const seminar = { id: 1002, name: '실습 학기 · 글쓰기', enrollment_term_id: 77 };
+const course = { id: 1001, name: '실습 학기 · 디지털 논리 02분반', enrollment_term_id: 77 };
+const seminar = { id: 1002, name: '실습 학기 · 디지털 논리 (03분반)', enrollment_term_id: 77 };
 type LabState = { views: string[]; uploadSlot: number; uploaded: number; attempts: number; submittedAt: string | null };
 
 function send(res: ServerResponse, body: object | string | Uint8Array, type = 'application/json', status = 200, extra = {}) {
@@ -127,7 +127,7 @@ export async function startLmsLab({ now, video, statePath }: { now: () => Date; 
       }
     }
     if (host === SYLLABUS && /^\/lab\/100[12]$/.test(path)) return html(`<h2>실습 강의계획서</h2>
-      <p>담당 교수: 합성 교수</p><p>강의시간: ${path.endsWith('1001') ? '수 12:00–13:15' : '목 10:30–11:45'} 합성관 101호</p>
+      <p>담당 교수: ${path.endsWith('1001') ? '합성 교수' : '03분반 담당 교수'}</p><p>강의시간: ${path.endsWith('1001') ? '수 12:00–13:15' : '목 10:30–11:45'} 합성관 101호</p>
       <h3>평가</h3><p>과제와 퀴즈로 학습 내용을 확인합니다.</p>`);
     if (host !== LAB_CANVAS) return json({ error: 'Unsupported synthetic route' }, 404);
     if (path === '/learningx/login/from_cc' && url.searchParams.get('result') === 'synthetic') {

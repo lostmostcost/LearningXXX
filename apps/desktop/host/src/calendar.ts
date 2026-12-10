@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isPending, notOpenYet, type CollectionManifest, type CourseLearningStatus, type CourseMeeting, type LearningItem } from "@learningxxx/contracts";
+import { courseLabel, duplicateCourseNames, isPending, notOpenYet, type CollectionManifest, type CourseLearningStatus, type CourseMeeting, type LearningItem } from "@learningxxx/contracts";
 
 /**
  * The semester as a calendar file (.ics) the student adds to the calendar
@@ -96,7 +96,8 @@ function firstOn(day: CourseMeeting["day"], now: Date): { y: number; m: number; 
 }
 
 export function buildCalendar(input: CalendarInput): string {
-  const title = (id: string) => input.courses.find((c) => c.id === id)?.title ?? "과목";
+  const duplicates = duplicateCourseNames(input.courses);
+  const title = (id: string) => courseLabel(input.courses.find((c) => c.id === id)?.title ?? "과목", duplicates);
   const stamp = utcStamp(input.now);
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//YOLO UNIV//Semester//KO", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",

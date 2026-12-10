@@ -73,8 +73,15 @@ async function visit(date, run, auth = 'signed-in') {
 await visit('2026-09-04T12:00:00+09:00', async ({ until, click, cmd }) => {
   await until(s => s.text.includes('수집 완료'));
   await click('내 과목', '학기 탐색');
-  await until(s => s.text.includes('실습 학기 · 글쓰기') && s.text.includes('실습 학기 · 디지털 논리'));
-  await click('실습 학기 · 디지털 논리');
+  await until(s => s.controls.some(c => /^실습 학기 · 디지털 논리\s+02분반$/.test(c.name)) &&
+    s.controls.some(c => /^실습 학기 · 디지털 논리\s+03분반$/.test(c.name)));
+  await cmd({ op: 'render', name: 'section-cards' });
+  await click(/^실습 학기 · 디지털 논리\s+03분반$/);
+  await click('강의 정보', '과목 활동');
+  await until(s => s.text.includes('03분반 담당 교수'));
+  await cmd({ op: 'render', name: 'section-heading' });
+  await click('내 과목', '학기 탐색');
+  await click(/^실습 학기 · 디지털 논리\s+02분반$/);
   await click('공지', '과목 활동');
   assert(!(await cmd({ op: 'snapshot' })).snapshot.text.includes('실습 공지'));
   await cmd({ op: 'render', name: 'before-opening' });
@@ -85,7 +92,7 @@ await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) =
   await click('자료 수집');
   await until(s => s.text.includes('수집 완료'));
   await click('내 과목', '학기 탐색');
-  await click('실습 학기 · 디지털 논리');
+  await click(/^실습 학기 · 디지털 논리\s+02분반$/);
   await click('강의 정보', '과목 활동');
   await until(s => s.text.includes('합성 교수'));
   await click('공지', '과목 활동');
@@ -112,9 +119,14 @@ await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) =
 await visit('2026-09-23T12:00:00+09:00', async ({ until, click, cmd }) => {
   await until(s => s.text.includes('수집 완료'));
   await click('일정', '학기 탐색');
+  await until(s => s.text.includes('디지털 논리 (02분반)') && s.text.includes('디지털 논리 (03분반)'));
   await click(/^마감 지난 과제/);
   await until(s => s.text.includes('진리표 과제') && /마감 (지남|지난)|기한 지남/.test(s.text));
   await cmd({ op: 'render', name: 'after-deadline' });
+  await click(/^진리표 과제.*02분반/);
+  await click('제출·예약');
+  await until(s => /제출 대상 과목 · 실습 학기 · 디지털 논리 \(02분반\)/.test(s.text.replace(/\s+/g, ' ')));
+  await cmd({ op: 'render', name: 'submission-section' });
 });
 
 await visit('2026-09-24T12:00:00+09:00', async ({ until, click, fill, cmd }) => {

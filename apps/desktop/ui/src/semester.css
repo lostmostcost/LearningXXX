@@ -71,3 +71,21 @@
   .semester-app .capture-symbol {width:36px;height:36px;margin-bottom:4px}
   .semester-nav .resume-course span {max-width:4em;word-break:keep-all}
 }
+
+.course-name-lines { display: block; min-width: 0; }
+.course-name-main { display: block; overflow-wrap: anywhere; }
+.course-name-lines .course-section {
+  display: block;
+  color: var(--muted);
+  font-size: .72em;
+  font-weight: 500;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+.workspace-title .course-name-main {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.class-now .course-name-lines, .class-now .course-name-main { font: inherit; color: var(--text); }

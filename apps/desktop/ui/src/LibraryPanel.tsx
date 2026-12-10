@@ -1,3 +1,4 @@
+import { CourseName } from "./CourseName.tsx";
 import type { CourseLearningStatus } from "@learningxxx/contracts";
 import type { Entry, Library } from "./library.ts";
 import { deadline } from "./library.ts";
@@ -44,7 +45,7 @@ export function LibraryPanel(props: { library: Library; selectedId: string | und
   );
   return (
     <>
-      <h2>{library.course.title}</h2>
+      <h2><CourseName title={library.course.title}/></h2>
       {library.notices.length ? (
         <details open>
           <summary>과목 공지</summary>

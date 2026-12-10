@@ -72,11 +72,12 @@ test("a calendar with deadlines and weekly classes until the end of term", () =>
   assert.match(due, /DTSTART:20261212T142900Z/);
   assert.match(due, /DTEND:20261212T145900Z/);
   assert.match(due, /SUMMARY:\[마감\] 과제 1/);
-  assert.match(due, /DESCRIPTION:논리회로\\, 01분반 · 과제/);
+  assert.match(due, /DESCRIPTION:논리회로 · 과제/);
   assert.match(due, /BEGIN:VALARM/);
   const tue = events[1]!;
   assert.match(tue, /DTSTART;TZID=Asia\/Seoul:20261215T090000/);
   assert.match(tue, /RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261231T145959Z/);
+  assert.match(tue, /SUMMARY:논리회로\r\n/);
   assert.match(tue, /LOCATION:전자정보관 201/);
   // Thursday: today's class (Seoul) is the first one.
   assert.match(events[2]!, /DTSTART;TZID=Asia\/Seoul:20261210T133000/);

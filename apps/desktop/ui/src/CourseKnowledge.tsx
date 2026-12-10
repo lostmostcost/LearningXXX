@@ -1,3 +1,4 @@
+import { CourseName } from "./CourseName.tsx";
 import { Details } from './Details.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import type { IpcResponse } from '@learningxxx/contracts';
@@ -36,7 +37,7 @@ export function CourseKnowledge({ courseId, courseTitle, weeks = [], weekId }: {
   };
 
   return <div className="course-knowledge">
-    <div className="viewer-head"><h2>{courseTitle} 복습·시험</h2></div>
+    <div className="viewer-head"><h2><CourseName title={courseTitle} suffix=" 복습·시험"/></h2></div>
     <nav className="recording-modes" aria-label="공부할 범위">
       <button aria-pressed={activity === 'summary'} onClick={() => setActivity('summary')}>과목 요약</button>
       {weeks.length > 0 && <><button aria-pressed={activity === 'week'} onClick={() => setActivity('week')}>주차별 노트</button>

@@ -1,3 +1,4 @@
+import { courseLabel } from '@learningxxx/contracts';
 import { useEffect, useRef, useState } from "react";
 import type { IpcResponse } from "@learningxxx/contracts";
 import { invoke } from "./host-api.ts";
@@ -12,7 +13,7 @@ const KIND = { transcription: "전사", download: "받기", claude: "Claude Code
  * order they run, downloads, the Claude Code request and an import — with
  * the existing stop and pause actions. The count is checked every few seconds.
  */
-export function JobQueue() {
+export function JobQueue({ duplicateNames }: { duplicateNames: ReadonlySet<string> }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const [queue, setQueue] = useState<Queue>();
@@ -45,7 +46,7 @@ export function JobQueue() {
       {!queue ? (loadError ? null : <p>확인하는 중…</p>) : !count ? <p className="meta">진행 중이거나 기다리는 작업이 없습니다.</p> : <ol className="job-list">
         {queue.items.map((item) => <li key={`${item.kind}:${item.id}`} className={item.status}>
           <span className="job-kind">{KIND[item.kind]}</span>
-          <span className="job-title"><strong>{item.title}</strong>{item.courseTitle ? <small>{item.courseTitle}</small> : null}</span>
+          <span className="job-title"><strong>{item.title}</strong>{item.courseTitle ? <small>{courseLabel(item.courseTitle, duplicateNames)}</small> : null}</span>
           <span className="job-status">{queueStatus(item, queue.transcriptionPaused)}{item.status === "running" && item.progress !== undefined ? <progress aria-label={`${item.title} 진행률`} max={1} value={item.progress} /> : null}</span>
           {item.kind === "transcription" && item.courseId ? <button title="이 전사 중지" aria-label="이 전사 중지" onClick={() => void act(() => invoke("media.cancelTranscription", { courseId: item.courseId!, jobId: item.id }))}><Icon name="stop" /></button>
             : item.kind === "download" && item.courseId ? <button title="받기 취소" aria-label="받기 취소" onClick={() => void act(() => invoke("media.cancelDownload", { courseId: item.courseId!, downloadId: item.id }))}><Icon name="stop" /></button> : <span />}

@@ -1,3 +1,4 @@
+import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { randomUUID } from "node:crypto";
 import type { Course, CourseLearningStatus, LearningItem, WatchPlan, WatchRate, WatchState, WatchStep } from "@learningxxx/contracts";
 import { itemKey } from "./catch-up.ts";
@@ -124,8 +125,10 @@ export class WatchQueueService {
     const now = this.#now();
     const steps: WatchStep[] = [];
     const problems: WatchPlan["problems"] = [];
-    for (const course of (await this.#o.courses()).filter((c) => c.accountKey === account)) {
-      const courseTitle = course.title.slice(0, 300);
+    const courses = (await this.#o.courses()).filter((c) => c.accountKey === account);
+    const duplicateNames = duplicateCourseNames(courses);
+    for (const course of courses) {
+      const courseTitle = courseLabel(course.title, duplicateNames).slice(0, 300);
       let status: CourseLearningStatus | undefined;
       try { status = await this.#o.status(course.id, true); }
       catch (error) { problems.push({ courseTitle, message: `LMS 상태: ${messageOf(error)}` }); continue; }

@@ -150,6 +150,39 @@
       "branch": "feat/WBS-135-lms-lab",
       "scope_note": "합성 학기를 사용하며 서버와 host/renderer 시각을 맞춘다. debug에서 실제 보이는 수집·일정·과목 버튼을 사용하고 assist는 탐색만 단축한다. 로그인 만료는 재로그인, 시간 이동은 CLI 재시작으로 확인한다.",
       "review_evidence": "docs/pm/reviews/WBS-135.md"
+    },
+    {
+      "id": "WBS-136",
+      "title": "과목명과 분반을 읽는 맥락에 맞게 표시",
+      "deps": [
+        "WBS-134",
+        "WBS-135"
+      ],
+      "areas": [
+        "UI",
+        "CLI",
+        "host"
+      ],
+      "paths": [
+        "packages/contracts/src/course-title.ts",
+        "apps/desktop/ui",
+        "apps/desktop/host",
+        "docs/specs/SPEC-003.md"
+      ],
+      "spec": "SPEC-003/007",
+      "req_ids": [
+        "REQ-003",
+        "REQ-004"
+      ],
+      "acceptance": [
+        "보통 표시는 과목명, 큰 제목은 작은 별도 줄의 분반",
+        "같은 이름의 서로 다른 분반 및 제출 대상 구분",
+        "LMS 원본명·과목 ID·기존 자료 유지"
+      ],
+      "status": "Done",
+      "branch": "feat/WBS-136-course-section-labels",
+      "scope_note": "합성 LMS에 같은 과목명의 02·03분반을 두고 debug로 내 과목 → 각 카드 → 제목 확인, 일정 → 과제 → 제출 확인·취소를 검증한다. assist의 식별자는 유지하고 조회 결과에서 과목명과 분반을 읽는다. 네이티브 제출 실행은 검증하지 않는다.",
+      "review_evidence": "docs/pm/reviews/WBS-136.md"
     }
   ]
 }

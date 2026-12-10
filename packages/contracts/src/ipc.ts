@@ -68,6 +68,10 @@ export const ClaudeReadiness = z.object({
 export type ClaudeReadiness = z.infer<typeof ClaudeReadiness>;
 export const SttStatus = z.object({ state: z.enum(['missing', 'installing', 'ready', 'failed', 'unsupported']), message: z.string() });
 export type SttStatus = z.infer<typeof SttStatus>;
+/** A saved exam-prep note: the weeks it covers, in course order. */
+export const ExamPack = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/), weekIds: z.array(Id).min(1).max(40), markdown: z.string(), generatedAt: z.string() });
+export type ExamPack = z.infer<typeof ExamPack>;
+
 export const IpcChannels = {
   'artifacts.inputs': { request: ArtifactScope.superRefine(checkArtifactScope), response: ArtifactInput },
   'artifacts.prepare': { request: ArtifactScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }).superRefine(checkArtifactScope), response: ArtifactJob },
@@ -135,7 +139,9 @@ export const IpcChannels = {
   /** WBS-126: correction then 정리본 for the lectures the student picked (one week's originals); what each still needs. */
   "automation.lectures": { request: z.object({ courseId: Id, assetIds: z.array(Id).min(1).max(200) }), response: z.object({ queued: z.number().int().nonnegative(), done: z.number().int().nonnegative(), untranscribed: z.number().int().nonnegative() }) },
   /** WBS-083: review/preview notes per course week, made automatically or on request. */
-  "study.list": { request: z.object({ courseId: Id }), response: z.object({ notes: z.array(z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() })) }) },
+  "study.list": { request: z.object({ courseId: Id }), response: z.object({ notes: z.array(z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() })), exams: z.array(ExamPack).default([]) }) },
+  /** An exam-prep note for the weeks the student picked, written by the official Claude Code. */
+  "study.exam": { request: z.object({ courseId: Id, weekIds: z.array(Id).min(1).max(40) }), response: ExamPack },
   "study.make": { request: z.object({ courseId: Id, weekId: Id, kind: z.enum(["review", "preview"]) }), response: z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() }) },
   "app.build": {
     request: z.object({}),

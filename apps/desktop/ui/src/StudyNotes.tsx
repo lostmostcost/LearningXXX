@@ -4,8 +4,10 @@ import type { IpcResponse, Week } from '@learningxxx/contracts';
 import { invoke } from './host-api.ts';
 import { MarkdownAnswer } from './MarkdownAnswer.tsx';
 import { formatSeoul } from './library.ts';
+import { ExamPackPanel } from './ExamPack.tsx';
 
 type Note = IpcResponse<'study.list'>['notes'][number];
+type Exam = IpcResponse<'study.list'>['exams'][number];
 const LABEL = { review: '복습 노트', preview: '예습 노트' } as const;
 
 /**
@@ -14,6 +16,7 @@ const LABEL = { review: '복습 노트', preview: '예습 노트' } as const;
  */
 export function StudyNotes({ courseId, weeks, weekId }: { courseId: string; weeks: readonly Week[]; weekId: string | undefined }) {
   const [notes, setNotes] = useState<Note[]>([]);
+  const [exams, setExams] = useState<Exam[]>([]);
   const defaultWeek = weekId ?? weeks[0]?.id ?? '';
   const [week, setWeek] = useState(defaultWeek);
   useEffect(() => setWeek(defaultWeek), [defaultWeek]);
@@ -21,7 +24,7 @@ export function StudyNotes({ courseId, weeks, weekId }: { courseId: string; week
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     try { const r = await invoke('study.list', { courseId });
-      if (r.ok) setNotes(r.data.notes); else setError(r.error.message);
+      if (r.ok) { setNotes(r.data.notes); setExams(r.data.exams); } else setError(r.error.message);
     } catch { setError('학습 노트를 불러오지 못했습니다.'); }
   }, [courseId]);
   useEffect(() => { void load(); }, [load]);
@@ -47,5 +50,6 @@ export function StudyNotes({ courseId, weeks, weekId }: { courseId: string; week
       <summary>{label(n.weekId)} · {LABEL[n.kind]} <small className="meta">{formatSeoul(n.generatedAt)}</small></summary>
       <article className="knowledge-body"><MarkdownAnswer text={n.markdown} /></article>
     </details>) : <p className="meta">아직 만든 학습 노트가 없습니다.</p>}
+    <ExamPackPanel courseId={courseId} weeks={weeks} packs={exams} onMade={load} />
   </section>;
 }

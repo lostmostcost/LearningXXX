@@ -53,6 +53,7 @@ export function installFakeHost(courseTitle: string): void {
   let fakeReadable = false;
   let fakeLanguage = "en";
   let fakeTheme = "system";
+  let fixtureExams: { id: string; weekIds: string[]; markdown: string; generatedAt: string }[] = [];
   let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
@@ -104,6 +105,16 @@ export function installFakeHost(courseTitle: string): void {
     'stt.status': () => ok(engineStatus()),
     'app.claudeStatus': () => ok({ state: fakeClaude, message: fakeClaude === 'ready' ? 'Claude Code가 구독 계정으로 로그인돼 있습니다.' : '합성 예시: Claude Code 준비 필요', ...(fakeClaude === 'ready' ? { version: '2.1.317' } : {}), checkedAt: new Date().toISOString() }),
     // The fixture's Terminal: installing then logging in, one step per press.
+    // Course summary and study notes, synthetic: no Claude Code runs in the fixture.
+    'course.knowledge': () => ok({ markdown: '# 합성 과목 요약\n\n합성 예제입니다.', generatedAt: now(), stale: false, meetings: [], running: false }),
+    'study.list': () => ok({ notes: [], exams: fixtureExams }),
+    'study.exam': async (p) => {
+      await new Promise((r) => setTimeout(r, 600));
+      const weekIds = (p.weekIds as string[]).slice();
+      const pack = { id: 'f'.repeat(16 - String(weekIds.length).length) + weekIds.length, weekIds, markdown: `# 시험 대비: 합성 범위 ${weekIds.length}개 주차\n\n## 예상 문제\n1. 합성 문제(진리표)\n\n## 예상 문제 답·풀이\n1. 합성 답`, generatedAt: now() };
+      fixtureExams = [pack, ...fixtureExams.filter((e) => e.id !== pack.id)];
+      return ok(pack);
+    },
     // The fixture's save dialog: as if the student chose the default file.
     'calendar.export': () => ok({ saved: true, deadlines: 3, classes: 2, fileName: 'YOLO UNIV 학기 일정.ics' }),
     'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },

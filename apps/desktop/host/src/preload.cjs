@@ -135,6 +135,7 @@ const CHANNELS = new Set([
   "watchlist.stop",
   "study.list",
   "study.make",
+  "study.exam",
   "media.addMentions",
   "media.mentions",
   "media.removeMention",

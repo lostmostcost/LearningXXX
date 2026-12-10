@@ -887,7 +887,8 @@ app.whenReady().then(async () => {
     "watchlist.status": async () => watchQueue!.status(),
     "watchlist.setBackground": async ({ background }) => watchQueue!.setBackground(background),
     "watchlist.stop": () => watchQueue!.stop(),
-    "study.list": async ({ courseId }) => ({ notes: await study.list(courseId) }),
+    "study.list": async ({ courseId }) => ({ notes: await study.list(courseId), exams: await study.exams(courseId) }),
+    "study.exam": ({ courseId, weekIds }) => study.makeExam(courseId, weekIds),
     "study.make": ({ courseId, weekId, kind }) => study.make(courseId, weekId, kind),
     // WBS-086: memos per course week.
     "memo.get": ({ courseId, weekId }) => memos.get(courseId, weekId),

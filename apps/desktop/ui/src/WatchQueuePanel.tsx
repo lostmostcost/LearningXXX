@@ -107,6 +107,7 @@ export function WatchQueuePanel({ accountKeys, onFinished }: { accountKeys: read
     {shown ? <div className="catch-up-progress" role="status">
       <p>{shown.phase === 'running' ? (now ? `지금: ${now.title}${now.message ? ` · ${now.message}` : ''}` : '다음 강의를 준비하는 중…') : shown.phase === 'done' ? '모두 재생했습니다.' : shown.phase === 'cancelled' ? (shown.background ? '이어 보기를 중지하고 백그라운드 재생 창을 닫았습니다.' : '이어 보기를 중지했습니다. 지금 강의는 창에 그대로 있습니다.') : `멈췄습니다. ${shown.message ?? ''}`}</p>
       <ul><li>{watchProgress(shown.steps)}</li></ul>
+      {running && <p className="meta">공식 플레이어 · {shown.background ? '숨김 창 · 음소거' : '창 표시'}</p>}
       <details><summary>{`강의별 상태 ${shown.steps.length}개`}</summary><ul className="catch-up-steps">{shown.steps.map((s, i) => <li key={i} className={`is-${s.state}`}>{watchLine(s)}</li>)}</ul></details>
     </div> : null}
     {note ? <p className="subtle" role="status">{note}</p> : null}

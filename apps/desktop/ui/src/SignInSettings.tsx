@@ -68,7 +68,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
           <p className="meta">
             {status?.school ? (status.schoolRejected ? "저장됨 — 학교가 비밀번호를 거부해 자동 로그인을 멈췄습니다. 다시 저장하세요." : "저장됨") : "저장 안 됨"}
           </p>
-          <label>아이디(학번) <input autoComplete="username" value={schoolId} onChange={(e) => setSchoolId(e.target.value)} required /></label>
+          <label>아이디(학번) <input spellCheck={false} autoCapitalize="none" autoComplete="username" value={schoolId} onChange={(e) => setSchoolId(e.target.value)} required /></label>
           <label>비밀번호 <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
           <p className="meta">이 Mac의 키체인에 저장합니다. 학교에 한 번 확인하며 실패 시 자동 재시도하지 않습니다.</p>
           <button type="submit" disabled={busy || !status?.available}>확인 후 저장</button>
@@ -78,7 +78,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <Details title={<>공지·과제 연결 <small>{status?.canvasToken ? '연결됨 · 변경' : '선택'}</small></>}>
         <form onSubmit={(e) => { e.preventDefault(); void run(() => invoke("credentials.saveCanvasToken", { token }), "Canvas 토큰을 확인하고 저장했습니다."); }}>
           <p className="meta">{status?.canvasToken ? "저장됨" : "저장 안 됨"} · 이캠퍼스 → 계정 → 설정 → 새 액세스 토큰에서 발급합니다. 공지·과제 수집에 쓰입니다.</p>
-          <label>토큰 <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required /></label>
+          <label>토큰 <input spellCheck={false} autoCapitalize="none" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} required /></label>
           <button type="submit" disabled={busy || !status?.available}>확인 후 저장</button>
           {status?.canvasToken ? <button type="button" disabled={busy} onClick={() => void run(async () => invoke("credentials.clear", { which: "canvasToken" }), "Canvas 토큰을 지웠습니다.")}>지우기</button> : null}
         </form>

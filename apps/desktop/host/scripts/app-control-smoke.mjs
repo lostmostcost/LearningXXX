@@ -73,6 +73,15 @@ try {
     await click('맞아요');
     await until(s => !s.text.includes('시작하기') && !s.controls.some(c => c.name === '맞아요'));
     checks.push('Getting started: timetable confirmed from the card, card closes');
+    await click('시간표 보기');
+    await until(s => s.controls.some(c => c.name === '시간 편집'));
+    const returnToTop = () => click('대시보드', '목적별 탐색');
+    await returnToTop();
+    await click('할 일 보기');
+    await returnToTop();
+    await click('출결·성적 보기');
+    await command({ op: 'render', name: 'course-overview' });
+    await returnToTop();
     await until(s => s.controls.some(c => c.name === '한 번에 처리' && !c.disabled));
     await click('한 번에 처리');
     await until(s => s.text.includes('밀린 학습을 한 번에 처리할까요?'));
@@ -196,13 +205,13 @@ try {
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled));
       await command({ op: 'fill', target: find('메모').id, text: '레이아웃 검증 메모 · 주차별 자동 저장' });
       await until(s => s.text.includes('저장됨'));
-      await click('1주차 변경');
+      await click('1주차 메모 주차 변경');
       const otherWeek = find('메모 주차').options.find(o => o.value && o.name !== '1주차');
       assert(otherWeek);
       await command({ op: 'select', target: find('메모 주차').id, value: otherWeek.value });
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled && c.value === ''));
       await command({ op: 'fill', target: find('메모').id, text: '다른 주차의 별도 메모' });
-      await click(`${otherWeek.name} 변경`);
+      await click(`${otherWeek.name} 메모 주차 변경`);
       const firstWeek = find('메모 주차').options.find(o => o.name === '1주차');
       await command({ op: 'select', target: find('메모 주차').id, value: firstWeek.value });
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled && c.value === '레이아웃 검증 메모 · 주차별 자동 저장'));
@@ -321,6 +330,7 @@ try {
       checks.push('Narrow media page uses a single scrollable column; week/source selectors and transcript remain reachable');
     }
   } else {
+    assert(!snapshot.controls.some(c => c.name === '앱 수정'));
     assert(!snapshot.text.includes('합성 데이터'));
     assert(snapshot.text.includes('NATIVE_REQUIRED'));
     await click('채팅 열기');

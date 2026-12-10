@@ -98,11 +98,11 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
 
   return <div className="memo-panel">
     <div className="memo-head">
-      <Details title={<>{weeks.find(w=>w.id===weekId)?.label ?? "주차 없음"}<small>변경</small></>}><select aria-label="메모 주차" value={weekId ?? ''} onChange={(e) => { void flush(); onWeekChange(e.target.value || undefined); }}>
+      <Details title={<>{weeks.find(w=>w.id===weekId)?.label ?? "주차 없음"}<small>메모 주차 변경</small></>}><select aria-label="메모 주차" value={weekId ?? ''} onChange={(e) => { void flush(); onWeekChange(e.target.value || undefined); }}>
         {weeks.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}
         <option value="">주차 없음</option>
       </select></Details>
-      <button aria-label="쪽 추가" disabled={!loaded || !page} title={page ? `${page.title} ${page.page}쪽을 메모에 넣기` : '자료 보기에서 PDF를 열면 쓸 수 있습니다'} onClick={() => void addPage()}>쪽 추가</button>
+      <button aria-label="쪽 추가" disabled={!loaded || !page} title={page ? `${page.title} ${page.page}쪽을 메모에 넣기` : '자료 보기에서 PDF를 열면 쓸 수 있습니다'} onClick={() => void addPage()}>{page ? `${page.page}쪽 추가` : '쪽 추가'}</button>
       <button disabled={!loaded || busy || !text.trim()} title="과목 정리와 이 주차 자료를 참고해 정리본을 만듭니다(메모는 그대로)" onClick={() => void tidy()}>{busy ? '정리하는 중…' : 'AI로 정리'}</button>
       {memo?.canUndo ? <button onClick={() => void apply('undo')} title="정리본으로 바꾸기 전 메모로">되돌리기</button> : null}
     </div>

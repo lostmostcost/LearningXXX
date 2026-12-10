@@ -106,14 +106,14 @@ export function GettingStarted({ courses, collecting, syncText, onCollect, timet
 
   return <section className="getting-started" aria-label="시작하기">
     <div className="getting-started-head">
-      <div><strong>시작하기</strong><small className="subtle">{progressText(steps)} · 이 단계를 마치면 앱이 학기 일을 대신 처리할 수 있습니다.</small></div>
+      <div><strong>시작하기</strong><small className="subtle">{progressText(steps)}</small></div>
       <button onClick={() => { writeDismissed(window.localStorage, true); setDismissed(true); }}>나중에 하기</button>
     </div>
     <ol className="getting-started-steps">
       {steps.map(step => <li key={step.id} className={`is-${step.state}`} aria-label={`${step.title} · ${stateLabel(step)}`}>
         <span className="getting-started-mark" aria-hidden="true">{step.state === "done" ? "✓" : step.state === "skipped" ? "–" : ""}</span>
         <div>
-          <strong>{step.title}{step.optional ? <small> 선택</small> : null}</strong>
+          <strong>{step.title} <small>{stateLabel(step)}</small>{step.optional ? <small> 선택</small> : null}</strong>
           <p className="subtle">{step.detail}</p>
           <div className="getting-started-actions">{actions(step)}</div>
         </div>

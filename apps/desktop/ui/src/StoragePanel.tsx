@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { IpcResponse } from '@learningxxx/contracts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { invoke } from './host-api.ts';
 import { formatSeoul } from './library.ts';
 import { storageSummary, sizeText } from './storage.ts';
@@ -16,27 +17,31 @@ export function StoragePanel() {
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const load = useCallback(async () => {
-    const r = await invoke('media.storage', {});
-    if (r.ok) setData(r.data); else setNotice(r.error.message);
+    try {
+      const result = await invoke('media.storage', {});
+      if (result.ok) setData(result.data); else setNotice(result.error.message);
+    } catch { setNotice('저장공간 정보를 읽지 못했습니다.'); }
   }, []);
   useEffect(() => { void load(); }, [load]);
-  if (!data) return <p className="subtle">{notice || '확인하는 중…'}</p>;
+  if (!data) return <p className="subtle" role="status">{notice || '확인하는 중…'} {notice && <button onClick={() => void load()}>저장공간 다시 읽기</button>}</p>;
   const total = storageSummary(data.courses);
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const chosenBytes = data.courses.flatMap((c) => c.items).filter((i) => chosen.has(i.assetId)).reduce((a, i) => a + i.bytes, 0);
 
   const remove = async () => {
-    if (!chosen.size || !window.confirm(`선택한 원본 ${chosen.size}개(${sizeText(chosenBytes)})를 이 Mac에서 지울까요?\n전사·정리본·번역·메모는 그대로 남습니다. 지운 녹음은 되살릴 수 없고, 온라인 강의 영상은 다시 받을 수 있습니다.`)) return;
+    if (!chosen.size || busy) return;
     setBusy(true);
     let removed = 0, freed = 0; const skipped: string[] = [];
     for (const course of data.courses) {
       const ids = course.items.filter((i) => chosen.has(i.assetId)).map((i) => i.assetId);
       if (!ids.length) continue;
-      const r = await invoke('media.removeOriginals', { courseId: course.courseId, assetIds: ids });
+      const r = await invoke('media.removeOriginals', { courseId: course.courseId, assetIds: ids }).catch(() => undefined);
+      if (!r) { skipped.push('작업 결과를 확인하지 못했습니다. 원본 목록을 다시 확인하세요.'); break; }
       if (r.ok) { removed += r.data.removed; freed += r.data.freedBytes; skipped.push(...r.data.skipped.map((s) => s.reason)); } else skipped.push(r.error.message);
     }
-    setBusy(false); setChosen(new Set());
+    setBusy(false); setConfirming(false); setChosen(new Set());
     setNotice(`${removed}개를 지워 ${sizeText(freed)}를 비웠습니다.${skipped.length ? ` 못 지운 것: ${[...new Set(skipped)].join(', ')}` : ''}`);
     await load();
   };
@@ -47,7 +52,7 @@ export function StoragePanel() {
       const removable = course.items.filter((i) => i.transcribed && !i.removedAt);
       return <details key={course.courseId}>
         <summary>{course.title} · {sizeText(course.items.filter((i) => !i.removedAt).reduce((a, i) => a + i.bytes, 0))}</summary>
-        {removable.length ? <button className="link-button" onClick={() => setChosen((c) => new Set([...c, ...removable.map((i) => i.assetId)]))}>전사 끝난 원본 모두 고르기</button> : null}
+        {removable.length ? <button disabled={busy} className="link-button" onClick={() => setChosen((c) => new Set([...c, ...removable.map((i) => i.assetId)]))}>전사 끝난 원본 모두 고르기</button> : null}
         <ul>{course.items.map((i) => <li key={i.assetId}>
           <label className={i.removedAt ? 'is-removed' : ''}>
             <input type="checkbox" disabled={!i.transcribed || !!i.removedAt || busy} checked={chosen.has(i.assetId)} onChange={() => toggle(i.assetId)} />
@@ -57,7 +62,12 @@ export function StoragePanel() {
       </details>;
     })}
     {!data.courses.length ? <p className="subtle">아직 녹음이나 받은 영상이 없습니다.</p> : null}
-    <button disabled={busy || !chosen.size} onClick={() => void remove()}>{busy ? '지우는 중…' : `선택한 원본 지우기${chosen.size ? ` (${chosen.size}개 · ${sizeText(chosenBytes)})` : ''}`}</button>
+    <button disabled={busy || !chosen.size} onClick={() => setConfirming(true)}>{busy ? '지우는 중…' : `선택한 원본 지우기${chosen.size ? ` (${chosen.size}개 · ${sizeText(chosenBytes)})` : ''}`}</button>
+    <ConfirmDialog open={confirming} title="선택한 원본을 지울까요?" approve="이 Mac에서 원본 지우기" busy={busy} onCancel={() => setConfirming(false)} onApprove={() => void remove()}>
+      <p>원본 {chosen.size}개 · {sizeText(chosenBytes)}. 전사·정리본·번역·메모는 보존됩니다.</p>
+      <p>지운 녹음은 되살릴 수 없습니다. 온라인 강의는 학교에서 제공하는 동안 다시 받을 수 있습니다.</p>
+    </ConfirmDialog>
+    {chosen.size > 0 && <button disabled={busy} onClick={() => setChosen(new Set())}>선택 해제</button>}
     {notice ? <p className="subtle" role="status">{notice}</p> : null}
   </div>;
 }

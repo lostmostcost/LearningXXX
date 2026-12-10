@@ -17,7 +17,15 @@ export function JobQueue() {
   const [open, setOpen] = useState(false);
   const [queue, setQueue] = useState<Queue>();
   const [notice, setNotice] = useState<string>();
-  const load = async () => { const r = await invoke("media.queue", {}); if (r.ok) setQueue(r.data); };
+  const [loadError, setLoadError] = useState<string>();
+  const load = async () => {
+    try {
+      const result = await invoke("media.queue", {});
+      if (!result.ok) { setLoadError(result.error.message); return; }
+      setQueue(result.data);
+      setLoadError(undefined);
+    } catch { setLoadError("작업 목록에 연결하지 못했습니다."); }
+  };
   useEffect(() => {
     void load();
     const timer = setInterval(() => void load(), open ? 2000 : 8000);
@@ -33,11 +41,12 @@ export function JobQueue() {
         <button aria-label="닫기" onClick={() => dialog.current?.close()}>×</button></div>
       <p className="meta">전사는 이 Mac에서 한 번에 하나씩, 들어온 순서대로 진행합니다.</p>
       {notice ? <p role="status" className="notice-box">{notice}</p> : null}
-      {!queue ? <p>확인하는 중…</p> : !count ? <p className="meta">진행 중이거나 기다리는 작업이 없습니다.</p> : <ol className="job-list">
+      {loadError && <p role="alert">{loadError} <button onClick={() => void load()}>작업 다시 읽기</button></p>}
+      {!queue ? (loadError ? null : <p>확인하는 중…</p>) : !count ? <p className="meta">진행 중이거나 기다리는 작업이 없습니다.</p> : <ol className="job-list">
         {queue.items.map((item) => <li key={`${item.kind}:${item.id}`} className={item.status}>
           <span className="job-kind">{KIND[item.kind]}</span>
           <span className="job-title"><strong>{item.title}</strong>{item.courseTitle ? <small>{item.courseTitle}</small> : null}</span>
-          <span className="job-status">{queueStatus(item, queue.transcriptionPaused)}{item.status === "running" && item.progress !== undefined ? <progress max={1} value={item.progress} /> : null}</span>
+          <span className="job-status">{queueStatus(item, queue.transcriptionPaused)}{item.status === "running" && item.progress !== undefined ? <progress aria-label={`${item.title} 진행률`} max={1} value={item.progress} /> : null}</span>
           {item.kind === "transcription" && item.courseId ? <button title="이 전사 중지" aria-label="이 전사 중지" onClick={() => void act(() => invoke("media.cancelTranscription", { courseId: item.courseId!, jobId: item.id }))}><Icon name="stop" /></button>
             : item.kind === "download" && item.courseId ? <button title="받기 취소" aria-label="받기 취소" onClick={() => void act(() => invoke("media.cancelDownload", { courseId: item.courseId!, downloadId: item.id }))}><Icon name="stop" /></button> : <span />}
         </li>)}

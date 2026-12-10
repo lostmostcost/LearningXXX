@@ -49,7 +49,7 @@ export function AddMaterials({ courseId, weeks, weekId, onDone }: { courseId: st
 
   return <div className="add-materials">
     {!plan ? <button disabled={busy} onClick={() => void choose()}>{busy ? '여는 중…' : '내 파일 고르기'}</button> : null}
-    <p className="meta">{plan ? '선택한 주차' : weeks.find(w=>w.id===weekId)?.label ?? '기타 자료'} · 앱에만 사본 추가 · 원본 유지</p>
+    <p className="meta">{plan ? '파일별 저장 위치를 확인하세요' : weeks.find(w=>w.id===weekId)?.label ?? '기타 자료'} · 앱에만 사본 추가 · 원본 유지</p>
     {plan ? <>
       <ul>{plan.files.map((f) => <li key={f.id}>
         {f.problem ? <span className="meta">{f.name} — {f.problem}</span> : <>
@@ -60,7 +60,7 @@ export function AddMaterials({ courseId, weeks, weekId, onDone }: { courseId: st
           </select></Details>
         </>}
       </li>)}</ul>
-      <button disabled={busy || !Object.values(choices).some((c) => c.include)} onClick={() => void add()}>{busy ? '추가하는 중…' : '추가'}</button> <button disabled={busy} onClick={() => { setPlan(undefined); setChoices({}); }}>취소</button>
+      <button disabled={busy || !Object.values(choices).some((c) => c.include)} onClick={() => void add()}>{busy ? '추가하는 중…' : `선택한 파일 ${Object.values(choices).filter(c => c.include).length}개 추가`}</button> <button disabled={busy} onClick={() => { setPlan(undefined); setChoices({}); }}>취소</button>
     </> : null}
     {notice ? <p className="meta" role="status">{notice}</p> : null}
   </div>;

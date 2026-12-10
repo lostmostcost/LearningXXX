@@ -38,7 +38,6 @@ YOLO UNIV는 이 과정을 하나의 앱으로 연결합니다. 경희대 LMS의
 | **3. 만들기** | 과제 안내와 전 주차 자료를 읽는 과제 전용 채팅 · AI 과제 초안 미리보기 · 대화가 만든 파일을 앱 안에서 보기·되돌리기 |
 | **4. 맡기기** | 시간표와 “지금·다음 수업” 첫 화면 · 할 일·진행 상태 정리와 자동화 범위 설정 · 공식 플레이어 시청·출석 상태 추적 · 퀴즈 상태 확인 · 전사·다운로드 작업 큐 |
 | **화면** | 상단 바에서 라이트·다크 테마를 한 번에 전환, 설정에서 시스템 설정 따르기 선택(재시작 후에도 유지) |
-| **앱 수정** | “이 버튼 이름을 바꿔 줘”처럼 말하면 별도 작업 공간에서 앱 코드를 고치고, 변경 확인 → 검증·빌드 → 재시작으로 적용합니다. 실패하면 정상 버전으로 되돌립니다. |
 
 ### 아직 main에 없거나 일부러 만들지 않은 것
 
@@ -110,7 +109,6 @@ apps/desktop/ui/        # 화면 (React, renderer)
 apps/desktop/host/      # Mac 권한 · IPC · 로컬 데이터 (Electron main)
 packages/collector/     # LMS 수집
 packages/cli-adapter/   # 공식 Claude Code 실행 · 세션
-packages/app-modifier/  # 요청 기반 앱 코드 수정 · 검증 · 복구
 packages/contracts/     # UI ↔ host 공동 데이터 계약
 services/transcriber/   # 로컬 자동 전사 큐 · 엔진 설치
 assets/branding/        # 로고 · 앱 아이콘

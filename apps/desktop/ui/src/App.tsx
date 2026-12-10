@@ -23,7 +23,6 @@ import { viewTarget } from "./document.ts";
 import { buildDetail, buildLabel } from "./build-label.ts";
 import { claimLaunchSync } from "./launch-sync.ts";
 import type { RecordingState } from "./recorder.ts";
-import { ModifyPanel } from "./ModifyPanel.tsx";
 import { RecordingPanel } from "./RecordingPanel.tsx";
 import { ToolsResizer } from "./ToolsResizer.tsx";
 import { recordingSession, recordingState, useRecordingSession } from "./recording-session.ts";
@@ -117,7 +116,6 @@ export function App() {
   const snapshot = useRef<PageSnapshot | undefined>(undefined);
   const onSnapshot = useCallback((s: PageSnapshot | undefined) => { snapshot.current = s; }, []);
   const snapshotPage = useCallback(() => snapshot.current?.() ?? Promise.resolve(undefined), []);
-  const [modifying, setModifying] = useState(false);
   // Asked from the LMS the first time the week menu opens for a course (IN_APP only: the fixture has no LMS).
   // Also when the recording tools are open: the recording picker lists the week's lectures (WBS-065).
   const lectures=useVideoLectures(IN_APP||FIXTURE_MODE?library?.course.id:undefined,tray||(!home&&section==='media'));
@@ -331,7 +329,7 @@ export function App() {
     cancel: () => void invoke("library.cancelPdfTranslation", {}),
   } : undefined, [courseId, language]);
   const collectButton = IN_APP && !FIXTURE_MODE ? (
-    <button aria-label={collecting ? "수집 중…" : "자료 수집"} title={collecting ? "수집 중…" : "자료 수집"} onClick={() => void collect()} disabled={collecting}><Icon name="refresh" /></button>
+    <button aria-label={collecting ? "수집 중…" : "자료 수집"} title={collecting ? "수집 중…" : "자료 수집"} onClick={() => void collect()} disabled={collecting}><Icon name="refresh" /><span>{collecting ? "수집 중…" : "자료 수집"}</span></button>
   ) : null;
 
   const selectAction = (selection: SelectedText, intent: SelectionIntent) => {
@@ -375,6 +373,7 @@ export function App() {
     );
   const openExplanation = () => { if (!library?.weeks[weekIndex]) return; setHome(false); setSection('book'); setExplanationOpen(true); setKnowledgeOpen(false); setPlaying(undefined); setTray(false); setTrayDismissed(true); };
   const navigateSection = (id: string) => {
+    if (id === 'home' && home) document.querySelector('.dashboard')?.scrollTo({ top: 0 });
     setHome(id === 'home'); setExplanationOpen(false);
     if (id !== 'home') setSection(id === 'mic' ? 'media' : id as WorkspaceSection);
   };
@@ -412,12 +411,12 @@ export function App() {
       {/* WBS-104: the course list opens from a half-round tab in the middle of the left edge (the rail no longer has a course button). */}
       {pinned||edge?null:<button className="edge-tab" title="과목 선택" aria-label="과목 선택 열기" aria-expanded={false} onClick={()=>{clearTimeout(edgeTimer.current);setEdge(true);setTimeout(()=>document.querySelector<HTMLButtonElement>('.course-drawer .entry')?.focus({preventScroll:true}),200);}}><Icon name="chevron"/></button>}
       {pinned?null:<div className="edge-zone" aria-hidden="true" onMouseEnter={()=>{clearTimeout(edgeTimer.current);edgeTimer.current=setTimeout(()=>setEdge(true),EDGE_OPEN_DELAY_MS);}} onMouseLeave={()=>{if(!edge)clearTimeout(edgeTimer.current);}}/>}
-      <nav className="icon-rail" aria-label="목적별 탐색">{[['home','대시보드'],['book','강의 자료'],['info','강의 정보'],['tasks','과제'],['notice','공지'],['media','녹음·전사']].map(([id,label])=><button key={id} title={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-label={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-pressed={id==='home'?home:id==='media'?!home&&section==='media':!home&&section===id} onClick={()=>navigateSection(id!)}><Icon name={id==='media'?'mic':id!}/>{id==='media'?recLight:null}</button>)}</nav>
+      <nav className="icon-rail" aria-label="목적별 탐색">{[['home','대시보드'],['book','강의 자료'],['info','강의 정보'],['tasks','과제'],['notice','공지'],['media','녹음·전사']].map(([id,label])=><button key={id} title={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-label={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-pressed={id==='home'?home:id==='media'?!home&&section==='media':!home&&section===id} onClick={()=>navigateSection(id!)}><Icon name={id==='media'?'mic':id!}/><small>{label}</small>{id==='media'?recLight:null}</button>)}</nav>
       <aside className="course-drawer" aria-label="과목 선택"><div className="drawer-heading"><strong>내 과목</strong><button title="과목 목록 고정" aria-label="과목 목록 고정" aria-pressed={pinned} onClick={()=>{setPinned(x=>!x);setEdge(false);}}><Icon name="pin"/></button></div>{courses.map(c=><button className="entry" aria-pressed={library?.course.id===c.id} key={c.id} onClick={()=>{void chooseCourse(c.id);setHome(false);setEdge(false);}}><Icon name="book"/>{c.title}</button>)}</aside>
       <header className="topbar">
         <strong className="wordmark"><button type="button" className="brand-home" title="홈으로" aria-label="YOLO UNIV 홈으로" onClick={()=>{setHome(true);setEdge(false);}}><img className="brand-logo" src={brandLogo} alt=""/></button>{/* Owner 2026-11-09: until the next release, the full development label stays beside the logo (WBS-098 had cut it to "개발"). */}
           {devLabel ? <small className="build-tag" title={buildDetail(build)}>{devLabel}</small> : null}</strong>
-        {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}
+        {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{courses.find(c => c.id === recordingSession.snapshot.active?.courseId)?.title} {recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}
         <span role="status">수집: {status}</span>
         {library ? collectButton : null}
         {IN_APP || FIXTURE_MODE ? <JobQueue /> : null}
@@ -431,17 +430,20 @@ export function App() {
           </label>
         ) : null}
         <span>{library ? library.course.title : "과목 없음"} · {activeSessionId ? "세션 선택됨" : "세션 없음"}</span>
-        {IN_APP && !FIXTURE_MODE ? <button aria-label="앱 수정" title="앱 수정" aria-expanded={modifying} onClick={() => setModifying((open) => !open)}><Icon name="code" /></button> : null}
         <div className="global-tool-toggles" role="group" aria-label="우측 패널">
           <button id="toggle-chat" type="button" aria-label={tools.chat ? '채팅 닫기' : '채팅 열기'} aria-pressed={tools.chat} aria-controls="global-chat" title="채팅" onClick={() => toggleTool('chat')}><Icon name="chat"/><span>채팅</span></button>
           <button id="toggle-memo" type="button" aria-label={tools.memo ? '메모 닫기' : '메모 열기'} aria-pressed={tools.memo} aria-controls="global-memo" title="메모" onClick={() => toggleTool('memo')}><Icon name="edit"/><span>메모</span></button>
         </div>
       </header>
-      {IN_APP && !FIXTURE_MODE ? <div hidden={!modifying}><ModifyPanel /></div> : null}
       <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
       <section className="home-view" aria-label="대시보드" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
-      {home?<Dashboard fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(()=>{if(courseRef.current===id&&entry)setSelected(entry);});}}/>:null}
+      {home?<Dashboard fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
+        if (!next || courseRef.current !== id || !entry) return;
+        selectEntry(entry, next);
+        if (entry.resource.kind === 'assignment') setSection('tasks');
+        if (entry.resource.kind === 'notice') setSection('notice');
+      });}}/>:null}
       </section>
       <main className={`panels mode-${section}`} hidden={home || section === 'media'}>
         <div className={`week-tray ${tray?'is-open':''} ${trayDismissed?'is-dismissed':''}`} onMouseLeave={() => setTray(false)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTray(false); }}>

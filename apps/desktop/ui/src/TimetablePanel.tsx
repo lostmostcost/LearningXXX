@@ -27,7 +27,7 @@ export function TimetablePanel({ times, onChange }: { times: Times; onChange: (n
     {byDay.length ? <div className="timetable-week">{byDay.map((d) => <div key={d.day}><strong>{d.day}</strong>{d.slots.map((s, i) => <span key={i}>{s.m.start}–{s.m.end} {s.title}{s.m.place ? ` · ${s.m.place}` : ''}</span>)}</div>)}</div>
       : <p className="subtle">아직 수업 시간이 없습니다. 강의계획서에 요일·시간이 없는 과목은 아래에서 직접 입력하세요.</p>}
     <ul className="timetable-courses">{times.map((c) => <li key={c.courseId}>
-      <span>{c.title} <small className="subtle">{SOURCE[c.source]}{c.meetings.length ? ` · ${c.meetings.map((m) => `${m.day} ${m.start}`).join(', ')}` : ''}</small></span>
+      <span>{c.title} <small className="subtle">{SOURCE[c.source]}{c.meetings.length ? ` · ${c.meetings.map((m) => `${m.day} ${m.start}–${m.end}`).join(', ')}` : ''}</small></span>
       {editing?.courseId === c.courseId ? null : <button className="link-button" onClick={() => setEditing({ courseId: c.courseId, rows: c.meetings.length ? [...c.meetings] : [{ day: '월', start: '09:00', end: '10:15' }] })}>시간 편집</button>}
       {editing?.courseId === c.courseId ? <div className="timetable-edit">
         {editing.rows.map((m, i) => <div key={i}>

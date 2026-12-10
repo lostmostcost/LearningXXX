@@ -22,6 +22,7 @@ export function TaskSidebar({ library, status, currentWeekId, selectedId, onSele
       {r.entry ? <button className="task-open" aria-pressed={selectedId === r.entry.resource.id} onClick={() => onSelect(r.entry!)}>{r.kind === "quiz" ? "[퀴즈] " : ""}{r.title}</button> : <span className="task-title">{r.kind === "quiz" ? "[퀴즈] " : ""}{r.title}</span>}
       <small>{place === "later" && r.opensAt ? `${formatSeoul(r.opensAt)}부터 · ` : ""}{r.dueAt ? `마감 ${formatSeoul(r.dueAt)}` : "마감 정보 없음"}{r.done === undefined ? " · LMS 상태 확인 전" : ""} <Badges item={r.item} /></small>
       {place === "todo" || place === "later" ? <button className="link-button" title="목록에서 빼기(해당 없음·지난 과제) · LMS에는 영향 없음" onClick={() => hidden.toggle(account, r.hideKey)}>빼기</button> : place === "hidden" ? <button className="link-button" onClick={() => hidden.toggle(account, r.hideKey)}>되돌리기</button> : null}
+      {place === "todo" && r.kind === "quiz" && r.item?.quiz?.lockdownBrowser && <small>학교 지정 브라우저에서 응시하세요.</small>}
       {place === "todo" && r.kind === "quiz" && r.item && !r.done && !r.item.quiz?.lockdownBrowser && (r.item.moduleItemId || r.item.quiz?.quizId) ? <button className="link-button" onClick={() => onOpenQuiz(r.item!)}>응시 창 열기</button> : null}
     </li>
   );
@@ -68,7 +69,8 @@ export function WeekTasks({ library, status, weekId, onSelect, onOpenQuiz }: { l
           <small>{place === "later" && r.opensAt ? `${formatSeoul(r.opensAt)}부터 · ` : ""}{r.dueAt ? `마감 ${formatSeoul(r.dueAt)}` : "마감 정보 없음"}</small></button>
           : <span className="week-task-open"><strong>{r.kind === "quiz" ? "[퀴즈] " : ""}{r.title}</strong><small>{r.dueAt ? `마감 ${formatSeoul(r.dueAt)}` : "마감 정보 없음"} · LMS에만 있는 항목</small></span>}
         <Badges item={r.item} />
-        {place === "todo" && r.kind === "quiz" && r.item && !r.item.quiz?.lockdownBrowser && (r.item.moduleItemId || r.item.quiz?.quizId) ? <button className="link-button" onClick={() => onOpenQuiz(r.item!)}>응시 창 열기</button> : null}
+        {place === "todo" && r.kind === "quiz" && r.item?.quiz?.lockdownBrowser && <small>학교 지정 브라우저에서 응시하세요.</small>}
+      {place === "todo" && r.kind === "quiz" && r.item && !r.item.quiz?.lockdownBrowser && (r.item.moduleItemId || r.item.quiz?.quizId) ? <button className="link-button" onClick={() => onOpenQuiz(r.item!)}>응시 창 열기</button> : null}
       </li>))}</ul> : <p className="meta">이 주차에는 과제가 없습니다.</p>}
     {group?.hidden.length ? <p className="meta">목록에서 뺀 과제 {group.hidden.length}개는 과제 탭에서 볼 수 있습니다.</p> : null}
   </section>;

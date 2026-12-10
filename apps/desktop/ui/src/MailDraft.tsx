@@ -52,9 +52,9 @@ export function MailDraftPanel({ courseId }: { courseId: string }) {
   return <Details title="교수님께 메일 쓰기" className="mail-draft">
     <p className="meta">무슨 일인지 적으면 내 Claude Code가 정중한 메일 초안을 씁니다. 받는 사람은 강의계획서에서 찾습니다. 앱은 메일을 보내지 않습니다 — 고친 뒤 메일 앱에서 직접 보내세요.</p>
     <div className="mail-kinds" role="radiogroup" aria-label="용건">
-      {KINDS.map(([id, label]) => <button key={id} role="radio" aria-checked={kind === id} onClick={() => setKind(id)}>{label}</button>)}
+      {KINDS.map(([id, label]) => <button key={id} disabled={busy} role="radio" aria-checked={kind === id} onClick={() => setKind(id)}>{label}</button>)}
     </div>
-    <textarea aria-label="무슨 일인지" rows={3} maxLength={2000} placeholder="예: 12월 3일 화요일 수업에 병원 진료로 결석했습니다. 진료확인서가 있습니다." value={detail} onChange={(e) => setDetail(e.target.value)} />
+    <textarea disabled={busy} aria-label="무슨 일인지" rows={3} maxLength={2000} placeholder="예: 12월 3일 화요일 수업에 병원 진료로 결석했습니다. 진료확인서가 있습니다." value={detail} onChange={(e) => setDetail(e.target.value)} />
     <div className="mail-actions">
       <button className="primary-action" disabled={busy || !detail.trim()} onClick={() => void make()}>{busy ? '초안을 쓰는 중…' : draft ? '다시 쓰기' : '초안 만들기'}</button>
     </div>

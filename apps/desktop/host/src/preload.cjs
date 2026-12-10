@@ -149,14 +149,6 @@ const CHANNELS = new Set([
   "stt.status",
   "stt.prepare",
   "stt.cancel",
-  "modify.status",
-  "modify.chooseSource",
-  "modify.start",
-  "modify.cancel",
-  "modify.verify",
-  "modify.apply",
-  "modify.rollback",
-  "modify.discard",
 ]);
 
 contextBridge.exposeInMainWorld("host", {

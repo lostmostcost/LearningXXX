@@ -72,7 +72,7 @@ export function CatchUpCard({ accountKeys, onFinished }: { accountKeys: readonly
   const failures = shown?.steps.filter(s => s.state === 'failed') ?? [];
   return <section className="catch-up" aria-label="밀린 학습 한 번에 처리">
     <div className="catch-up-head">
-      <div><strong>밀린 학습 한 번에 처리</strong><small className="subtle">안 본 자료는 LMS에 열람으로 기록하고, 전사가 없는 강의는 차례로 받아 이 Mac에서 전사합니다.</small></div>
+      <div><strong>밀린 학습 한 번에 처리</strong><small className="subtle">대상을 먼저 확인하세요. 자료 열람은 LMS에 기록되고, 영상 받기와 전사는 이 Mac에서 진행됩니다.</small></div>
       {running
         ? <button disabled={busy} onClick={() => void cancel()}>중지</button>
         : <button className="primary-action" disabled={busy} onClick={() => void check()}>{busy ? '확인 중…' : '한 번에 처리'}</button>}

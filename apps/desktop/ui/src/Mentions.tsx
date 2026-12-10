@@ -9,7 +9,7 @@ export const MENTION_KIND = { assignment: "과제", exam: "시험", other: "기�
  * user ticks the ones that are right; the time and quote are the transcript's.
  */
 export function MentionCandidates({ candidates, onPlay, onAdd, onClose }: { candidates: MentionCandidate[]; onPlay: (startMs: number) => void; onAdd: (chosen: MentionCandidate[]) => Promise<void>; onClose: () => void }) {
-  const [checked, setChecked] = useState<Set<number>>(new Set(candidates.map((_, i) => i)));
+  const [checked, setChecked] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   if (!candidates.length) return <div className="notice-box">이 전사에서 과제·시험 안내를 찾지 못했습니다. <button className="link-button" onClick={onClose}>닫기</button></div>;
   return <div className="mention-candidates" aria-label="과제·시험 안내 후보">

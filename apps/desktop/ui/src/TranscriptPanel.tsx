@@ -257,7 +257,7 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
         {props.onAttach ? <input type="checkbox" aria-label={`${index + 1}번 전사 선택`} checked={selected.includes(index)} disabled={busy} onChange={(e) => setSelected(e.target.checked ? [...selected, index] : selected.filter((n) => n !== index))} /> : null}
         <button disabled={!mediaReady} aria-label={`${mediaTime(segment.startMs)} 구간 재생`} onClick={() => void play(index)}>{mediaTime(segment.startMs)}–{mediaTime(segment.endMs)}</button><span title={shown ? segment.text : undefined}>{(shown?.[index] ?? segment.text) || "(발화 없음)"}</span>
       </li>)}</ol>}
-      {props.onAttach ? <button disabled={!selected.length || busy} onClick={prepare}>선택 전사 미리보기</button> : null}
+      {props.onAttach ? <button disabled={!selected.length || busy} onClick={prepare}>선택 전사 미리보기{selected.length ? ` · ${selected.length}개 구간` : ""}</button> : null}
       {preview ? <div className="notice-box">
         <p>대상: {preview.session?.title ?? "세션을 고른 뒤 다시 미리보기 하세요"}</p><pre>{preview.excerpt.text}</pre>
         <button disabled={!preview.session || !props.onAttach || busy} onClick={() => void attach()}>{busy ? "초안에 넣는 중…" : "이 내용을 채팅 초안에 넣기"}</button>

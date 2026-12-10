@@ -54,11 +54,14 @@ export function AutomationSettings() {
     <div className="automation-presets"><button disabled={!settings || busy} aria-pressed={!!settings?.transcribe && !aiCount} onClick={() => void save({ ...profile(false), transcribe: true })}>전사만 자동</button><button disabled={!settings || busy} aria-pressed={aiCount === aiKeys.length} onClick={() => { setNote(''); setConfirmAi(true); }}>AI 학습 보조</button></div>
     <Details title="기능별 맞춤 설정">
     <p className="meta">✦ 기능은 Claude 구독 사용량을 씁니다. 선택한 기능만 자동 실행합니다.</p>
-    {ITEMS.map((item) => <label key={item.key} className="automation-item">
+    {[false, true].map(ai => <fieldset key={String(ai)} className="automation-group">
+      <legend>{ai ? 'Claude 구독을 쓰는 작업' : '이 Mac의 수집·알림·전사'}</legend>
+      {ITEMS.filter(item => item.ai === ai).map((item) => <label key={item.key} className="automation-item">
       <input type="checkbox" disabled={!settings || busy} checked={settings?.[item.key] ?? false} onChange={(e) => void save({ [item.key]: e.target.checked })} />
       <span><strong>{item.ai ? '✦ ' : ''}{item.label}</strong><small className="meta">{item.detail}</small></span>
     </label>)}
-    <LoginItemSetting />
+      {!ai && <LoginItemSetting />}
+    </fieldset>)}
     </Details>
     {note ? <p className="meta" role="status">{note}</p> : null}
     {!settings && note ? <button onClick={() => setReload(v => v + 1)}>다시 읽기</button> : null}

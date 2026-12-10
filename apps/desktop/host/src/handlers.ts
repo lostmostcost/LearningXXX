@@ -1,5 +1,4 @@
 import type { ConversationService } from "./conversation-service.ts";
-import type { AppModifier } from "@learningxxx/app-modifier";
 import type { AttachmentService } from "./attachment-service.ts";
 import type { CredentialService } from "./credential-service.ts";
 import type { FileService } from "./file-service.ts";
@@ -12,10 +11,9 @@ import type { AudioImporter } from "./audio-import.ts";
 import type { Handlers } from "./router.ts";
 import type { SessionService } from "./session-service.ts";
 
-export function createHandlers(sessions: SessionService, library: LibraryService, files: FileService, attachments?: AttachmentService, credentials?: CredentialService, modifier?: AppModifier, recordings?: RecordingService, media?: MediaService, conversations?: ConversationService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter): Handlers {
+export function createHandlers(sessions: SessionService, library: LibraryService, files: FileService, attachments?: AttachmentService, credentials?: CredentialService, recordings?: RecordingService, media?: MediaService, conversations?: ConversationService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter): Handlers {
   const inputs = () => { if (!attachments) throw new Error("Attachment service unavailable"); return attachments; };
   const signIn = () => { if (!credentials) throw new Error("Credential service unavailable"); return credentials; };
-  const modify = () => { if (!modifier) throw new Error("App modifier unavailable"); return modifier; };
   const recorder = () => { if (!recordings) throw new Error("Recording service unavailable"); return recordings; };
   const libraryMedia = () => { if (!media) throw new Error("Media service unavailable"); return media; };
   const chat = () => { if (!conversations) throw new Error('Conversation service unavailable'); return conversations; };
@@ -164,13 +162,5 @@ export function createHandlers(sessions: SessionService, library: LibraryService
     "media.pauseTranscription": () => libraryMedia().pauseTranscription(),
     "media.resumeTranscription": () => libraryMedia().resumeTranscription(),
     "media.cancelTranscription": ({ courseId, jobId }) => libraryMedia().cancelTranscription(courseId, jobId),
-    "modify.status": async () => modify().status(),
-    "modify.chooseSource": async () => ({ sourceConfigured: await modify().chooseSource() }),
-    "modify.start": async (request) => ({ job: await modify().start(request) }),
-    "modify.cancel": async ({ jobId }) => ({ job: modify().cancel(jobId) }),
-    "modify.verify": async ({ jobId }) => ({ job: await modify().verify(jobId) }),
-    "modify.apply": async ({ jobId }) => ({ job: await modify().apply(jobId) }),
-    "modify.rollback": async ({ jobId }) => ({ job: await modify().rollback(jobId) }),
-    "modify.discard": async ({ jobId }) => ({ job: await modify().discard(jobId) }),
   };
 }

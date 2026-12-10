@@ -319,6 +319,8 @@ try {
         checks.push('Assist supports the new media screen without bypassing sends or native permission');
       }
       await click('강의 자료');
+      await until(s => s.controls.some(c => c.selectableText && c.ready));
+      await command({ op: 'wait', ms: 300 });
       await click('채팅 열기');
     }
     await command({ op: 'resize', width: 700, height: 600 });

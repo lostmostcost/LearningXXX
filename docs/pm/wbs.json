@@ -112,7 +112,7 @@
         "과목 단위 작업·과제 제출 단계",
         "계획 선행 및 debug 경로 검증"
       ],
-      "status": "Review",
+      "status": "Done",
       "branch": "feat/WBS-134-learning-workspace",
       "scope_note": "기능별 여정과 전역 탐색을 하나의 renderer에 적용",
       "review_evidence": "docs/pm/reviews/WBS-134.md"

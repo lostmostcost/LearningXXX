@@ -96,6 +96,7 @@ export function AssignmentPanel({ workspace, instructions, submission, presentat
       <button role="tab" aria-selected={tab === 'draft'} onClick={() => setTab('draft')}>작성·미리보기</button>
       {submission && <button role="tab" aria-selected={tab === 'submit'} onClick={() => setTab('submit')}>제출·예약</button>}
     </div>
+    {tab !== 'instructions' && state?.title && <h2>{state.title}</h2>}
     <div hidden={tab !== 'submit'} role="tabpanel">{submission}</div>
     <div hidden={tab !== 'instructions'} className="assignment-instructions" role="tabpanel">{instructions}<button className="primary-action assignment-next" onClick={() => setTab('draft')}>초안 준비하기 <span aria-hidden="true">→</span></button></div>
     <div hidden={tab !== 'draft'} className="assignment-draft" role="tabpanel">

@@ -82,6 +82,40 @@
       "branch": "feat/WBS-133-feature-ux",
       "scope_note": "확인·파일 선택 유지, 앱과 실제 CLI renderer에서 검사",
       "review_evidence": "docs/pm/reviews/WBS-133.md"
+    },
+    {
+      "id": "WBS-134",
+      "title": "학생 여정 기준 학기·과목 공간 통합 개편",
+      "deps": [
+        "WBS-133"
+      ],
+      "areas": [
+        "UX",
+        "UI",
+        "CLI"
+      ],
+      "paths": [
+        "apps/desktop",
+        "docs/specs/learning-workspace.md"
+      ],
+      "spec": "SPEC-003/007",
+      "req_ids": [
+        "REQ-003",
+        "REQ-004",
+        "REQ-006",
+        "REQ-007",
+        "REQ-008",
+        "REQ-009"
+      ],
+      "acceptance": [
+        "학기 업무별 독립 목적지",
+        "과목 단위 작업·과제 제출 단계",
+        "계획 선행 및 debug 경로 검증"
+      ],
+      "status": "In Progress",
+      "branch": "feat/WBS-134-learning-workspace",
+      "scope_note": "기능별 여정과 전역 탐색을 하나의 renderer에 적용",
+      "review_evidence": "docs/pm/reviews/WBS-134.md"
     }
   ]
 }

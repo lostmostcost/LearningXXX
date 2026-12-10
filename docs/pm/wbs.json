@@ -1,0 +1,44 @@
+{
+  "tasks": [
+    {
+      "id": "WBS-132",
+      "title": "최신 main 기능 명세와 학생 경험 설계",
+      "deps": [],
+      "areas": [
+        "UX",
+        "UI",
+        "docs"
+      ],
+      "paths": [
+        "docs/specs/current-app.md",
+        "docs/specs/student-experience.md",
+        "docs/specs/student-screens.html"
+      ],
+      "spec": "SPEC-001~007",
+      "req_ids": [
+        "REQ-001",
+        "REQ-002",
+        "REQ-003",
+        "REQ-004",
+        "REQ-005",
+        "REQ-006",
+        "REQ-007",
+        "REQ-008",
+        "REQ-009",
+        "REQ-010",
+        "REQ-011",
+        "REQ-012",
+        "REQ-013"
+      ],
+      "acceptance": [
+        "제품 화면에 연결된 기능과 조건 대조",
+        "현재 기능과 제안 목적지 매핑",
+        "대표 화면과 실패·취소·복귀 시나리오 제시"
+      ],
+      "status": "Review",
+      "branch": "docs/WBS-132-student-ux",
+      "scope_note": "948be2d 기준 설계 문서와 정적 시안",
+      "review_evidence": "docs/pm/reviews/WBS-132.md"
+    }
+  ]
+}

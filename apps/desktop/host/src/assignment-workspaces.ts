@@ -16,7 +16,7 @@ type Context = { account: string; manifest: CollectionManifest; title: string; i
 interface Options {
   root: string; sessionsRoot: string; accountKey(): string | undefined;
   manifest(id: string): Promise<CollectionManifest | undefined>;
-  createSession(courseId: string, title: string): Session; getSession(id: string): Session; busy(id: string): boolean;
+  createSession(courseId: string): Session; getSession(id: string): Session; busy(id: string): boolean;
   sources(scope: AssignmentScope, manifest: CollectionManifest): Promise<AssignmentSource[]>;
   generate(input: { accountId: string; courseId: string; assignmentId: string; courseTitle: string; sources: AssignmentSource[] }, signal: AbortSignal, assertCurrent: () => void): Promise<string>;
   print(html: string, signal: AbortSignal): Promise<Uint8Array>;
@@ -53,6 +53,7 @@ export class AssignmentWorkspaces {
       try { this.#bind(readRecord(path)); } catch { /* A corrupt record is refused when that assignment opens. */ }
     }
   }
+  ownsSession(id: string): boolean { return this.#binding.has(id); }
   #bind(r: Record) { for (const id of [r.sessionId, ...r.past]) this.#binding.set(id, { account: r.account, courseId: r.courseId, assignmentId: r.assignmentId }); }
   #assert(c: Context) { if (this.#o.accountKey() !== c.account) fail('학교 계정이 바뀌어 과제 작업을 중단했습니다.'); }
   #directory(c: Context) {
@@ -92,7 +93,7 @@ export class AssignmentWorkspaces {
       if (record.account !== account || record.courseId !== scope.courseId || record.assignmentId !== scope.assignmentId) fail('과제 기록의 소속이 다릅니다.');
     } else {
       if (!create) fail('과제 작업을 먼저 열어 주세요.');
-      const s = this.#o.createSession(scope.courseId, `${item.resource.title.slice(0, 165)} · 과제 전용`);
+      const s = this.#o.createSession(scope.courseId);
       record = { account, courseId: scope.courseId, assignmentId: scope.assignmentId, sessionId: s.appSessionId, past: [], versions: [], error: '' };
     }
     const c = { account, manifest, title: item.resource.title, instructions: htmlToText(item.body!), key, record };
@@ -133,7 +134,7 @@ export class AssignmentWorkspaces {
     if (scope.reset) {
       if (this.#active.has(c.key) || this.#o.busy(c.record.sessionId)) fail('진행 중인 작업을 먼저 중지해 주세요.');
       await this.#publish(c, true);
-      const old = c.record.sessionId, next = this.#o.createSession(scope.courseId, `${c.title.slice(0, 165)} · 과제 전용`);
+      const old = c.record.sessionId, next = this.#o.createSession(scope.courseId);
       c.record.past.push(old); c.record.sessionId = next.appSessionId;
     }
     const work = this.#workspace(c); this.#directory(c);

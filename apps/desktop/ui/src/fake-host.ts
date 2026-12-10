@@ -32,6 +32,8 @@ export function installFakeHost(courseTitle: string): void {
   type Chat = IpcResponse<'chat.state'>;
   const chats = new Map<string, Chat>();
   const chatTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const sampleOutput = { id: '1'.repeat(32), name: '회로-정리.md', location: '회로-정리.md', where: 'folder', bytes: 105, modifiedAt: now(), kind: 'text', openable: true };
+  const hasOutput = (id: string) => chats.get(id)?.messages.some(m => m.role === 'assistant');
   const freshChat = (): Chat => ({ messages: [], busy: false, connected: true, error: '', model: 'sonnet', effort: 'default', mode: 'auto', models: [
     { value: 'sonnet', displayName: 'Sonnet · 합성', supportedEffortLevels: ['low', 'medium', 'high'], supportsAutoMode: true },
     { value: 'haiku', displayName: 'Haiku · 합성' },
@@ -39,6 +41,13 @@ export function installFakeHost(courseTitle: string): void {
   const finishChat = (id: string) => {
     const chat = chats.get(id)!; clearTimeout(chatTimers.get(id)); chat.busy = false; chat.permissions = [];
     chat.messages.push({ id: crypto.randomUUID(), role: 'assistant', text: '강의 자료를 함께 살펴볼게요.\n\n**조합 논리회로**는 현재 입력에 따라 출력이 결정되는 회로예요.\n\n- **AND**: 두 입력이 모두 1일 때\n- **OR**: 하나라도 1일 때\n- **NOT**: 입력을 반전\n\n| A | B | AND |\n|---|---|---|\n| 0 | 1 | 0 |\n| 1 | 1 | 1 |\n\nAND의 출력은 $Y = A \\cdot B$, NOR는\n\n$$\nY = \\overline{A + B}\n$$\n\n부품값 $5와 $10은 그대로 보입니다.\n\n```verilog\nassign y = a & b;\n```\n\n다음으로 진리표를 같이 작성해볼까요?\n\n*합성 UI 예제 · 실제 Claude 응답이 아닙니다.*', tools: [{ id: 'fixture-tool', name: 'Read · synthetic.pdf', input: '{"file_path":"/tmp/synthetic.pdf"}' }] });
+    const index = sessions.findIndex(s => s.appSessionId === id);
+    if (sessions[index]?.awaitingTitle) {
+      const { awaitingTitle: _, ...session } = sessions[index];
+      const title = '조합 논리와 진리표';
+      sessions[index] = { ...session, title };
+      push({ kind: 'chat.title', appSessionId: id, title });
+    }
   };
   const fakeViewed = new Set<string>();
   type FakeStep = { kind: string; courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
@@ -96,10 +105,19 @@ export function installFakeHost(courseTitle: string): void {
   const engineStatus = () => ({ state: fixtureEngine, message: fixtureEngine === 'installing' ? '음성 모델 준비 중 · 합성 예시' : fixtureEngine === 'ready' ? '이 Mac에서 자동 전사할 준비가 됐습니다.' : '전사 엔진 또는 음성 모델 준비가 필요합니다.' });
   const fixtureMemos = new Map<string, { text: string; updatedAt: string | null; canUndo: boolean }>();
   const memoKey = (p: Record<string, unknown>) => `${String(p.courseId)}/${String(p.weekId ?? '')}`;
+  const assignmentSessions = new Map<string, string>();
   const assignmentState = (p: Record<string, unknown>) => {
     const entry = FIXTURE_MANIFEST.items.find(e => e.resource.id === p.assignmentId);
     if (!entry?.assignment) return fail('NOT_FOUND', '합성 과제를 찾을 수 없습니다.');
-    return ok({ sessionId: entry.resource.id, title: entry.resource.title, phase: 'idle', error: '', sourceToken: 'a'.repeat(64),
+    let sessionId = assignmentSessions.get(entry.resource.id);
+    if (!sessionId || p.reset) {
+      sessionId = crypto.randomUUID();
+      sessions.push({ appSessionId: sessionId, engine: 'chat', mode: 'course', courseId: FIXTURE_MANIFEST.course.id,
+        title: '새 대화', awaitingTitle: true, assignmentChat: true, workspaceKey: `native-sessions/${sessionId}`,
+        createdAt: now(), lastUsedAt: now(), status: 'idle' });
+      assignmentSessions.set(entry.resource.id, sessionId);
+    }
+    return ok({ sessionId, title: entry.resource.title, phase: 'idle', error: '', sourceToken: 'a'.repeat(64),
       sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
   };
   const handlers: Partial<Record<IpcChannel, (p: Record<string, unknown>) => Promise<unknown>>> = {
@@ -150,6 +168,10 @@ export function installFakeHost(courseTitle: string): void {
     'media.open': () => ok({}),
     'chat.open': p => { const id = String(p.appSessionId); if (!chats.has(id)) chats.set(id, freshChat()); chats.get(id)!.connected = true; return ok(structuredClone(chats.get(id))); },
     'chat.state': p => ok(structuredClone(chats.get(String(p.appSessionId)))),
+    'chat.outputs': p => ok({ files: hasOutput(String(p.appSessionId)) ? [sampleOutput] : [], folder: '합성 작업 폴더' }),
+    'chat.readOutput': p => hasOutput(String(p.appSessionId)) && p.id === sampleOutput.id
+      ? ok({ text: '# 진리표 요약\n\n두 입력이 모두 1이면 AND 출력은 1입니다.' })
+      : fail('INVALID_REQUEST', '이 대화에서 파일을 찾지 못했습니다.'),
     'chat.configure': p => { const chat = chats.get(String(p.appSessionId))!; if (p.model) { chat.model = String(p.model); chat.effort = 'default'; } if (p.effort) chat.effort = String(p.effort); if (p.mode) chat.mode = String(p.mode); return ok(structuredClone(chat)); },
     'chat.send': p => { const id = String(p.appSessionId), chat = chats.get(id)!; if (chat.busy) return fail('INVALID_REQUEST', '응답 중입니다.'); chat.messages.push({ id: String(p.requestId), role: 'user', text: String(p.text), tools: [] }); chat.busy = true; if (String(p.text).includes('권한')) chat.permissions.push({ id: crypto.randomUUID(), tool: 'Write', input: { file_path: '/tmp/learningxxx-example.md', content: '합성 예제' } }); else chatTimers.set(id, setTimeout(() => finishChat(id), 650)); return ok(structuredClone(chat)); },
     'chat.answer': p => { const id = String(p.appSessionId), chat = chats.get(id)!; if (p.allow) finishChat(id); else { chat.permissions = []; chat.busy = false; } return ok(structuredClone(chat)); },
@@ -303,16 +325,23 @@ export function installFakeHost(courseTitle: string): void {
       const session = {
         appSessionId: id, mode: p.mode, ...(p.engine ? { engine: p.engine } : {}), ...(p.mode === "course" ? { courseId: p.courseId } : {}),
         workspaceKey: (p.engine === "native" || p.engine === "chat") ? `native-sessions/${id}` : p.mode === "course" ? `courses/${String(p.courseId)}/sessions/${id}` : `sessions/${id}`,
-        title: p.title, createdAt: now(), lastUsedAt: now(), status: "idle",
+        title: p.title ?? '새 대화', ...(p.title === undefined && p.engine === 'chat' ? { awaitingTitle: true } : {}),
+        createdAt: now(), lastUsedAt: now(), status: "idle",
       } as Session;
       sessions.push(session);
       return ok({ session });
     },
-    "session.rename": (p) => ok({ session: update(String(p.appSessionId), { title: String(p.title) }) }),
+    "session.rename": (p) => {
+      const index = sessions.findIndex(s => s.appSessionId === p.appSessionId);
+      const { awaitingTitle: _, ...session } = sessions[index]!;
+      sessions[index] = { ...session, title: String(p.title) };
+      return ok({ session: sessions[index] });
+    },
     "session.archive": (p) => {
       const { archivedAt: _a, ...rest } = sessions.find((s) => s.appSessionId === p.appSessionId)!;
       const next = (p.archived ? { ...rest, archivedAt: now() } : rest) as Session;
-      return ok({ session: update(String(p.appSessionId), next) });
+      sessions[sessions.findIndex(s => s.appSessionId === p.appSessionId)] = next;
+      return ok({ session: next });
     },
     "captures.start": (p) => {
       const item = { id: crypto.randomUUID(), appSessionId: String(p.appSessionId), name: "화면 캡처.png", bytes: 68, mediaType: "image/png", contentHash: "0".repeat(64), provenance: "capture", confirmed: false };

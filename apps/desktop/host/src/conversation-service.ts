@@ -1,3 +1,4 @@
+import { cleanConversationTitle, engineConversationTitle } from "./conversation-title.ts";
 import { query, renameSession, type Query, type Options, type SDKUserMessage, type PermissionResult } from '@anthropic-ai/claude-agent-sdk/core';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync, renameSync } from 'node:fs';
@@ -29,10 +30,12 @@ export interface ConversationOptions {
   /** WBS-060: Claude Code's own session store (the SDK by default; tests pass fakes). */
   sessions?: SessionStoreAccess;
   beforeSend?: (sessionId: string) => void;
+  generateTitle?: (prompt: string, reply: string, signal: AbortSignal) => Promise<string>;
+  acceptTitle?: (id: string, title: string) => void;
 }
 /** The parts of the SDK's local session store used to find and read a conversation's Claude Code session. */
 export interface SessionStoreAccess {
-  info: (sessionId: string, dir: string) => Promise<{ sessionId: string } | undefined>;
+  info: (sessionId: string, dir: string) => Promise<{ sessionId: string; summary?: string; firstPrompt?: string; customTitle?: string } | undefined>;
   list: (dir: string) => Promise<{ sessionId: string; lastModified: number; cwd?: string | undefined }[]>;
   messages: (sessionId: string, dir: string) => Promise<{ uuid: string; type: 'user' | 'assistant' | 'system'; parent_tool_use_id?: string | null; message: unknown }[]>;
 }
@@ -51,6 +54,10 @@ const sameDir = (a: string, b: string) => { try { return realpathSync(a) === rea
 const fail: (message: string) => never = (message) => { throw Object.assign(new Error(message), { appError: { code: 'INVALID_REQUEST', message, retryable: false } }); };
 export class ConversationService {
   #o: ConversationOptions; #entries = new Map<string, Entry>(); #opening = new Map<string, Promise<ChatState>>(); #stopped = false;
+  #closing = new Map<string, Promise<void>>();
+  #slots = new Set<string>();
+  #titles = new Map<string, AbortController>();
+  #titleAttempted = new Set<string>();
   constructor(options: ConversationOptions) { this.#o = options; }
   active(id: string) { return this.#entries.has(id) || this.#opening.has(id); }
   busy(id: string) { const e = this.#entries.get(id); return !!e && (e.updating || e.state.busy || e.state.permissions.length > 0); }
@@ -66,17 +73,33 @@ export class ConversationService {
     if (this.#stopped || session.archivedAt || session.engine !== 'chat') fail('사용할 수 없는 대화입니다. 새 대화를 열어주세요.');
     if (this.#o.nativeActive(id)) fail('고급 터미널을 종료한 뒤 채팅으로 돌아오세요.');
     const pending = this.#opening.get(id); if (pending) return pending;
-    const existing = this.#entries.get(id); if (existing?.state.connected) return this.state(id);
+    const existing = this.#entries.get(id);
+    if (existing?.state.connected && !existing.closed) {
+      this.#entries.delete(id);
+      this.#entries.set(id, existing);
+      return this.state(id);
+    }
     // Reserve reconnects before awaiting the old transport too. Otherwise two
     // reconnect clicks can both pass the pending check and start separate CLIs.
-    const work = (async () => { if (existing) await this.#closeEntry(id); return this.#start(id); })();
+    const work = Promise.resolve().then(async () => { if (existing) await this.#closeEntry(id); return this.#start(id); });
     this.#opening.set(id, work);
-    try { return await work; } finally { this.#opening.delete(id); }
+    try { return await work; } finally {
+      this.#opening.delete(id);
+      if (!this.#entries.has(id)) this.#slots.delete(id);
+    }
   }
   async #start(id: string): Promise<ChatState> {
     if (!/^[0-9a-f-]{36}$/i.test(id)) fail('잘못된 대화 ID입니다.');
-    const otherConnections = new Set([...this.#entries.keys(), ...this.#opening.keys()].filter(key => key !== id));
-    if (otherConnections.size >= 8) fail('열린 대화가 많습니다. 사용하지 않는 대화를 닫으세요.');
+    let retire: Promise<void> | undefined;
+    if (this.#slots.size >= 8) {
+      const oldestIdle = [...this.#entries.keys()].find(key =>
+        !this.#opening.has(key) && !this.#closing.has(key) && !this.busy(key));
+      if (!oldestIdle) fail('여러 대화가 작업 중입니다. 하나가 끝나면 다시 연결하세요.');
+      retire = this.#closeEntry(oldestIdle);
+      this.#slots.delete(oldestIdle);
+    }
+    this.#slots.add(id);
+    await retire;
     const executable = await (this.#o.prepare?.() ?? this.#cli());
     if (this.#stopped || this.#o.getSession(id).archivedAt || this.#o.nativeActive(id)) fail('대화 상태가 바뀌었습니다. 다시 연결하세요.');
     mkdirSync(this.#o.root, { recursive: true }); const root = realpathSync(this.#o.root), cwd = join(root, id);
@@ -176,6 +199,27 @@ export class ConversationService {
   #save(e: Entry) { this.#atomic(join(e.cwd, '.chat-ui.json'), { ...e.state, messages: e.state.messages.slice(-200), models: [], commands: [], permissions: [], busy: false, error: '' }); }
   #message(e: Entry, role: ChatMessage['role'], text: string) { const m: ChatMessage = { id: randomUUID(), role, text, tools: [] }; e.state.messages.push(m); if (e.state.messages.length > 200) e.state.messages.shift(); return m; }
   #assistant(e: Entry) { return e.current ??= this.#message(e, 'assistant', ''); }
+  #nameAfterReply(id: string, e: Entry) {
+    if (!this.#o.acceptTitle || !this.#o.getSession(id).awaitingTitle || this.#titleAttempted.has(id)) return;
+    const prompt = e.state.messages.find(m => m.role === 'user' && m.text.trim() && !m.text.trimStart().startsWith('/'))?.text;
+    const reply = e.state.messages.findLast(m => m.role === 'assistant' && (m.text || m.tools.length));
+    if (!prompt || !reply) return;
+    this.#titleAttempted.add(id);
+    const engineId = e.state.sessionId;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 40_000);
+    this.#titles.set(id, controller);
+    void (async () => {
+      try {
+        const store = this.#o.sessions ?? await sdkSessions();
+        const info = engineId ? await store.info(engineId, e.cwd).catch(() => undefined) : undefined;
+        const supplied = engineConversationTitle(info?.sessionId === engineId ? info : undefined, prompt);
+        const title = supplied || (controller.signal.aborted ? '' : cleanConversationTitle(await this.#o.generateTitle?.(prompt, reply.text, controller.signal) ?? ''));
+        if (title && !controller.signal.aborted && e.state.sessionId === engineId) this.#o.acceptTitle?.(id, title);
+      } catch { /* Naming is optional to the conversation. A later app launch may try again. */ }
+      finally { clearTimeout(timeout); this.#titles.delete(id); }
+    })();
+  }
   async #consume(id: string, e: Entry) {
     try {
       for await (const message of e.q) {
@@ -203,6 +247,7 @@ export class ConversationService {
           if (message.is_error) e.state.error = message.subtype === 'success' ? message.result : message.errors.join('\n');
           e.state.totalCost = message.total_cost_usd; e.state.tokens = message.usage.input_tokens + message.usage.output_tokens;
           e.state.busy = false; e.current = undefined; e.partial = ''; this.#save(e);
+          if (!message.is_error) this.#nameAfterReply(id, e);
         }
       }
     } catch { if (!e.closed) e.state.error = 'Claude Code 연결이 중단됐습니다. 전송 내용을 확인하고 다시 연결하세요.'; }
@@ -264,7 +309,10 @@ export class ConversationService {
   async rename(id: string, title: string) {
     const e = this.#entry(id); if (e.state.busy || e.updating) fail('작업이 끝난 뒤 이름을 바꾸세요.');
     e.updating = true;
-    try { if (e.state.sessionId) await renameSession(e.state.sessionId, title, { dir: e.cwd }); this.#o.rename(id, title); }
+    try {
+      if (e.state.sessionId && e.state.messages.some(m => m.role === 'user')) await renameSession(e.state.sessionId, title, { dir: e.cwd });
+      this.#o.rename(id, title);
+    }
     finally { e.updating = false; }
   }
   answer(id: string, permissionId: string, allow: boolean, answers?: Record<string, string>) {
@@ -321,7 +369,26 @@ export class ConversationService {
     try { return await e.q.rewindFiles(messageId, { dryRun: preview }); }
     finally { e.updating = false; }
   }
-  async #closeEntry(id: string) { const e = this.#entries.get(id); if (!e) return; e.closed = true; for (const reply of [...e.replies.values()]) reply({ behavior: 'deny', message: '연결 종료' }); e.input.close(); e.q.close(); await e.task; this.#save(e); this.#entries.delete(id); }
+  async #closeEntry(id: string) {
+    const pending = this.#closing.get(id);
+    if (pending) return pending;
+    const e = this.#entries.get(id);
+    if (!e) return;
+    e.closed = true;
+    const work = Promise.resolve().then(async () => {
+      for (const reply of [...e.replies.values()]) reply({ behavior: 'deny', message: '연결 종료' });
+      e.input.close();
+      e.q.close();
+      await e.task;
+      this.#save(e);
+    });
+    this.#closing.set(id, work);
+    try { await work; } finally {
+      this.#closing.delete(id);
+      this.#entries.delete(id);
+      this.#slots.delete(id);
+    }
+  }
   async detach(id: string) {
     this.#o.getSession(id);
     await this.#opening.get(id)?.catch(() => undefined);
@@ -337,6 +404,7 @@ export class ConversationService {
   }
   async stopAll() {
     this.#stopped = true;
+    for (const controller of this.#titles.values()) controller.abort();
     await Promise.all([...this.#entries.keys()].map(id => this.#closeEntry(id)));
     await Promise.allSettled([...this.#opening.values()]);
     await Promise.all([...this.#entries.keys()].map(id => this.#closeEntry(id)));

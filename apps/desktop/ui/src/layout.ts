@@ -1,19 +1,15 @@
-export type Panel = "library" | "viewer" | "chat" | "memo" | "home" | "media";
+export type Panel = "library" | "viewer" | "memo" | "home" | "media";
 export type WorkspaceTools = { chat: boolean; memo: boolean };
 export type WorkspaceSection = 'book' | 'info' | 'tasks' | 'notice' | 'media';
 
-/** Both global tools are opt-in. Closing one never closes the other. */
-export const toggleWorkspaceTool = (tools: WorkspaceTools, tool: keyof WorkspaceTools): WorkspaceTools => ({ ...tools, [tool]: !tools[tool] });
-
-/** Focus and rendering share the same visibility rules, including the narrow drawer. */
-export function workspacePanels(width: number, home: boolean, section: WorkspaceSection, tools: WorkspaceTools): Panel[] {
-  const side: Panel[] = [...(tools.chat ? ['chat' as const] : []), ...(tools.memo ? ['memo' as const] : [])];
-  if (isNarrow(width) && side.length) return side;
+/** The study view and its memo share the same rules for rendering and focus. */
+export function workspacePanels(width: number, home: boolean, section: WorkspaceSection, memoOpen: boolean): Panel[] {
+  if (isNarrow(width) && memoOpen) return ['memo'];
   const main: Panel[] = home ? ['home'] : section === 'media' ? ['media'] : [...(section !== 'book' ? ['library' as const] : []), 'viewer'];
-  return [...main, ...side];
+  return memoOpen ? [...main, 'memo'] : main;
 }
 
-/** Below this width the viewer and chat share one column (SPEC-003). */
+/** Below this width the memo takes the study view's single column (SPEC-003). */
 export const NARROW_WIDTH = 900;
 
 export const isNarrow = (width: number): boolean => width < NARROW_WIDTH;
@@ -29,7 +25,7 @@ export function nextPanel(current: Panel | undefined, panels: Panel[], backwards
 }
 
 /**
- * WBS-103/111: the global chat/memo column can be dragged
+ * WBS-103/111: the memo column can be dragged
  * wider or narrower. It never gets narrower than its controls need, and it
  * always leaves the middle column room to read.
  */

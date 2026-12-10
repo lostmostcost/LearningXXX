@@ -233,6 +233,22 @@ test("archive hides without deleting, and can be undone", () => {
   assert.equal(service.archive({ appSessionId, archived: false }).archivedAt, undefined);
 });
 
+test("a generated title is persisted only for pending, unarchived chats", () => {
+  const { service, make } = setup();
+  const fresh = service.create({ mode: 'independent', engine: 'chat' });
+  assert.equal(fresh.title, '새 대화');
+  assert.equal(fresh.awaitingTitle, true);
+  assert.equal(service.acceptAutomaticTitle(fresh.appSessionId, '과제 요구사항')?.title, '과제 요구사항');
+  assert.equal(make().get(fresh.appSessionId).awaitingTitle, undefined);
+  const renamed = service.create({ mode: 'independent', engine: 'chat' });
+  service.rename({ appSessionId: renamed.appSessionId, title: '직접 정한 이름' });
+  assert.equal(service.acceptAutomaticTitle(renamed.appSessionId, '늦게 도착한 제목'), undefined);
+  assert.equal(make().get(renamed.appSessionId).title, '직접 정한 이름');
+  const archived = service.create({ mode: 'independent', engine: 'chat' });
+  service.archive({ appSessionId: archived.appSessionId, archived: true });
+  assert.equal(service.acceptAutomaticTitle(archived.appSessionId, '보관 이후 제목'), undefined);
+});
+
 test("an archived session cannot run, and a running one cannot be archived", async () => {
   const hold = holding();
   const { service } = setup(hold.start);

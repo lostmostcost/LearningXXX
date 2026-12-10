@@ -24,4 +24,5 @@ createRoot(root).render(
 );
 
 import "./semester.css";
+import "./chat-workspace.css";
 import "./timetable.css";

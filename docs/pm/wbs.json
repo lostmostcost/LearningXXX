@@ -214,6 +214,41 @@
       "branch": "feat/WBS-137-weekly-schedule",
       "scope_note": "debug에서 일정 → 색 블록·수업 시간 편집 → 취소·저장, 아래 온라인 강의 → 일치하는 과목 주차 → 원래 일정으로 돌아오는 흐름을 같은 renderer로 검사한다. 입력·저장·시청은 assist가 단축하지 않는다. 빈 일정과 좁은 창도 확인한다.",
       "review_evidence": "docs/pm/reviews/WBS-137.md"
+    },
+    {
+      "id": "WBS-138",
+      "title": "채팅 작업공간과 Claude 자동 제목",
+      "deps": [
+        "WBS-134",
+        "WBS-137"
+      ],
+      "areas": [
+        "UI",
+        "host",
+        "CLI"
+      ],
+      "paths": [
+        "apps/desktop/ui",
+        "apps/desktop/host",
+        "packages/contracts",
+        "docs/specs"
+      ],
+      "spec": "SPEC-002/003/007",
+      "req_ids": [
+        "REQ-003",
+        "REQ-004",
+        "REQ-005",
+        "REQ-009"
+      ],
+      "acceptance": [
+        "왼쪽 과목별 대화·가운데 채팅·오른쪽 해당 대화 결과물",
+        "채팅에서 과목을 바꿔도 수업 복귀가 원래 자료·쪽을 복원",
+        "첫 응답에 Claude 제목 반영 및 수동 제목 보존"
+      ],
+      "status": "Done",
+      "branch": "feat/WBS-138-chat-workspace",
+      "scope_note": "debug는 과목 PDF → 채팅 열기 → 새 과목 대화 → 전송 → 제목 및 결과물 미리보기 → 수업으로 복귀, 좁은 창 목록·결과물 전환을 검증한다. assist chat 토글은 작업공간을 열고 전송·파일 선택·권한은 단축하지 않는다.",
+      "review_evidence": "docs/pm/reviews/WBS-138.md"
     }
   ]
 }

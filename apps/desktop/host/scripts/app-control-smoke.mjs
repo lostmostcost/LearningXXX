@@ -101,6 +101,12 @@ try {
     await click('취소');
     await click('취소');
     await command({ op: 'render', name: 'assignment-submission' });
+    await click('채팅 열기');
+    await until(s => s.controls.some(c => c.name === '과제 전용 대화') && s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
+    assert(!snapshot.controls.some(c => c.name === '대화 보관'));
+    await click('수업으로 복귀');
+    assert(snapshot.controls.some(c => c.name === '제출할 파일 고르기'));
+    checks.push('Assignment opens its bound chat and returns to the same submission tab');
     checks.push('Schedule opens the matching assignment, moves through draft and submission, cancels the fixture file choice');
 
     await click('학기 현황');
@@ -195,25 +201,48 @@ try {
     await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '진리표를 설명해 주세요 · CLI 합성 검증' });
     assert.equal(find('메시지 전송').disabled, false);
     await click('메시지 전송');
-    await click('채팅 닫기');
+    await click('수업으로 복귀');
+    await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     await click('오늘');
     await command({ op: 'wait', ms: 200 });
     await click('채팅 열기');
     await until(s => s.text.includes('실제 Claude 응답이 아닙니다'));
+    await until(s => s.controls.some(c => c.name === '조합 논리와 진리표'));
+    await until(s => s.controls.some(c => c.name === '미리보기'));
+    await click('미리보기');
+    assert(snapshot.text.includes('두 입력이 모두 1이면 AND 출력은 1입니다.'));
+    await command({ op: 'render', name: 'chat-result-preview' });
     // KaTeX output replaces the TeX source; the money text stays as written.
     assert(snapshot.text.includes('$5와 $') && !/\$Y|\$\$|\\cdot|\\overline/.test(snapshot.text), 'math renders, money stays text (WBS-122)');
     checks.push('Conversation created, React input updated; response retained across close and Home navigation; math rendered (WBS-122)');
     await click('수업으로 복귀');
+    assert(snapshot.controls.some(c => c.name === '오늘'));
+    await click('수업으로 복귀');
     await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
-    checks.push('Home navigation retains the hidden PDF viewer and current page');
+    checks.push('Return restores the originating screen and PDF page (WBS-138)');
+    await click('채팅 열기');
+    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
     const rendered = await command({ op: 'render', name: 'pdf-chat' });
     assert.equal(rendered.evidence.flow, flow);
     if (flow === 'debug') { assert.equal(rendered.evidence.shortcutsUsed, 0); assert.equal(rendered.evidence.evidenceUse, 'user-journey-verification'); }
     const png = readFileSync(join(output, 'pdf-chat.png')); assert(png.length > 10_000);
     assert.match(readFileSync(join(output, 'pdf-chat.json'), 'utf8'), /"mode": "fixture"/);
+    await click('새 일반 대화');
+    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled) && s.text.includes('아직 만든 파일이 없습니다.'));
+    assert(!snapshot.text.includes('회로-정리.md'));
+    await click('대화 보관');
+    await click('보관한 대화 포함');
+    await click(/^새 대화.*보관됨$/);
+    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
+    await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '/rename 나의 일반 대화' });
+    await click('메시지 전송');
+    await until(s => s.controls.some(c => c.name === '나의 일반 대화'));
+    await click('조합 논리와 진리표');
+    await until(s => s.text.includes('회로-정리.md') && s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
+    checks.push('Course and general conversations stay distinct; fixture auto-title, archive/reopen, manual rename and per-session result preview');
     if (process.argv.includes('--layout')) {
       await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '닫아도 유지할 채팅 초안' });
-      await click('채팅 닫기');
+      await click('수업으로 복귀');
       assert(!snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
       for (const [name, label] of [['오늘','오늘'], ['강의 정보','강의 정보'], ['복습·시험','복습·시험'], ['과제','과제'], ['공지','공지'], ['녹음·전사','녹음·전사'], ['강의 자료','강의 자료']]) {
         if (name === '강의 정보') await click('수업으로 복귀');
@@ -227,7 +256,7 @@ try {
         await click('채팅 열기');
         assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
         assert(snapshot.text.replace(/\s+/g, ' ').includes(`현재 화면 · ${label}`), snapshot.text);
-        await click('채팅 닫기');
+        await click('수업으로 복귀');
       }
       checks.push('Global chat on all six screens; draft and conversation retained; screen context follows navigation');
       await click('메모 열기');
@@ -245,13 +274,13 @@ try {
       await command({ op: 'select', target: find('메모 주차').id, value: firstWeek.value });
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled && c.value === '레이아웃 검증 메모 · 주차별 자동 저장'));
       await click('채팅 열기');
-      assert(snapshot.controls.some(c => c.name === '메모'));
+      assert(!snapshot.controls.some(c => c.name === '메모'));
       assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
+      await click('수업으로 복귀');
+      assert.equal(find('메모').value, '레이아웃 검증 메모 · 주차별 자동 저장');
       await command({ op: 'focus', target: find('학습 도구 너비 조절').id });
       await command({ op: 'key', key: 'Left' });
-      await command({ op: 'render', name: 'layout-both-tools' });
-      await click('채팅 패널 닫기');
-      assert(snapshot.controls.some(c => c.name === '메모'));
+      await command({ op: 'render', name: 'layout-restored-memo' });
       await click('메모 패널 닫기');
       await click('녹음·전사');
       await click('원본·전사 보기');
@@ -282,6 +311,7 @@ try {
       await until(s => /1주차: 강의 \d+개의 교정·정리본을 차례로 만듭니다/.test(s.text));
       await command({ op: 'render', name: 'media-week-batch' });
       checks.push('Week batch correction/정리본: visible button, in-place confirm, cancel queues nothing, confirm queues the week (WBS-126)');
+      await command({ op: 'wait', ms: 1000 });
       await command({ op: 'select', target: find('녹음·전사 주차').id, value: second.value });
       assert.equal(find('녹음·전사 원본 선택').value, '');
       assert(!snapshot.text.includes('1주차 녹음의 전사 예제입니다.'));
@@ -335,7 +365,7 @@ try {
         assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
         await command({ op: 'navigate', section: 'media', tab: 'chat' });
         assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 녹음·전사'));
-        await click('채팅 닫기');
+        await click('수업으로 복귀');
         checks.push('Assist supports the new media screen without bypassing sends or native permission');
       }
       await click('강의 자료');
@@ -344,7 +374,14 @@ try {
       await click('채팅 열기');
     }
     await command({ op: 'resize', width: 700, height: 600 });
-    await click('채팅 닫기');
+    await click('대화 목록');
+    await click('조합 논리와 진리표');
+    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
+    await click('결과물');
+    await until(s => s.controls.some(c => c.name === '미리보기'));
+    await click('미리보기');
+    await command({ op: 'render', name: 'narrow-results' });
+    await click('수업으로 복귀');
     assert(!snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
     await until(s => s.controls.some(c => c.selectableText && c.ready));
     await click('채팅 열기');
@@ -353,7 +390,7 @@ try {
     await command({ op: 'render', name: 'narrow-chat' });
     checks.push('Narrow global tool toggle restores material; F6; background PNG with metadata');
     if (process.argv.includes('--layout')) {
-      await click('채팅 닫기');
+      await click('수업으로 복귀');
       await click('녹음·전사');
       await click('녹음·가져오기');
       assert(snapshot.controls.some(c => c.name === '녹음 시작'));
@@ -376,15 +413,16 @@ try {
     assert(snapshot.text.includes('NATIVE_REQUIRED'));
     await click('채팅 열기');
     assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
-    await click('채팅 닫기');
+    await click('수업으로 복귀');
     if (flow === 'assist') {
       await command({ op: 'navigate', section: 'media', tab: 'chat' });
+      assert(snapshot.text.includes('현재 화면 · 녹음·전사'));
+      await click('수업으로 복귀');
       assert(snapshot.text.includes('과목을 선택한 뒤 녹음·전사를 확인하세요.'));
-      await click('채팅 닫기');
       await command({ op: 'navigate', section: 'home' });
       await command({ op: 'navigate', tab: 'chat' });
       assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
-      await click('채팅 닫기');
+      await click('수업으로 복귀');
       checks.push('Global tools and assist navigation work without a selected course; tool-only intent preserves Home');
     }
     await click('설정');

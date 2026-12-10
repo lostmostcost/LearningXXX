@@ -79,7 +79,7 @@ def check_git_identity():
     _, name = run(["git", "config", "user.name"])
     _, email = run(["git", "config", "user.email"])
     if not name or not email:
-        return FAIL, "git user.name/user.email not set (claim records Git identity)"
+        return FAIL, "git user.name/user.email not set (commits need a Git identity)"
     return PASS, "configured"
 
 
@@ -87,7 +87,7 @@ def check_git_remote():
     code, out = run(["git", "-C", str(ROOT), "ls-remote", "--heads", "origin", "main"], 60)
     if code != 0:
         return FAIL, f"origin unreachable: {out[:120]}"
-    return PASS, "origin main reachable (claim.py needs push access)"
+    return PASS, "origin main reachable"
 
 
 def check_docker():

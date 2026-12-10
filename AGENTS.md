@@ -1,59 +1,51 @@
-# LearningXXX agent contract
+# YOLO UNIV 개발 방식
 
-This repository is the single source of truth. Since 2026-11-26 the project is no longer run for a competition or as a two-person Notion-managed plan: the AI agent leads development under the owner's direction. The old Notion PM hub (WBS, specs, CRs, QA cards) is archived; do not read it or wait on it. Its links in repository documents are history only.
+2026-12-10 소유자 지시로 WBS·리뷰 파일·REQ/CR 추적·claim 같은 이전 프로젝트 관리 관습을 모두 버렸다. 그 기록은 `docs/archive/`에 이력으로만 남고, 읽거나 갱신하지 않는다. AI 에이전트가 소유자의 방향 아래 개발을 이끈다.
 
-## How the agent works
-1. Read README.md, docs/specs/PRD-001.md, the relevant SPEC, docs/specs/OPS-001.md and docs/specs/QA-001.md. The repository copies are authoritative.
-2. Take the next work from the owner's instructions first; otherwise pick it yourself from known defects, docs/pm/backlog.md, open follow-ups in docs/pm/wbs.json and docs/pm/reviews/, and gaps against PRD-001. Prefer user-visible failures and data-loss risks.
-3. Record each task in docs/pm/wbs.json before or with the change (ID, title, deps, areas, paths, spec, REQ IDs, acceptance, status, branch, scope_note, review_evidence). `url` is optional. Keep status current in the repository.
-4. Decide implementation, scope and design questions yourself with the recommended option and record the reason in the task, the review file or docs/decisions/. No CR or approval round is needed. Ask the owner only for what is genuinely theirs: product direction they have not set, privacy/credential/account matters, irreversible or outward actions not already requested, and changes to the non-negotiable requirements below.
-5. Keep each change focused on its task. Claims (scripts/claim.py) are needed only when another person or agent works in the same repository at the same time; then never delete or overwrite someone else's claim ref.
-6. Shared contracts, root manifests, lockfiles and migrations may change when the task needs them; regenerate generated files (e.g. pnpm-lock.yaml) in the container instead of hand-editing, and run the full checks before merge.
+## 목표
 
-## Non-negotiable requirements
-- Personal macOS app for KHU LMS students; design for any student, not only the owner's own courses or files.
-- Official Claude Code CLI with each person's subscription login. No API-key fallback, shared credential server or token extraction.
-- CR-050 (2026-11-03): new native sessions run the official interactive Claude Code in its normal environment, including general/previously independent conversations. Do not claim they are isolated. Keep the previous G0 isolation proof and fixed flags for legacy structured sessions only.
-- New native sessions have separate starting directories but may use Claude Code global settings, memory, skills and permissions, explicitly approved by the owner in CR-050. Never silently migrate legacy sessions or automatically approve native permission dialogs. Subscription login and no API fallback still apply.
-- A then B. B recording, video originals and automatic transcription are part of full MVP.
-- User-run manual collection on each Mac with no server (CR-001, ADR-002); automatic transcription; manual summarization.
-- khu-ecampus-archive may be read as a reference for KHU LMS access flows (owner decision 2026-11-01, WBS-039); do not invoke it from the app, implement new modules.
-- Never open/read/copy/port/refer to khu-lecture-recorder skill during implementation.
-- Do not commit credentials, recordings, downloaded lectures or private course content.
+경희대학교 학생 **누구나** 내려받아 쓰는 macOS 앱. 학기를 수강하며 PC로 직접 해야 하는 일을 이 앱 위에서 모두 자동화한다. 소유자 한 사람의 과목·폴더·습관이 아니라 처음 쓰는 일반 학생을 기준으로 만든다.
 
-## Mandatory AI self-review after every implementation step
-- For each logical implementation step (function, module, or user flow), complete this loop before moving to the next step: write code → review the actual diff and relevant surrounding code/callers as a reviewer → identify bugs and design flaws → fix them → run appropriate targeted checks → review the resulting changes again. Do not defer all review to the final PR.
-- Review correctness and requirements, API/data contracts and ownership, error/cancel/retry/restart paths, races, session/account boundaries, path/permission/privacy handling, compatibility and recovery. Examine failure cases and interactions, not only the happy path or the code just added. Passing tests do not replace code review.
-- Fix findings. Unresolved correctness, security/privacy, data-loss, isolation or acceptance-blocking defects prevent advancement of the affected step and prevent merge/Done. If a fix needs a decision, make it with the recommended option and record it; ask the owner only for owner-level matters (see How the agent works). Never silently skip a defect.
-- After a fix, run regression tests or other checks appropriate to its risk and re-review the fix. At the final integration/PR stage, review the complete diff against current main and check for interactions missed by the individual steps.
-- Keep brief evidence in the task or PR: stage and reviewed files/commit, findings (location, impact and cause), fixes, actual commands/results, re-review result and remaining risks. If no new findings were found, state the actual review scope and result; do not invent defects or claim the code is bug-free. Track non-blocking follow-ups with the reason they can remain.
-- This is the implementing AI agent's own review and repair obligation; it adds no mandatory peer approval, separate agent, extra human QA card or full-suite run after every small edit. Required final checks still apply. Apply it to the remaining stages of work already in progress.
+## 기록은 두 개뿐
 
-## Mandatory app and CLI co-development
-- Read `docs/specs/SPEC-007.md` and the app/CLI workflow in `docs/DEVELOPMENT.md` before changing app behavior. For new features or user-flow changes, follow this order: define the user's journey → define the CLI verification scenarios → implement the app and necessary CLI support together → run the affected checks. Plan the scenarios first; a complete CLI implementation is not a prerequisite to writing app code.
-- Before implementation, identify the entry point, navigation/selection/confirmation steps, expected result, and relevant error/cancel/retry/restart cases. Specify which steps debug must perform and which navigation steps assist may shorten. Keep the scenarios in the task or an appropriate existing test; do not create a redundant test file for every change.
-- Evaluate CLI impact for every app change. Generic buttons, inputs, labels and layout changes often appear automatically through the shared renderer; verify that behavior instead of making unnecessary CLI edits. New interaction types, screens, workflows or assist shortcuts need their command/validation/scenario/documentation support updated in the same task when affected. Do not leave required CLI support as an unrecorded follow-up.
-- Keep `debug` as the default for development and acceptance checks. It must follow the actual user sequence, including menus, selections and confirmations; never use raw IPC, state injection, hidden/disabled controls or assist shortcuts to claim that a debug scenario passed. Explicit `assist` may shorten supported navigation for app-control use, but must preserve account/permission boundaries and required submission/deletion/file-choice confirmations. Keep flow and shortcut evidence distinct; assist success cannot replace debug verification.
-- Reuse the app's existing actions/services and the same React/CSS renderer. Do not implement a second copy of product behavior or a separate visual mockup for the CLI. Use background PNGs from that renderer when visual verification is relevant. Record fixture/local, debug/assist, commands/results and native or real-service checks that remain unrun; `NATIVE_REQUIRED` is a boundary, not a successful verification.
-- For small wording/color/style-only changes, changing the app first and then checking the relevant existing CLI flow or PNG is sufficient. Run checks appropriate to the actual impact; this policy adds no mandatory new test, full-suite rerun, peer approval or human QA for every edit.
-- Before merge/Done, record the CLI impact, any command/scenario/documentation changes, actual validation and remaining limitations in the task or review. If no CLI change or check is needed (for example, documentation-only work), state the reason. Required app-flow/CLI support defects block completion of the affected feature under the existing self-review rules; record any follow-up in docs/pm/wbs.json.
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — 학기 여정 지도. 학생이 한 학기에 PC로 하는 일마다 지금 앱이 어디까지 해 주는지와 다음 개선을 적는다. 다음 작업은 이 문서의 "다음 작업" 맨 위에서 고른다. 소유자 지시가 있으면 그것이 먼저다.
+- **[CHANGELOG.md](CHANGELOG.md)** — 학생이 체감하는 변화만 날짜별로 적는다. 다음 배포 때 릴리스 노트가 된다.
 
-## Evidence and completion
-- Identify the WBS/REQ IDs, spec section, paths, base commit and acceptance checks.
-- Do not label unrun tests, unimplemented features, human checks or owner decisions as completed.
-- Explain each completed feature to a person: result, flow, execution location, data, automatic/manual boundary, failure recovery and hands-on steps.
-- Verify in the real app or with real engines/services yourself when the change is observable there; record what stayed unverified. The owner's own hands-on testing is optional and never fabricated.
-- Update the relevant docs/specs section in the same change when behavior or requirements change; keep docs/pm/wbs.json and docs/pm/reviews/WBS-NNN.md current.
-- Report actual commands/results, limitations and next steps.
+결정은 PR 본문에 이유와 함께 적는다. 되돌리기 어렵거나 여러 기능에 걸친 결정만 `docs/decisions/`에 짧게 남긴다. 작업 번호는 만들지 않는다.
 
-## Git
-Branch: feat|fix|spike|docs|chore/WBS-NNN-short-name.
-Commit: type(scope): concrete behavior [WBS-NNN].
-PR: REQ IDs, behavior, checks run, feature explanation and known limitations.
-main is protected (required `project-checks`, linear history): push the branch, open a PR, and after self-review and passing CI the agent merges it itself (squash). No peer approval. No force pushes to main.
+## 한 가지 변경을 끝내는 순서
 
-## Checks
+1. **학생의 흐름부터 정한다.** 어느 화면에서 시작해 무엇을 누르고 무엇을 보게 되는지, 실패·취소·재시작 때 어떻게 되는지.
+2. **별도 작업 폴더(git worktree)와 브랜치**에서 만든다. 브랜치 `feat|fix|docs|chore/짧은-이름`, 커밋 `type(scope): 학생이 보는 변화`(한국어 가능).
+3. **만들고, 내 diff를 검토자처럼 다시 읽고, 고친다.** 오류·취소·재시작, 계정 경계, 경로·개인정보, 기존 데이터 호환을 본다. 테스트 통과는 검토를 대신하지 않는다.
+4. **실제로 돌려 본다.** 화면 흐름은 `node apps/desktop/host/scripts/app-control.mjs`(fixture/local, 같은 React 화면을 숨김 창으로)와 PNG로, 실제 LMS·Claude·녹음이 걸린 것은 실제 앱(`test-app.sh`)으로 확인한다. 확인하지 못한 것은 확인하지 못했다고 쓴다.
+5. **PR**: 무엇이 바뀌었나 / 왜 / 확인한 것 / 확인 못 한 것. CI(`project-checks`) 통과 후 에이전트가 직접 squash 머지한다. main 강제 push 금지.
+6. ROADMAP과 CHANGELOG를 같은 PR에서 갱신한다.
+
+새 화면이나 조작 방식이 생기면 `app-control.mjs`가 그것을 다룰 수 있는지 확인하고, 필요하면 같은 PR에서 고친다. 앱 동작을 CLI용으로 따로 복제하지 않는다.
+
+## 소유자에게만 묻는 것
+
+정하지 않은 제품 방향, 개인정보·계정·자격증명, 요청받지 않은 외부 행동(실제 LMS 제출·출석, 배포·릴리스, 유료 서비스 가입), 아래 고정 조건의 변경. 그 밖의 구현·설계는 권장안으로 정하고 진행한다.
+
+## 고정 조건 (바꾸려면 소유자 승인)
+
+- 공식 Claude Code CLI와 학생 각자의 구독 로그인만 쓴다. API 키 대체, 공용 인증 서버, 토큰 추출은 없다.
+- 새 native 대화는 공식 interactive Claude Code의 일반 환경에서 실행한다(전역 설정·기억·스킬·권한 사용). 격리됐다고 주장하지 않는다. native 권한 대화상자를 자동 승인하지 않고, 옛 대화를 몰래 옮기지 않는다.
+- 서버 없이 각 Mac에서 학생이 직접 로그인하고 수집한다. 녹음·영상 원본과 자동 전사는 Mac 안에서 처리한다.
+- 진도 위조·퀴즈 대리 응시·화면 없는 출석 조작은 하지 않는다. 출석은 앱 안 공식 플레이어가 실제로 재생해 기록한다. 실제 LMS에 남는 제출은 학생의 확인 또는 학생이 등록한 규칙으로만 한다.
+- khu-ecampus-archive는 LMS 접근 흐름 참고용으로만 읽고 앱에서 부르지 않는다. khu-lecture-recorder skill은 열거나 참고하지 않는다.
+- 자격증명·녹음·내려받은 강의·비공개 강의 내용은 커밋하지 않는다(저장소는 공개).
+
+## 검사
+
+```sh
 docker compose run --rm tools
-Or: python3 scripts/check.py && python3 -m unittest discover -s tests/tooling -v
-These check planning/tooling only; macOS product functionality is not implemented or validated.
+```
 
+또는 `python3 scripts/check.py && python3 -m unittest discover -s tests/tooling -v && pnpm -r run check`.
+문서 링크·도구·패키지 빌드와 테스트를 본다. 실제 LMS·Claude·마이크·전사 품질은 실제 앱에서 따로 확인한다.
+
+## 참고 자료
+
+동작 설명이 필요하면 `docs/specs/`(PRD·ARCH·SPEC-001~007)와 `docs/decisions/`를 읽는다. 그 안의 WBS·CR·REQ 번호와 Notion 링크는 이력이다. 개발 환경과 앱 조작 CLI 사용법은 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)에 있다.

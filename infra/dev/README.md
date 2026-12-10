@@ -22,15 +22,6 @@ Electron 앱은 host에서 실행되므로 **Mac host에도 같은 Node·pnpm이
 
 `--json PATH`로 증거 파일을 남긴다. auth 결과는 `loggedIn`, `authMethod`, `apiProvider`, `subscriptionType`만 기록하고, 이메일·조직명과 환경변수 값은 남기지 않는다. 모델 요청을 보내지 않으므로 구독 사용량을 쓰지 않는다.
 
-## 선점 재현
-
-`tests/tooling/test_claim.py`가 bare remote와 clone 두 개로 다음을 실제 Git push로 재현한다.
-
-- 같은 작업 동시 선점: 하나만 성공
-- 겹치는 영역: 거절되고 일부 ref도 남지 않음
-- 소유자가 아닌 clone: receipt가 없으면 해제 불가, SHA를 추측해 위조한 receipt는 lease에서 거절
-- 오래된 receipt로 새 소유자의 claim 삭제 불가
-
 CI(`.github/workflows/checks.yml`)는 PR과 main push마다 같은 컨테이너 검사를 실행한다.
 
 ## 개발자별 기록

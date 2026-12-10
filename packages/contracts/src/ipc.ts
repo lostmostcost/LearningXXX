@@ -282,6 +282,13 @@ export const IpcChannels = {
   "materials.change": { request: z.object({ courseId: Id, resourceId: Id, weekId: Id.nullable().optional(), title: z.string().max(300).optional(), remove: z.boolean().optional() }), response: z.object({}) },
   /** WBS-085: class times per course — the student's own, else those found in course.md. */
   "timetable.get": { request: z.object({}), response: TimetableCourses },
+  /**
+   * The semester as a calendar file: deadlines still to do (minus the dashboard's
+   * hidden keys) and weekly class times until the end of term. The student picks
+   * where to save it; the file then opens in their calendar app, which asks
+   * before adding anything.
+   */
+  "calendar.export": { request: z.object({ skip: z.array(z.string().max(600)).max(2000) }), response: z.object({ saved: z.boolean(), deadlines: z.number().int().nonnegative(), classes: z.number().int().nonnegative(), fileName: z.string().max(300).optional() }) },
   /** `meetings: null` drops the student's times and uses course.md again. */
   "timetable.set": { request: z.object({ courseId: Id, meetings: z.array(CourseMeeting).max(20).nullable() }), response: TimetableCourses },
   /** WBS-058: picks a file for a collected LMS assignment and reads the assignment again; nothing is sent. */

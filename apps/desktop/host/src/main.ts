@@ -6,7 +6,8 @@ import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
 import { weekNotes } from "./week-notes.ts";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
@@ -19,6 +20,7 @@ import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
 import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
 import { Notifier, type Alert } from "./notifier.ts";
+import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
 import { createHandlers } from "./handlers.ts";
@@ -99,7 +101,7 @@ const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'),
 const agentNativeChannels = new Set([
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
-  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'submit.choose',
+  'modify.chooseSource', 'modify.apply', 'modify.rollback', 'app.openSettings', 'app.claudeSetup', 'calendar.export', 'submit.choose',
   'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
 ]);
 let closing = false;
@@ -838,6 +840,25 @@ app.whenReady().then(async () => {
     "submit.cancelRule": ({ ruleId }) => submissions.cancel(ruleId),
     // WBS-085: class times.
     "timetable.get": () => timetable.get(),
+    // The semester as an .ics file the student adds to their own calendar app.
+    "calendar.export": async ({ skip }) => {
+      const now = new Date(), hidden = new Set(skip);
+      const courses = await library.courses();
+      const statuses = (await Promise.all(courses.map((c) => learning.status(c.id).catch(() => undefined)))).filter((s): s is NonNullable<typeof s> => !!s);
+      const refs = new Set(statuses.flatMap((s) => s.items.flatMap((i) => (i.sourceRef ? [i.sourceRef] : []))));
+      const manifests = (await Promise.all(courses.map((c) => library.manifest(c.id).catch(() => undefined)))).filter((m): m is NonNullable<typeof m> => !!m);
+      const deadlines = [...deadlinesFrom(statuses, now, hidden), ...manifests.flatMap((m) => assignmentDeadlines(m, refs, now, hidden))];
+      const meetings = (await timetable.get().catch(() => ({ courses: [] }))).courses.map((c) => ({ courseId: c.courseId, meetings: c.meetings }));
+      const classes = meetings.reduce((n, c) => n + c.meetings.length, 0);
+      if (!deadlines.length && !classes) throw Object.assign(new Error("nothing"), { appError: { code: "NOT_FOUND", message: "내보낼 일정이 없습니다. 남은 마감이나 시간표의 수업 시간이 있어야 합니다.", retryable: false } });
+      const picked = await dialog.showSaveDialog({ title: "학기 일정 저장", defaultPath: join(app.getPath("downloads"), "YOLO UNIV 학기 일정.ics"), filters: [{ name: "캘린더", extensions: ["ics"] }] });
+      if (picked.canceled || !picked.filePath) return { saved: false, deadlines: deadlines.length, classes };
+      const file = picked.filePath.toLowerCase().endsWith(".ics") ? picked.filePath : `${picked.filePath}.ics`;
+      await writeFile(file, buildCalendar({ now, courses: courses.map((c) => ({ id: c.id, title: c.title })), deadlines, meetings, termEnd: termEndOf(now) }), { mode: 0o600 });
+      // Opening it hands it to the calendar app, which shows what it will add and asks first.
+      void shell.openPath(file);
+      return { saved: true, deadlines: deadlines.length, classes, fileName: basename(file) };
+    },
     "timetable.set": ({ courseId, meetings }) => timetable.set(courseId, meetings),
     // WBS-083: automatic steps and study notes.
     "automation.status": async () => automation!.status(),

@@ -120,6 +120,7 @@ const CHANNELS = new Set([
   "app.claudeStatus",
   "app.claudeSetup",
   "alerts.skip",
+  "calendar.export",
   "app.setPreferences",
   "automation.status",
   "automation.lectures",

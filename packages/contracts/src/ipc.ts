@@ -68,6 +68,9 @@ export const ClaudeReadiness = z.object({
 export type ClaudeReadiness = z.infer<typeof ClaudeReadiness>;
 export const SttStatus = z.object({ state: z.enum(['missing', 'installing', 'ready', 'failed', 'unsupported']), message: z.string() });
 export type SttStatus = z.infer<typeof SttStatus>;
+export const LoginItem = z.object({ available: z.boolean(), enabled: z.boolean(), needsApproval: z.boolean() });
+export type LoginItem = z.infer<typeof LoginItem>;
+
 /** A saved exam-prep note: the weeks it covers, in course order. */
 export const ExamPack = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/), weekIds: z.array(Id).min(1).max(40), markdown: z.string(), generatedAt: z.string() });
 export type ExamPack = z.infer<typeof ExamPack>;
@@ -130,6 +133,9 @@ export const IpcChannels = {
   "app.claudeStatus": { request: z.object({ refresh: z.boolean().optional() }), response: ClaudeReadiness },
   /** Opens Terminal with the official installer (when missing) and then `claude` to log in; the student finishes there. */
   "app.claudeSetup": { request: z.object({}), response: z.object({}) },
+  /** Opening at Mac login (menu bar only, no window). Only the installed app can register; macOS may ask the student to allow it. */
+  "app.loginItem": { request: z.object({}), response: LoginItem },
+  "app.setLoginItem": { request: z.object({ enabled: z.boolean() }), response: LoginItem },
   /** Alerts: the dashboard's hidden to-do keys (`<courseId>:<item>`), which get no deadline alerts. */
   "alerts.skip": { request: z.object({ keys: z.array(z.string().max(600)).max(2000) }), response: z.object({}) },
   /** Any part may be given; the others stay as they are. */

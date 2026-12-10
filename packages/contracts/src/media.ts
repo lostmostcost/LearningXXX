@@ -279,6 +279,8 @@ export const AutomationSettings = z.object({
   alerts: z.boolean().default(true),
   /** While the app is open, collect again every 2 hours (only with a saved school sign-in, never opening a login window). */
   autoSync: z.boolean().default(true),
+  /** With no window open, stay in the menu bar (no Dock icon) so alerts and collection go on. */
+  menuBar: z.boolean().default(true),
 });
 export type AutomationSettings = z.infer<typeof AutomationSettings>;
 export const DEFAULT_AUTOMATION: AutomationSettings = AutomationSettings.parse({});

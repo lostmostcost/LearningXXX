@@ -30,6 +30,8 @@ export interface LibraryServiceOptions {
   discoverCourses?: (client: CanvasClient) => Promise<string[]>;
   /** Pushed to the renderer: `running` first, then each final run. */
   onProgress?: (run: SyncRun) => void;
+  /** After a whole collection (every course in it) has ended: how many courses, and how many did not finish. */
+  onFinished?: (outcome: { courses: number; failed: number; signIn: boolean }) => void;
   /** Shown when the LMS says the sign-in is missing or expired. */
   openLogin?: () => void;
   /** Signs in with saved details before a run when the session has lapsed (WBS-040). */
@@ -134,7 +136,8 @@ export class LibraryService {
       const accountKey = await this.#resolveAccount(client, options.quiet === true);
       if (targets.length === 0) targets = await this.#allCourses(client);
       const ids = targets.map(() => (this.#o.newId ?? randomUUID)());
-      void this.#collectAll(client, accountKey, targets, ids, options.quiet === true).finally(() => this.#running.delete(marker));
+      void this.#collectAll(client, accountKey, targets, ids, options.quiet === true)
+        .then((outcome) => { this.#running.delete(marker); this.#o.onFinished?.(outcome); }, () => { this.#running.delete(marker); this.#o.onFinished?.({ courses: targets.length, failed: targets.length, signIn: false }); });
       return { syncRunId: ids[0]! };
     } catch (error) {
       this.#running.delete(marker);
@@ -155,8 +158,12 @@ export class LibraryService {
     }
   }
 
-  async #collectAll(client: CanvasClient, accountKey: string, targets: string[], ids: string[], quiet = false): Promise<void> {
+  /** A collection is running now. */
+  get busy(): boolean { return this.#running.size > 0; }
+
+  async #collectAll(client: CanvasClient, accountKey: string, targets: string[], ids: string[], quiet = false): Promise<{ courses: number; failed: number; signIn: boolean }> {
     const collect = this.#o.collect ?? collectCourse;
+    let failed = 0;
     for (const [i, sourceCourseId] of targets.entries()) {
       const id = ids[i]!;
       this.#o.onProgress?.(
@@ -172,14 +179,17 @@ export class LibraryService {
         this.#o.onProgress?.(
           SyncRun.parse({ schemaVersion: 1, id, accountKey, trigger: "manual", scope: "course", startedAt: utc(this.#now()), endedAt: utc(this.#now()), status: "failed", errors: [appError] }),
         );
+        failed++;
         continue;
       }
       this.#o.onProgress?.(result.syncRun);
+      if (result.syncRun.status === "failed") failed++;
       if (result.syncRun.errors.some((e) => e.code === "AUTH_REQUIRED")) {
         if (!quiet) this.#o.openLogin?.();
-        return; // the other courses would fail the same way
+        return { courses: targets.length, failed: targets.length - i + failed - (result.syncRun.status === "failed" ? 1 : 0), signIn: true }; // the other courses would fail the same way
       }
     }
+    return { courses: targets.length, failed, signIn: false };
   }
 
   async status(): Promise<{ lastSucceeded?: SyncRun; current?: SyncRun }> {

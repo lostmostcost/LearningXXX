@@ -175,6 +175,8 @@ describe("producer → consumer round trip", () => {
       "app.openSettings": { pane: "screen" },
       "app.claudeStatus": { refresh: true },
       "app.claudeSetup": {},
+      "app.loginItem": {},
+      "app.setLoginItem": { enabled: true },
       "alerts.skip": { keys: ["c:1"] },
       "calendar.export": { skip: [] },
       "app.setPreferences": { language: "ja" }, "automation.status": {}, "automation.lectures": { courseId: sid, assetIds: [sid] }, "study.list": { courseId: sid }, "study.make": { courseId: sid, weekId: sid, kind: "review" },

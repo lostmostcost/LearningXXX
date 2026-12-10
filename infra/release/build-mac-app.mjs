@@ -55,6 +55,8 @@ try {
   copy('apps/desktop/host/src/preload.cjs');
   copy('apps/desktop/ui/dist');
   copy('assets/branding/yolo-univ-icon.png');
+  copy('assets/branding/yolo-univ-menubarTemplate.png');
+  copy('assets/branding/yolo-univ-menubarTemplate@2x.png');
   copy('packages/learning-artifacts/src');
   copy('services/transcriber/setup.sh');
   copy('services/transcriber/python');

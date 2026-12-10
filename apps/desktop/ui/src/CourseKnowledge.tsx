@@ -16,6 +16,7 @@ type Knowledge = IpcResponse<'course.knowledge'>;
  * student asks, e.g. after new material or recordings.
  */
 export function CourseKnowledge({ courseId, courseTitle, weeks = [], weekId }: { courseId: string; courseTitle: string; weeks?: readonly Week[]; weekId?: string | undefined }) {
+  const [activity, setActivity] = useState<"summary" | "week" | "exam">("summary");
   const [state, setState] = useState<Knowledge>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -35,7 +36,13 @@ export function CourseKnowledge({ courseId, courseTitle, weeks = [], weekId }: {
   };
 
   return <div className="course-knowledge">
-    <div className="viewer-head"><h2>과목 정리 · {courseTitle}</h2></div>
+    <div className="viewer-head"><h2>{courseTitle} 복습·시험</h2></div>
+    <nav className="recording-modes" aria-label="공부할 범위">
+      <button aria-pressed={activity === 'summary'} onClick={() => setActivity('summary')}>과목 요약</button>
+      {weeks.length > 0 && <><button aria-pressed={activity === 'week'} onClick={() => setActivity('week')}>주차별 노트</button>
+      <button aria-pressed={activity === 'exam'} onClick={() => setActivity('exam')}>시험 범위</button></>}
+    </nav>
+    <section hidden={activity !== 'summary'}>
     <Details title="요약에 사용되는 자료"><p>강의계획서·주차 자료·전사로 만든 AI 요약입니다. 과목 채팅에서 참고합니다.</p></Details>
     <div className="knowledge-actions">
       {busy ? <><span role="status">만드는 중… 자료 양에 따라 1~3분 걸립니다.</span><button onClick={() => void invoke('course.cancelKnowledge', { courseId })}>멈추기</button></>
@@ -46,6 +53,7 @@ export function CourseKnowledge({ courseId, courseTitle, weeks = [], weekId }: {
     {state?.meetings.length ? <p className="meta">수업 시간: {state.meetings.map((m) => `${m.day} ${m.start}–${m.end}${m.place ? ` ${m.place}` : ''}`).join(' · ')}</p> : null}
     {state === undefined && !error ? <p className="meta" role="status">불러오는 중…</p> : state?.markdown ? <article className="knowledge-body"><MarkdownAnswer text={state.markdown} /></article>
       : state ? <p className="notice-box">자료를 모아 과목 정리를 만들어 보세요.</p> : null}
-      {weeks.length ? <StudyNotes courseId={courseId} weeks={weeks} weekId={weekId} /> : null}
+    </section>
+    {weeks.length ? <div hidden={activity === "summary"}><StudyNotes exam={activity === "exam"} courseId={courseId} weeks={weeks} weekId={weekId} /></div> : null}
   </div>;
 }

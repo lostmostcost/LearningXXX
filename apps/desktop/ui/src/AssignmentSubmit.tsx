@@ -60,7 +60,8 @@ export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; r
   const label = BEFORE.find(([m]) => m === before)?.[1];
   return <section className="assignment-submit">
     <h3>앱에서 제출</h3>
-    {!plan ? <button disabled={busy} onClick={() => void choose()}>{busy ? '확인하는 중…' : '제출할 파일 고르기'}</button> : null}
+    {!plan && <p className="subtle">파일을 고르면 제출 조건을 확인하고 지금 제출하거나 마감 전으로 예약할 수 있습니다.</p>}
+    {!plan ? <button className="primary-action" disabled={busy} onClick={() => void choose()}>{busy ? '확인하는 중…' : '제출할 파일 고르기'}</button> : null}
     {plan && a ? <div className="submit-plan">
       <p><strong>{a.name}</strong> · 파일 {plan.fileName} ({sizeText(plan.bytes ?? 0)})</p>
       <p className="meta">마감 {a.dueAt ? formatSeoul(a.dueAt) : '없음'}{a.lockAt ? ` · 제출 마감 ${formatSeoul(a.lockAt)}` : ''} · 허용 형식 {a.extensions.length ? a.extensions.join(', ') : '제한 없음'} · 제출 {a.attempt ?? 0}회{a.allowedAttempts ? ` / 최대 ${a.allowedAttempts}회` : ''}{a.files.length ? ` · 지금 제출된 파일: ${a.files.join(', ')}` : ''}</p>

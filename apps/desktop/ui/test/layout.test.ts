@@ -20,6 +20,7 @@ test('global chat and memo toggle independently and recover the main content whe
 });
 
 test("narrow windows show the enabled global tools or the main screen", () => {
+  assert.deepEqual(workspacePanels(700, false, "tasks", { chat: false, memo: false }), ["library", "viewer"]);
   assert.deepEqual(workspacePanels(700, false, "book", { chat: false, memo: false }), ["viewer"]);
   assert.deepEqual(workspacePanels(700, false, "book", { chat: true, memo: false }), ["chat"]);
 });
@@ -43,13 +44,6 @@ test("Shift+F6 cycles backward and wraps", () => {
 
 test("focus on a hidden panel returns to the first visible one", () => {
   assert.equal(nextPanel("chat", workspacePanels(700, false, "book", { chat: false, memo: false })), "viewer");
-});
-
-test("WBS-068: the edge course list closes only once the pointer is past the list and the rail", async () => {
-  const { edgeClosesAt, EDGE_DRAWER_WIDTH, RAIL_WIDTH } = await import("../src/layout.ts");
-  assert.equal(edgeClosesAt(0), false);
-  assert.equal(edgeClosesAt(EDGE_DRAWER_WIDTH + RAIL_WIDTH), false, "on the pushed rail it stays open");
-  assert.equal(edgeClosesAt(EDGE_DRAWER_WIDTH + RAIL_WIDTH + 40), true);
 });
 
 test("WBS-103: the tools column stays between its minimum and what leaves the middle readable", async () => {

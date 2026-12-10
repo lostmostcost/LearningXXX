@@ -9,7 +9,7 @@ export const toggleWorkspaceTool = (tools: WorkspaceTools, tool: keyof Workspace
 export function workspacePanels(width: number, home: boolean, section: WorkspaceSection, tools: WorkspaceTools): Panel[] {
   const side: Panel[] = [...(tools.chat ? ['chat' as const] : []), ...(tools.memo ? ['memo' as const] : [])];
   if (isNarrow(width) && side.length) return side;
-  const main: Panel[] = home ? ['home'] : section === 'media' ? ['media'] : [...(width > 1000 && section !== 'book' ? ['library' as const] : []), 'viewer'];
+  const main: Panel[] = home ? ['home'] : section === 'media' ? ['media'] : [...(section !== 'book' ? ['library' as const] : []), 'viewer'];
   return [...main, ...side];
 }
 
@@ -27,16 +27,6 @@ export function nextPanel(current: Panel | undefined, panels: Panel[], backwards
   const step = backwards ? panels.length - 1 : 1;
   return panels[(index + step) % panels.length] ?? first;
 }
-
-/**
- * WBS-068: the course list that slides in from the screen's left edge pushes
- * the icon rail aside (drawer then rail); it closes once the pointer moves
- * past both, with a little slack.
- */
-export const EDGE_DRAWER_WIDTH = 240;
-export const RAIL_WIDTH = 58;
-export const EDGE_OPEN_DELAY_MS = 120;
-export const edgeClosesAt = (x: number): boolean => x > EDGE_DRAWER_WIDTH + RAIL_WIDTH + 12;
 
 /**
  * WBS-103/111: the global chat/memo column can be dragged

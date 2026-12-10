@@ -3,7 +3,7 @@ import type { Course, IpcResponse, LectureMention, MediaAsset, PreferredLanguage
 import { FIXTURE_MANIFEST, loadFixtureAsset } from "./fixtures.ts";
 import { invoke, onHostPush } from "./host-api.ts";
 import { onAssistNavigation, type AssistNavigation } from './assist-navigation.ts';
-import { EDGE_OPEN_DELAY_MS, edgeClosesAt, isNarrow, nextPanel, readToolsWidth, toggleWorkspaceTool, TOOLS_WIDTH_KEY, workspacePanels } from "./layout.ts";
+import { isNarrow, nextPanel, readToolsWidth, toggleWorkspaceTool, TOOLS_WIDTH_KEY, workspacePanels } from "./layout.ts";
 import type { Panel, WorkspaceSection, WorkspaceTools } from "./layout.ts";
 import { screenContextLabel, screenViewing, type ScreenContext } from './screen-context.ts';
 import { Dashboard, Icon, entriesOf } from "./StudyUI.tsx";
@@ -16,7 +16,8 @@ import { SyllabusInfo } from "./SyllabusInfo.tsx";
 import { MemoPanel } from "./MemoPanel.tsx";
 import { AddMaterials, ManualControls } from "./AddMaterials.tsx";
 import { buildLibrary, type Entry, type Library } from "./library.ts";
-import { LibraryPanel } from "./LibraryPanel.tsx";
+import { isSemesterPage, semesterPages, type SemesterPage } from "./semester.ts";
+import { AssignmentSubmit } from "./AssignmentSubmit.tsx";
 import { Badges, ViewRecordNote, useLearningStatus } from "./LearningBadges.tsx";
 import { canRecordView, canWatch, itemForResource, nextUnwatched } from "./learning.ts";
 import { viewTarget } from "./document.ts";
@@ -71,19 +72,7 @@ export function App() {
   const windowWidth = useWindowWidth();
   const narrow = isNarrow(windowWidth);
   const [home,setHome]=useState(true);
-  const [pinned,setPinned]=useState(false);
-  // WBS-068: the course list also slides in when the pointer rests on the screen's left edge.
-  const [edge,setEdge]=useState(false);
-  const edgeTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
-  useEffect(()=>{
-    if(!edge)return;
-    const move=(event:MouseEvent)=>{if(edgeClosesAt(event.clientX))setEdge(false);};
-    const out=(event:MouseEvent)=>{if(!event.relatedTarget)setEdge(false);};
-    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')setEdge(false);};
-    document.addEventListener('mousemove',move);document.addEventListener('mouseout',out);document.addEventListener('keydown',escape);
-    return()=>{document.removeEventListener('mousemove',move);document.removeEventListener('mouseout',out);document.removeEventListener('keydown',escape);};
-  },[edge]);
-  useEffect(()=>()=>clearTimeout(edgeTimer.current),[]);
+  const [semester, setSemester] = useState<SemesterPage>('home');
   const [section,setSection]=useState<WorkspaceSection>("book");
   const [tools, setTools] = useState<WorkspaceTools>({ chat: false, memo: false });
   const toolsOpen = tools.chat || tools.memo;
@@ -97,7 +86,7 @@ export function App() {
   const [knowledgeOpen,setKnowledgeOpen]=useState(false);
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [tray,setTray]=useState(false);
-  const [trayDismissed, setTrayDismissed] = useState(false);
+
   const courseEpoch=useRef(0);
   const [status, setStatus] = useState(FIXTURE_MODE ? "합성 데이터(fixture) 모드" : "확인 중");
   const [collecting, setCollecting] = useState(false);
@@ -118,8 +107,9 @@ export function App() {
   const snapshotPage = useCallback(() => snapshot.current?.() ?? Promise.resolve(undefined), []);
   // Asked from the LMS the first time the week menu opens for a course (IN_APP only: the fixture has no LMS).
   // Also when the recording tools are open: the recording picker lists the week's lectures (WBS-065).
-  const lectures=useVideoLectures(IN_APP||FIXTURE_MODE?library?.course.id:undefined,tray||(!home&&section==='media'));
+  const lectures=useVideoLectures(IN_APP||FIXTURE_MODE?library?.course.id:undefined,!home&&(section==='media'||section==='book'&&!knowledgeOpen));
   /** The recording or lecture selected in the independent media screen. */
+  const [mediaMode,setMediaMode] = useState<'capture'|'review'>('capture');
   const [mediaAssetId, setMediaAssetId] = useState<string>();
   const { refresh: refreshMedia } = lectures;
   const recordingsChanged = useCallback(() => void refreshMedia(), [refreshMedia]);
@@ -165,7 +155,7 @@ export function App() {
   const sectionEntry = section === 'book' || section === 'tasks' && selected?.resource.kind === 'assignment' || section === 'notice' && selected?.resource.kind === 'notice' ? selected : undefined;
   const visibleEntry = home ? undefined : sectionEntry;
   const showingResource = section !== 'book' || !explanationOpen && !knowledgeOpen && !playing;
-  const assignmentScope = IN_APP && !FIXTURE_MODE && !!visibleEntry && showingResource && library && visibleEntry.resource.kind === 'assignment' && selectedItem?.kind !== 'quiz' ? { courseId: library.course.id, assignmentId: visibleEntry.resource.id } : undefined;
+  const assignmentScope = (IN_APP || FIXTURE_MODE) && !!visibleEntry && showingResource && library && visibleEntry.resource.kind === 'assignment' && selectedItem?.kind !== 'quiz' ? { courseId: library.course.id, assignmentId: visibleEntry.resource.id } : undefined;
   const assignment = useAssignment(assignmentScope);
   useEffect(() => { if (!library?.weeks[weekIndex]) setExplanationOpen(false); }, [library?.course.id, weekIndex]);
   // WBS-056: an LMS PDF whose page is actually drawn in the viewer is a view the LMS records
@@ -214,8 +204,8 @@ export function App() {
       : section === 'book' && playing ? { title: playing.title } : visibleEntry ? { title: visibleEntry.resource.title,
         ...(shownPdf && shownPage ? { page: shownPage.page } : {}) } : undefined;
     const week = (visibleEntry?.resource.weekId ? library?.weeks.find(w => w.week.id === visibleEntry.resource.weekId) : library?.weeks[weekIndex])?.week.label;
-    return { section: home ? 'home' : section, courseId: library?.course.id, courseTitle: library?.course.title, week, resource };
-  }, [home, section, library, visibleEntry, weekIndex, knowledgeOpen, explanationOpen, playing, shownPdf, shownPage]);
+    return { section: home ? semester : knowledgeOpen && section === 'book' ? 'review' : section, courseId: library?.course.id, courseTitle: library?.course.title, week, resource };
+  }, [home, semester, section, library, visibleEntry, weekIndex, knowledgeOpen, explanationOpen, playing, shownPdf, shownPage]);
   const viewing = useMemo(() => screenViewing(screenContext), [screenContext]);
   // WBS-088: after the library is read again (e.g. a file moved week), keep showing the same material.
   useEffect(() => {
@@ -239,7 +229,7 @@ export function App() {
   /** WBS-102: the top bar's 녹음 중 and the panel's note open the recording course's recording tab. */
   const openRecordingCourse = () => {
     const courseId = recordingSession.snapshot.active?.courseId;
-    setHome(false); setSection("media");
+    setHome(false); setMediaMode("capture"); setSection("media");
     if (courseId) void chooseCourse(courseId);
   };
   const chooseCourse = useCallback(async (courseId: string) => {
@@ -279,15 +269,16 @@ export function App() {
   }, []);
   // Getting started: settings brings the card back; it lives on the dashboard.
   useEffect(() => {
-    const show = () => setHome(true);
+    const show = () => { setSemester('home'); setHome(true); };
     window.addEventListener(REOPEN_EVENT, show);
     return () => window.removeEventListener(REOPEN_EVENT, show);
   }, []);
   // Alerts: a clicked macOS alert opens its course at the right place (or the dashboard).
   useEffect(() => onHostPush((push) => {
     if (push.kind !== "app.openCourse") return;
-    if (!push.courseId) { setHome(true); return; }
+    if (!push.courseId) { setSemester('home'); setHome(true); return; }
     const id = push.courseId, to = push.section ?? "book";
+    if (to === 'media') setMediaMode('capture');
     setExplanationOpen(false); setPlaying(undefined); setKnowledgeOpen(false); setHome(false); setSection(to);
     void chooseCourse(id);
   }), [chooseCourse]);
@@ -371,11 +362,16 @@ export function App() {
         {children}
       </section>
     );
-  const openExplanation = () => { if (!library?.weeks[weekIndex]) return; setHome(false); setSection('book'); setExplanationOpen(true); setKnowledgeOpen(false); setPlaying(undefined); setTray(false); setTrayDismissed(true); };
-  const navigateSection = (id: string) => {
-    if (id === 'home' && home) document.querySelector('.dashboard')?.scrollTo({ top: 0 });
-    setHome(id === 'home'); setExplanationOpen(false);
-    if (id !== 'home') setSection(id === 'mic' ? 'media' : id as WorkspaceSection);
+  const openExplanation = () => { if (!library?.weeks[weekIndex]) return; setHome(false); setSection('book'); setExplanationOpen(true); setKnowledgeOpen(false); setPlaying(undefined); setTray(false);  };
+  const navigateSection = (id: SemesterPage | WorkspaceSection | "review") => {
+    setHome(isSemesterPage(id));
+    if (narrow) setTools({ chat: false, memo: false });
+    setTray(false);
+    if (isSemesterPage(id)) { setSemester(id); return; }
+    setExplanationOpen(false);
+    setKnowledgeOpen(id === 'review');
+    if (id === 'review') setPlaying(undefined);
+    setSection(id === 'review' ? 'book' : id);
   };
   const assistHandler = useRef<(request: AssistNavigation) => Promise<unknown>>(undefined);
   assistHandler.current = async request => {
@@ -388,48 +384,44 @@ export function App() {
     if (!request.courseId && !request.resourceId) {
       if (request.section) navigateSection(request.section);
       if (request.tab === 'chat' || request.tab === 'memo') openTool(request.tab);
-      if (request.tab === 'recording' || request.tab === 'transcripts') navigateSection('media');
-      return { destination: request.section ?? (request.tab === 'recording' || request.tab === 'transcripts' ? 'media' : home ? 'home' : section), ...(request.tab ? { tab: request.tab } : {}) };
+      if (request.tab === 'recording' || request.tab === 'transcripts') { navigateSection('media'); setMediaMode(request.tab === 'recording' ? 'capture' : 'review'); }
+      return { destination: request.section ?? (request.tab === 'recording' || request.tab === 'transcripts' ? 'media' : home ? semester : section), ...(request.tab ? { tab: request.tab } : {}) };
     }
     if (request.courseId && !courses.some(c => c.id === request.courseId)) throw new Error('UNKNOWN_COURSE');
     const next = request.courseId ? await chooseCourse(request.courseId) : libraryRef.current;
     if (!next || request.courseId && (courseRef.current !== request.courseId || next.course.id !== request.courseId)) throw new Error('COURSE_UNAVAILABLE');
     const entry = request.resourceId ? entriesOf(next).find(e => e.resource.id === request.resourceId) : undefined;
     if (request.resourceId && !entry) throw new Error('RESOURCE_UNAVAILABLE');
-    navigateSection(request.section ?? 'book'); setEdge(false); setTray(false); setTrayDismissed(true);
+    navigateSection(request.section ?? 'book');
     if (entry) selectEntry(entry, next);
     if (request.tab === 'chat' || request.tab === 'memo') openTool(request.tab);
-    if (request.tab === 'recording' || request.tab === 'transcripts') setSection('media');
+    if (request.tab === 'recording' || request.tab === 'transcripts') { setMediaMode(request.tab === 'recording' ? 'capture' : 'review'); setSection('media'); }
     return { courseId: next.course.id, ...(entry ? { resourceId: entry.resource.id } : {}), ...(request.tab ? { tab: request.tab } : {}) };
   };
   useEffect(() => onAssistNavigation(request => assistHandler.current!(request)), []);
-  const materialViewer = <Viewer entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} translator={translator} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
+  const materialViewer = <Viewer separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} translator={translator} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
     empty={library ? <WeekTasks library={library} status={learning.status} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} onSelect={selectEntry} onOpenQuiz={(item) => void openQuiz(item)} /> : undefined} />;
 
   return (
-    <div className={`${narrow ? "app narrow" : "app"} study-app ${home?'at-home':''} ${pinned?'sidebar-pinned':''} ${edge&&!pinned?'sidebar-edge':''}`}>
-      {/* WBS-104: the course list opens from a half-round tab in the middle of the left edge (the rail no longer has a course button). */}
-      {pinned||edge?null:<button className="edge-tab" title="과목 선택" aria-label="과목 선택 열기" aria-expanded={false} onClick={()=>{clearTimeout(edgeTimer.current);setEdge(true);setTimeout(()=>document.querySelector<HTMLButtonElement>('.course-drawer .entry')?.focus({preventScroll:true}),200);}}><Icon name="chevron"/></button>}
-      {pinned?null:<div className="edge-zone" aria-hidden="true" onMouseEnter={()=>{clearTimeout(edgeTimer.current);edgeTimer.current=setTimeout(()=>setEdge(true),EDGE_OPEN_DELAY_MS);}} onMouseLeave={()=>{if(!edge)clearTimeout(edgeTimer.current);}}/>}
-      <nav className="icon-rail" aria-label="목적별 탐색">{[['home','대시보드'],['book','강의 자료'],['info','강의 정보'],['tasks','과제'],['notice','공지'],['media','녹음·전사']].map(([id,label])=><button key={id} title={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-label={id==='media'&&recState!=='idle'?`${label} · ${recState==='paused'?'일시정지 중':'녹음 중'}`:label} aria-pressed={id==='home'?home:id==='media'?!home&&section==='media':!home&&section===id} onClick={()=>navigateSection(id!)}><Icon name={id==='media'?'mic':id!}/><small>{label}</small>{id==='media'?recLight:null}</button>)}</nav>
-      <aside className="course-drawer" aria-label="과목 선택"><div className="drawer-heading"><strong>내 과목</strong><button title="과목 목록 고정" aria-label="과목 목록 고정" aria-pressed={pinned} onClick={()=>{setPinned(x=>!x);setEdge(false);}}><Icon name="pin"/></button></div>{courses.map(c=><button className="entry" aria-pressed={library?.course.id===c.id} key={c.id} onClick={()=>{void chooseCourse(c.id);setHome(false);setEdge(false);}}><Icon name="book"/>{c.title}</button>)}</aside>
+    <div className={`app study-app semester-app ${narrow ? 'narrow' : ''} ${home ? 'at-home' : ''}`}>
+      <nav className="semester-nav" aria-label="학기 탐색">
+        <img className="semester-brand" src={brandLogo} alt="YOLO UNIV" />
+        {semesterPages.map(page => <button key={page.id} aria-current={(home ? semester === page.id : page.id === 'courses') ? 'page' : undefined} onClick={() => navigateSection(page.id)}>
+          <Icon name={page.icon}/><span>{page.title}</span>
+        </button>)}
+        {home && library && <button className="resume-course" onClick={() => { setHome(false); if (narrow) setTools({chat:false,memo:false}); }}>
+          <Icon name="book"/><span>수업으로 복귀</span>
+        </button>}
+      </nav>
       <header className="topbar">
-        <strong className="wordmark"><button type="button" className="brand-home" title="홈으로" aria-label="YOLO UNIV 홈으로" onClick={()=>{setHome(true);setEdge(false);}}><img className="brand-logo" src={brandLogo} alt=""/></button>{/* Owner 2026-11-09: until the next release, the full development label stays beside the logo (WBS-098 had cut it to "개발"). */}
-          {devLabel ? <small className="build-tag" title={buildDetail(build)}>{devLabel}</small> : null}</strong>
+        <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : library?.course.title ?? '과목'}</strong>
+        {devLabel && <small className="build-tag" title={buildDetail(build)}>{devLabel}</small>}
         {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{courses.find(c => c.id === recordingSession.snapshot.active?.courseId)?.title} {recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}
         <span role="status">수집: {status}</span>
         {library ? collectButton : null}
         {IN_APP || FIXTURE_MODE ? <JobQueue /> : null}
         {IN_APP && !FIXTURE_MODE ? <ThemeToggle /> : null}
         {IN_APP && !FIXTURE_MODE ? <SignInSettings /> : null}
-        {courses.length > 1 && library ? (
-          <label className="course-picker">과목{" "}
-            <select value={library.course.id} onChange={(e) => void chooseCourse(e.target.value)}>
-              {courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-            </select>
-          </label>
-        ) : null}
-        <span>{library ? library.course.title : "과목 없음"} · {activeSessionId ? "세션 선택됨" : "세션 없음"}</span>
         <div className="global-tool-toggles" role="group" aria-label="우측 패널">
           <button id="toggle-chat" type="button" aria-label={tools.chat ? '채팅 닫기' : '채팅 열기'} aria-pressed={tools.chat} aria-controls="global-chat" title="채팅" onClick={() => toggleTool('chat')}><Icon name="chat"/><span>채팅</span></button>
           <button id="toggle-memo" type="button" aria-label={tools.memo ? '메모 닫기' : '메모 열기'} aria-pressed={tools.memo} aria-controls="global-memo" title="메모" onClick={() => toggleTool('memo')}><Icon name="edit"/><span>메모</span></button>
@@ -437,18 +429,25 @@ export function App() {
       </header>
       <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
-      <section className="home-view" aria-label="대시보드" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
-      {home?<Dashboard fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
+      <section className="home-view" aria-label="학기 작업공간" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
+      {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
         if (!next || courseRef.current !== id || !entry) return;
         selectEntry(entry, next);
         if (entry.resource.kind === 'assignment') setSection('tasks');
         if (entry.resource.kind === 'notice') setSection('notice');
       });}}/>:null}
       </section>
-      <main className={`panels mode-${section}`} hidden={home || section === 'media'}>
-        <div className={`week-tray ${tray?'is-open':''} ${trayDismissed?'is-dismissed':''}`} onMouseLeave={() => setTray(false)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTray(false); }}>
-          <button className="week-handle" onMouseEnter={() => { setTrayDismissed(false); setTray(true); }} onFocus={() => { setTrayDismissed(false); setTray(true); }} aria-expanded={tray} onClick={()=>{setTrayDismissed(false);setTray(true);}} onKeyDown={(event)=>{if(event.key==="Escape"){setTray(false);setTrayDismissed(true);event.currentTarget.blur();}}}>{library?.weeks[weekIndex]?.week.label??'학습 자료'} <span>⌄</span></button>
-          <div className="week-drop"><div className="week-tabs">{library?.weeks.map((w,i)=><button key={w.week.id} aria-pressed={i===weekIndex} onClick={()=>setWeekIndex(i)}>{w.week.label}</button>)}</div><button aria-pressed={weekIndex===-1} onClick={()=>setWeekIndex(-1)}>기타 자료</button><button className="knowledge-entry" aria-pressed={knowledgeOpen} onClick={(event)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(true);setTray(false);setTrayDismissed(true);event.currentTarget.blur();}}><Icon name="file"/>과목 요약·시험 대비</button>{IN_APP&&!FIXTURE_MODE&&library?.weeks[weekIndex]?<button onClick={openExplanation}>이 주차 설명 영상 만들기</button>:null}<div className="week-files">{(weekIndex===-1?library?.other:library?.weeks[weekIndex]?.entries)?.map(e=><button key={e.resource.id} aria-pressed={selected?.resource.id===e.resource.id} onClick={(event)=>{selectEntry(e);setTray(false);setTrayDismissed(true);event.currentTarget.blur();}}><Icon name={e.resource.kind==='assignment'?'tasks':'book'}/>{e.resource.title}<Badges item={itemForResource(learning.status,e.resource)}/></button>)}
+      {!home && <nav className="course-activities" aria-label="과목 활동">
+        {([['book','강의 자료'], ['media','녹음·전사'], ['tasks','과제'], ['notice','공지'], ['review','복습·시험'], ['info','강의 정보']] as const).map(([id,label]) => <button key={id} aria-pressed={knowledgeOpen && section === 'book' ? id === 'review' : section === id} onClick={() => navigateSection(id)}>{label}</button>)}
+      </nav>}
+      <main className={`panels mode-${section} ${knowledgeOpen && section === 'book' ? 'show-review' : ''}`} hidden={home || section === 'media'}>
+        {section === 'book' && !knowledgeOpen && library && <div className="week-browser" aria-label="주차 자료 목록">
+          <label>학습 주차 <select aria-label="학습 주차" value={weekIndex} onChange={event => {
+            setWeekIndex(Number(event.target.value)); setSelected(undefined); setPlaying(undefined); setExplanationOpen(false); setTray(true);
+          }}>{library.weeks.map((w,i) => <option key={w.week.id} value={i}>{w.week.label}</option>)}<option value={-1}>기타 자료</option></select></label>
+          <button className="week-list-toggle" aria-expanded={tray} onClick={() => setTray(!tray)}>자료 목록</button>
+          <div className={`week-items ${tray ? 'expanded' : ''}`}>
+          {(weekIndex === -1 ? library.other : library.weeks[weekIndex]?.entries)?.map(e => <button className="resource-row" key={e.resource.id} aria-pressed={selected?.resource.id === e.resource.id} onClick={() => { selectEntry(e); setTray(false); }}><Icon name={e.resource.kind === 'assignment' ? 'tasks' : 'file'}/>{e.resource.title}<Badges item={itemForResource(learning.status,e.resource)}/></button>)}
             {(()=>{
               // Only collected study materials and online lectures belong here.
               // Saved recordings and transcripts are browsed in the media screen.
@@ -458,27 +457,30 @@ export function App() {
               const empty=week&&!library?.weeks[weekIndex]?.entries.length&&!videos.length;
               return <>
                 {empty?<p className="meta week-empty">이 주차에는 아직 자료가 없습니다.</p>:null}
-                {videos.map(row=>{const lmsItem=learning.status?.items.find(i=>i.sourceRef===`commons:${row.sourceId}`);return <div className="lecture-group" key={row.sourceId}><VideoFile row={row} lms={<Badges item={lmsItem}/>} playing={playing?.id!==undefined&&playing.id===row.asset?.id} onDownload={(id)=>void lectures.download(id)} onPlay={(asset)=>{setExplanationOpen(false);setSelected(undefined);setHome(false);setSection('book');setKnowledgeOpen(false);setPlaying(asset);setTray(false);setTrayDismissed(true);}} />
+                {videos.map(row=>{const lmsItem=learning.status?.items.find(i=>i.sourceRef===`commons:${row.sourceId}`);return <div className="lecture-group" key={row.sourceId}><VideoFile row={row} lms={<Badges item={lmsItem}/>} playing={playing?.id!==undefined&&playing.id===row.asset?.id} onDownload={(id)=>void lectures.download(id)} onPlay={(asset)=>{setExplanationOpen(false);setSelected(undefined);setHome(false);setSection('book');setKnowledgeOpen(false);setPlaying(asset);setTray(false);}} />
                   {canWatch(lmsItem)?<button className="watch-lms" title="LMS 공식 플레이어로 시청(출석 반영)" onClick={()=>void watch(lmsItem.moduleItemId)}><Icon name="play"/>LMS에서 시청</button>:null}
                 </div>;})}
               </>;
-            })()}</div>
+            })()}
           {upNext?<p className="up-next">다음 미시청 강의: {upNext.weekLabel?`${upNext.weekLabel} · `:''}{upNext.title}{upNext.dueAt?` · 출석 마감 ${new Date(upNext.dueAt).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:''} <button className="link-button" onClick={()=>void watch(upNext.moduleItemId)}>LMS에서 시청</button></p>:null}
           {watchNotice?<p className="meta" role="status">{watchNotice}</p>:null}
           {lectures.loading?<p className="meta">동영상 강의 목록을 학교 서버에서 확인하는 중…</p>:null}
-          {lectures.notice?<p className="meta" role="status">동영상 강의: {lectures.notice} <button className="link-button" onClick={()=>void lectures.reload()}>다시 확인</button></p>:null}</div>
-        </div>
+          {lectures.notice?<p className="meta" role="status">동영상 강의: {lectures.notice} <button className="link-button" onClick={()=>void lectures.reload()}>다시 확인</button></p>:null}
+          {IN_APP && !FIXTURE_MODE && <details className="add-materials-box"><summary>내 자료 추가</summary><AddMaterials key={library.course.id} courseId={library.course.id} weeks={weekList} weekId={library.weeks[weekIndex]?.week.id} onDone={() => void refresh()}/></details>}
+          {IN_APP && !FIXTURE_MODE && library.weeks[weekIndex] && <button onClick={openExplanation}>이 주차 설명 영상 만들기</button>}
+          </div>
+        </div>}
         {panel("library", "과목과 자료", library ? (
           <>
-            {section==='book'?<>{IN_APP&&!FIXTURE_MODE&&library.weeks[weekIndex]?<button className="entry" aria-pressed={explanationOpen} onClick={openExplanation}><Icon name="play"/>이번 주 설명 영상</button>:null}{IN_APP&&!FIXTURE_MODE?<details className="add-materials-box"><summary>+ 내 자료 추가</summary><AddMaterials key={library.course.id} courseId={library.course.id} weeks={weekList} weekId={weekIndex>=0?library.weeks[weekIndex]?.week.id:undefined} onDone={()=>void refresh()}/></details>:null}<LibraryPanel library={library} selectedId={selected?.resource.id} onSelect={selectEntry} now={now} status={learning.status} /></>:section==='info'?<><h2>강의 정보</h2>
+            {section==='info'?<><h2>강의 정보</h2>
               {/* WBS-107: jumps within the syllabus shown in the middle. */}
               <nav className="syllabus-jumps" aria-label="강의 정보 바로가기">{[['syllabus-facts','교수·수업 정보'],['syllabus-grading','평가 비율'],['syllabus-weeks','주차별 계획'],['syllabus-books','교재'],['syllabus-all','전체 내용']].map(([id,label])=><button key={id} className="entry" onClick={()=>{const el=document.getElementById(id!);if(el instanceof HTMLDetailsElement)el.open=true;el?.scrollIntoView({behavior:'smooth',block:'start'});}}>{label}</button>)}</nav>
-              <p className="meta">학교 강의계획서를 앱이 직접 받아 정리했습니다. 내용이 바뀌었으면 다시 받기를 누르세요.</p></>:section!=='media'?<><h2>{section==='tasks'?'과제':'공지'}</h2>{section==='tasks'
+              <p className="meta">학교 강의계획서를 앱이 직접 받아 정리했습니다. 내용이 바뀌었으면 다시 받기를 누르세요.</p></>:section==='tasks'||section==='notice'?<><h2>{section==='tasks'?'과제':'공지'}</h2>{section==='tasks'
                 // WBS-075: by week, closed by default; to-do and submitted apart.
                 ?<TaskSidebar library={library} status={learning.status} currentWeekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} selectedId={selected?.resource.id} onSelect={selectEntry} onOpenQuiz={(item)=>void openQuiz(item)}/>
                 :entriesOf(library).filter(e=>e.resource.kind==='notice').map(e=><button className="entry" key={e.resource.id} onClick={()=>selectEntry(e)}>{e.resource.title}</button>)}
               {section==='tasks'?<MentionList mentions={mentions.filter(m=>m.courseId===library.course.id)} sourceTitle={(id)=>lectures.media?.assets.find(a=>a.id===id)?.title??'녹음'}
-                onOpen={(m)=>{setMediaAssetId(m.assetId);setSection('media');}}
+                onOpen={(m)=>{setMediaMode('review');setMediaAssetId(m.assetId);setSection('media');}}
                 onRemove={(m)=>void invoke("media.removeMention",{courseId:m.courseId,mentionId:m.id}).then((r)=>{if(r.ok)setMentions(x=>x.filter(y=>y.id!==m.id));})}/>:null}
               {section==='tasks'&&watchNotice?<p className="meta" role="status">{watchNotice}</p>:null}</>:null}
           </>
@@ -493,12 +495,12 @@ export function App() {
         {panel("viewer", "자료 뷰어", (
           section === 'info' && library ? <SyllabusInfo key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weekLabel={weekIndex >= 0 ? library.weeks[weekIndex]?.week.label : undefined}
             onOpenFile={(resourceId) => { const entry = entriesOf(library).find((e) => e.resource.id === resourceId); if (entry) selectEntry(entry); }} />
-          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : assignmentScope ? <AssignmentPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} workspace={assignment} instructions={materialViewer} presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />} /> : materialViewer
+          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : assignmentScope ? <AssignmentPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} workspace={assignment} instructions={materialViewer} submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit courseId={assignmentScope.courseId} resourceId={assignmentScope.assignmentId}/>} presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />} /> : materialViewer
         ))}
       </main>
         {panel('media', '녹음·전사', <>
-          <header className="media-page-heading"><div><h1>녹음·전사</h1><p>{library?.course.title ?? '과목을 선택하세요'} · 녹음과 전사 내용을 한곳에서 확인합니다.</p></div></header>
-          {(IN_APP || FIXTURE_MODE) && library ? <RecordingPanel key={library.course.id} courseId={library.course.id} view="combined" onOpenCourse={() => openRecordingCourse()}
+          <header className="media-page-heading"><div><h1>녹음·전사</h1></div></header>
+          {(IN_APP || FIXTURE_MODE) && library ? <RecordingPanel key={library.course.id} courseId={library.course.id} mode={mediaMode} onMode={setMediaMode} view="combined" onOpenCourse={() => openRecordingCourse()}
             weeks={weekList} lectures={lectures.rows} status={learning.status} selectedAssetId={mediaAssetId} onSelectAsset={setMediaAssetId} onChanged={recordingsChanged} /> : <p className="empty-tool">과목을 선택한 뒤 녹음·전사를 확인하세요.</p>}
         </>)}
       </div>

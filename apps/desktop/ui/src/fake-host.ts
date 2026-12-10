@@ -96,7 +96,15 @@ export function installFakeHost(courseTitle: string): void {
   const engineStatus = () => ({ state: fixtureEngine, message: fixtureEngine === 'installing' ? '음성 모델 준비 중 · 합성 예시' : fixtureEngine === 'ready' ? '이 Mac에서 자동 전사할 준비가 됐습니다.' : '전사 엔진 또는 음성 모델 준비가 필요합니다.' });
   const fixtureMemos = new Map<string, { text: string; updatedAt: string | null; canUndo: boolean }>();
   const memoKey = (p: Record<string, unknown>) => `${String(p.courseId)}/${String(p.weekId ?? '')}`;
+  const assignmentState = (p: Record<string, unknown>) => {
+    const entry = FIXTURE_MANIFEST.items.find(e => e.resource.id === p.assignmentId);
+    if (!entry?.assignment) return fail('NOT_FOUND', '합성 과제를 찾을 수 없습니다.');
+    return ok({ sessionId: entry.resource.id, title: entry.resource.title, phase: 'idle', error: '', sourceToken: 'a'.repeat(64),
+      sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
+  };
   const handlers: Partial<Record<IpcChannel, (p: Record<string, unknown>) => Promise<unknown>>> = {
+    'assignment.open': assignmentState,
+    'assignment.state': assignmentState,
     'memo.get': p => ok(fixtureMemos.get(memoKey(p)) ?? { text: '', updatedAt: null, canUndo: false }),
     'memo.save': p => {
       const key = memoKey(p), previous = fixtureMemos.get(key);

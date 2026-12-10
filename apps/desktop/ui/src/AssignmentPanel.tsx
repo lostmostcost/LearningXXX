@@ -54,9 +54,9 @@ export function useAssignment(scope: Scope | undefined) {
     cancel: async () => { if (scope) { try { const r = await invoke('assignment.cancel', scope); if (!r.ok && current.current === key) setFailure({ key, text: r.error.message }); } catch { if (current.current === key) setFailure({ key, text: '취소 요청을 전달하지 못했습니다.' }); } } } };
 }
 
-export function AssignmentPanel({ workspace, instructions, presentation }: { workspace: ReturnType<typeof useAssignment>; instructions: ReactNode; presentation?: ReactNode }) {
+export function AssignmentPanel({ workspace, instructions, submission, presentation }: { workspace: ReturnType<typeof useAssignment>; instructions: ReactNode; submission: ReactNode; presentation?: ReactNode }) {
   const { state, error, opening, pending, action, refresh, cancel } = workspace;
-  const [tab, setTab] = useState<'instructions' | 'draft'>('instructions');
+  const [tab, setTab] = useState<'instructions' | 'draft' | 'submit'>('instructions');
   const [included, setIncluded] = useState<string[] | undefined>();
   const [search, setSearch] = useState('');
   const [selectedVersion, setSelectedVersion] = useState('');
@@ -93,8 +93,11 @@ export function AssignmentPanel({ workspace, instructions, presentation }: { wor
   return <section className="assignment-workspace" aria-label="과제 작업공간">
     <div className="assignment-tabs" role="tablist" aria-label="과제 화면">
       <button role="tab" aria-selected={tab === 'instructions'} onClick={() => setTab('instructions')}>과제 안내</button>
-      <button role="tab" aria-selected={tab === 'draft'} onClick={() => setTab('draft')}>초안 미리보기</button>
+      <button role="tab" aria-selected={tab === 'draft'} onClick={() => setTab('draft')}>작성·미리보기</button>
+      {submission && <button role="tab" aria-selected={tab === 'submit'} onClick={() => setTab('submit')}>제출·예약</button>}
     </div>
+    {tab !== 'instructions' && state?.title && <h2>{state.title}</h2>}
+    <div hidden={tab !== 'submit'} role="tabpanel">{submission}</div>
     <div hidden={tab !== 'instructions'} className="assignment-instructions" role="tabpanel">{instructions}<button className="primary-action assignment-next" onClick={() => setTab('draft')}>초안 준비하기 <span aria-hidden="true">→</span></button></div>
     <div hidden={tab !== 'draft'} className="assignment-draft" role="tabpanel">
       <div className="assignment-tools">
@@ -104,7 +107,7 @@ export function AssignmentPanel({ workspace, instructions, presentation }: { wor
         <div className="assignment-actions assignment-main-actions">
           {version ? <button className="primary-action" disabled={locked} onClick={pdf}>{version.pdf ? '저장한 초안 PDF 열기' : '검토한 초안 PDF로 저장'}</button>
             : <button className="primary-action" disabled={locked || !characters} onClick={requestDraft}>{characters > 500_000 ? '자료 범위 확인' : '초안 만들기'}</button>}
-          {version?.pdf && <button onClick={() => setTab('instructions')}>안내와 제출로 이동</button>}
+          {version?.pdf && <button onClick={() => setTab('submit')}>제출할 파일 검토</button>}
           {presentation ? <button disabled={locked} onClick={() => setPresentationOpen(true)}>발표 초안 · PPTX/PDF</button> : null}
           {working ? <button onClick={() => void cancel()}>작업 취소</button> : null}
           <Details title="더보기" className="assignment-more">

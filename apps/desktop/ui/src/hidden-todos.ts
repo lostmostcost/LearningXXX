@@ -7,7 +7,8 @@ import type { LearningItem } from "@learningxxx/contracts";
  * 할 일; the LMS is never told anything, and every item can be put back.
  */
 
-const EVENT = "learningxxx:hidden-todos";
+export const HIDDEN_EVENT = "learningxxx:hidden-todos";
+const EVENT = HIDDEN_EVENT;
 const storageKey = (accountKey: string) => `learningxxx.hiddenTodos:${accountKey}`;
 
 /** An LMS item of a course. */

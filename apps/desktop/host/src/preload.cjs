@@ -119,6 +119,7 @@ const CHANNELS = new Set([
   "app.openSettings",
   "app.claudeStatus",
   "app.claudeSetup",
+  "alerts.skip",
   "app.setPreferences",
   "automation.status",
   "automation.lectures",

@@ -84,7 +84,7 @@ export class LibraryService {
    * student number, name or e-mail (contracts AccountKey). Kept on disk so the
    * library opens offline.
    */
-  async #resolveAccount(client: CanvasClient): Promise<string> {
+  async #resolveAccount(client: CanvasClient, quiet = false): Promise<string> {
     let me: unknown;
     try {
       me = await client.getObject("/api/v1/users/self");
@@ -94,7 +94,8 @@ export class LibraryService {
         error instanceof CollectionError &&
         (error.appError.code === "AUTH_REQUIRED" || (error.appError.code === "SOURCE_CHANGED" && error.appError.detail?.httpStatus === 404));
       if (!signedOut) throw error;
-      this.#o.openLogin?.();
+      // A background run (quiet) never pops up a login window.
+      if (!quiet) this.#o.openLogin?.();
       // The school cookie lasts only while the app runs, so each launch may need a new sign-in.
       fail("AUTH_REQUIRED", "학교 로그인이 필요합니다. 열린 로그인 창에서 로그인한 뒤 수집 실행을 다시 누르세요. 설정(사람 아이콘)의 학교 로그인에 저장해 두면 다음부터 자동으로 로그인합니다.");
     }
@@ -113,7 +114,7 @@ export class LibraryService {
    * Starts a collection and returns at once with the first run id; progress
    * arrives through `onProgress`. One collection at a time from this app.
    */
-  async run(request: IpcRequest<"collection.run">): Promise<{ syncRunId: string }> {
+  async run(request: IpcRequest<"collection.run">, options: { quiet?: boolean } = {}): Promise<{ syncRunId: string }> {
     if (this.#running.size > 0) fail("RUN_ALREADY_ACTIVE", "수집이 이미 진행 중입니다. 끝난 뒤 다시 실행하세요.");
     let targets: string[];
     if (request.scope === "course") {
@@ -130,10 +131,10 @@ export class LibraryService {
       await this.#o.ensureSignedIn?.();
       const client = this.#o.client();
       // CollectionError carries `appError`, which the router passes to the renderer as is.
-      const accountKey = await this.#resolveAccount(client);
+      const accountKey = await this.#resolveAccount(client, options.quiet === true);
       if (targets.length === 0) targets = await this.#allCourses(client);
       const ids = targets.map(() => (this.#o.newId ?? randomUUID)());
-      void this.#collectAll(client, accountKey, targets, ids).finally(() => this.#running.delete(marker));
+      void this.#collectAll(client, accountKey, targets, ids, options.quiet === true).finally(() => this.#running.delete(marker));
       return { syncRunId: ids[0]! };
     } catch (error) {
       this.#running.delete(marker);
@@ -154,7 +155,7 @@ export class LibraryService {
     }
   }
 
-  async #collectAll(client: CanvasClient, accountKey: string, targets: string[], ids: string[]): Promise<void> {
+  async #collectAll(client: CanvasClient, accountKey: string, targets: string[], ids: string[], quiet = false): Promise<void> {
     const collect = this.#o.collect ?? collectCourse;
     for (const [i, sourceCourseId] of targets.entries()) {
       const id = ids[i]!;
@@ -175,7 +176,7 @@ export class LibraryService {
       }
       this.#o.onProgress?.(result.syncRun);
       if (result.syncRun.errors.some((e) => e.code === "AUTH_REQUIRED")) {
-        this.#o.openLogin?.();
+        if (!quiet) this.#o.openLogin?.();
         return; // the other courses would fail the same way
       }
     }

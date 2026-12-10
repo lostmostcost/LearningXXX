@@ -12,12 +12,13 @@ import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirect
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
 import { statfsSync } from "node:fs";
-import { app, BrowserWindow, Menu, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
+import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AppModifier, createDockerVerifier, launchWatchdog, locateDocker } from "@learningxxx/app-modifier";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
 import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
+import { Notifier, type Alert } from "./notifier.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
 import { createHandlers } from "./handlers.ts";
@@ -206,6 +207,8 @@ app.whenReady().then(async () => {
   let watchQueue: WatchQueueService | undefined;
   // WBS-088: the student's own files, added to the served course material (declared before the library uses it).
   let externals: ExternalMaterials | undefined;
+  // Alerts: deadlines and new LMS items (declared before the library reports runs).
+  let notifier: Notifier | undefined;
   const library = new LibraryService({
     root: join(dataRoot, "library"),
     extend: (manifest) => externals ? externals.merge(manifest) : Promise.resolve(manifest),
@@ -216,6 +219,7 @@ app.whenReady().then(async () => {
     onProgress: (syncRun) => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "collection.progress", syncRun });
       if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) automation?.changed(syncRun.courseId);
+      if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) void notifier?.checkNew([syncRun.courseId]).catch(() => undefined);
     },
     // One login window at a time; the user signs in there and runs collection again.
     openLogin: () => {
@@ -731,6 +735,42 @@ app.whenReady().then(async () => {
     transcriptionPaused: () => media.transcriptionPaused(),
     resumeTranscription: () => media.resumeTranscription(),
   });
+  // Alerts: macOS notifications for work due soon and new LMS items; a click opens the course. Not in CLI test sessions.
+  const showAlert = (alert: Alert) => {
+    if (!Notification.isSupported()) return;
+    const note = new Notification({ title: alert.title, body: alert.body });
+    note.on("click", () => {
+      const main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(uiUrl.href));
+      if (!main) return;
+      if (main.isMinimized()) main.restore();
+      main.show(); main.focus();
+      main.webContents.send(PUSH_CHANNEL, { kind: "app.openCourse", ...(alert.courseId ? { courseId: alert.courseId } : {}), ...(alert.section ? { section: alert.section } : {}) });
+    });
+    note.show();
+  };
+  notifier = new Notifier({
+    file: join(dataRoot, "alerts.json"),
+    enabled: () => !agent && preferences.get().automation.alerts,
+    courses: async () => (await library.courses()).map((c) => ({ id: c.id, title: c.title, accountKey: c.accountKey })),
+    status: (courseId) => learning.status(courseId),
+    manifest: (courseId) => library.manifest(courseId),
+    show: showAlert,
+  });
+  // While the app is open: deadlines every 30 minutes (and after waking), a fresh collection every 2 hours.
+  // The background collection runs only with a saved, accepted school sign-in, so it never opens a login window.
+  const alertTimers: ReturnType<typeof setInterval>[] = [];
+  if (!agent) {
+    const deadlines = () => void notifier?.checkDeadlines().catch(() => undefined);
+    setTimeout(deadlines, 2 * 60_000);
+    alertTimers.push(setInterval(deadlines, 30 * 60_000));
+    powerMonitor.on("resume", () => setTimeout(deadlines, 60_000));
+    alertTimers.push(setInterval(() => void (async () => {
+      if (!preferences.get().automation.autoSync) return;
+      const saved = credentials.status();
+      if (!saved.school || saved.schoolRejected) return;
+      await library.run({ scope: "all_courses" }, { quiet: true });
+    })().catch(() => undefined), 2 * 60 * 60_000));
+  }
   // WBS-121 (CR-054 policy updated 2026-12-09): lectures one after another in the LMS player, visible or in the background.
   watchQueue = new WatchQueueService({
     accountKey: () => library.accountKey(), courses: () => library.courses(),
@@ -780,6 +820,7 @@ app.whenReady().then(async () => {
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => claudeReadiness.status(refresh ?? false),
+    "alerts.skip": async ({ keys }) => { await notifier?.setSkip(keys); return {}; },
     "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
     // WBS-081: files a conversation made, listed and opened by id only.
     "chat.outputs": ({ appSessionId }) => chatOutputs.list(appSessionId),

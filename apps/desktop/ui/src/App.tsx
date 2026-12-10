@@ -36,6 +36,7 @@ import { rowsForWeek } from "./video-lectures.ts";
 import { openPdfInBrowser } from "./pdf-browser.ts";
 import { SignInSettings } from "./SignInSettings.tsx";
 import { REOPEN_EVENT } from "./getting-started.ts";
+import { HIDDEN_EVENT, readHidden } from "./hidden-todos.ts";
 import { ThemeToggle } from "./ThemeControls.tsx";
 import { syncStatusText } from "./sync-status.ts";
 import { Viewer } from "./Viewer.tsx";
@@ -284,6 +285,22 @@ export function App() {
     window.addEventListener(REOPEN_EVENT, show);
     return () => window.removeEventListener(REOPEN_EVENT, show);
   }, []);
+  // Alerts: a clicked macOS alert opens its course at the right place (or the dashboard).
+  useEffect(() => onHostPush((push) => {
+    if (push.kind !== "app.openCourse") return;
+    if (!push.courseId) { setHome(true); return; }
+    const id = push.courseId, to = push.section ?? "book";
+    setExplanationOpen(false); setPlaying(undefined); setKnowledgeOpen(false); setHome(false); setSection(to);
+    void chooseCourse(id);
+  }), [chooseCourse]);
+  // Alerts: items taken off the dashboard list get no deadline alerts.
+  const accountScope = [...new Set(courses.map(c => c.accountKey))].sort().join("|");
+  useEffect(() => {
+    if (!IN_APP || FIXTURE_MODE || !accountScope) return;
+    const send = () => void invoke("alerts.skip", { keys: accountScope.split("|").flatMap(a => [...readHidden(window.localStorage, a)]).slice(-2000) }).catch(() => undefined);
+    send(); window.addEventListener(HIDDEN_EVENT, send);
+    return () => window.removeEventListener(HIDDEN_EVENT, send);
+  }, [accountScope]);
   // WBS-062: collect once when the app starts; sign-in and errors show as for the button.
   useEffect(() => {
     if (IN_APP && !FIXTURE_MODE && claimLaunchSync(window.sessionStorage)) void collect();

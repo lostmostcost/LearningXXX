@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YOLO UNIV · 학생 화면 설계</title>
+<style>
+:root{color-scheme:light;--navy:#19334d;--ink:#182e42;--muted:#536578;--line:#d4dfe6;--accent:#12645d}
+*{box-sizing:border-box}body{margin:0;background:#e6edef;color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",sans-serif}header,main{max-width:1180px;margin:auto;padding:20px}header{display:flex;align-items:center;justify-content:space-between;gap:16px}header strong{letter-spacing:.08em}a{color:inherit}nav{display:flex;flex-wrap:wrap;gap:4px}nav a{padding:5px 12px;border-radius:6px;text-decoration:none;font-size:14px}nav a[aria-current]{background:var(--navy);color:white}main{padding-top:0}.window{min-height:660px;background:#fff;display:grid;grid-template-columns:176px 1fr;border:1px solid #b8c8d2;border-radius:14px;overflow:hidden;box-shadow:0 14px 38px #19334d16}aside{background:#152e44;color:white;padding:25px 18px;display:flex;flex-direction:column;gap:8px}.logo{font-weight:800;letter-spacing:.06em;margin-bottom:25px}aside span,aside b{padding:6px 10px;border-radius:6px}aside b{background:#334f64}.foot{margin-top:auto}.page{padding:34px clamp(16px,3vw,44px);min-width:0}.crumb,small,.muted{font-size:14px;color:var(--muted)}h1{font-size:32px;line-height:1.24;letter-spacing:-.055em;margin:12px 0 22px}h2{font-size:19px;margin:28px 0 10px}h3{margin:8px 0 10px;font-size:21px}.hero{padding:22px 25px;background:#e2f1eb;border-radius:10px;border-left:4px solid var(--accent)}.action,.alt{display:inline-flex;align-items:center;border-radius:6px;padding:6px 12px;font-size:14px;font-weight:600}.action{background:var(--accent);color:white}.alt{border:1px solid #a5bab4;background:white;color:#214f4b}.row{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:54px;border-bottom:1px solid var(--line)}.status{font-size:13px;color:#894013;background:#fff0de;padding:3px 8px;border-radius:4px}.queue{margin-top:28px;border-top:1px solid var(--line);padding-top:12px;color:var(--muted);font-size:14px}.split{display:grid;grid-template-columns:minmax(120px,1fr) minmax(180px,2.3fr) minmax(120px,1fr);gap:14px}.box{border:1px solid var(--line);padding:14px;border-radius:8px}.chapter{background:#f0f5f7;font-size:14px}.paper{min-height:275px;padding:20px 16px}.paper h3{font-family:Georgia,serif}.memo{background:#fff9e5}.example{font-size:13px;color:var(--muted);margin:12px 2px}.tabs{border-bottom:1px solid var(--line);padding:10px 0;margin-bottom:15px}.tabs strong{border-bottom:3px solid var(--accent);padding-bottom:11px}.end{text-align:right;margin-top:22px}article[hidden]{display:none}a:focus-visible{outline:3px solid #cb7600;outline-offset:2px}
+@media(max-width:850px){.window{grid-template-columns:120px 1fr}aside{padding:20px 8px}.split{grid-template-columns:1fr 2fr}.memo{grid-column:1/-1}}
+@media(max-width:630px){header{align-items:flex-start;flex-direction:column}.window{display:block}.window aside{display:none}.page{padding:22px 16px}.split{display:block}.box{margin:8px 0}.row{flex-wrap:wrap;padding:9px 0}main{padding:8px}h1{font-size:26px}}
+</style>
+<header><strong>YOLO UNIV</strong><nav aria-label="설계 시안 선택"><a href="#today">오늘</a><a href="#week">주차 학습</a><a href="#submit">과제 제출</a></nav></header>
+<main><div class="window"><aside aria-label="예시 앱 탐색"><div class="logo">YOLO UNIV</div><span data-menu="today">오늘</span><span>일정</span><span data-menu="week submit">과목</span><span>학기 현황</span><span class="foot">설정</span></aside>
+<article id="today" class="page"><div class="crumb">12월 10일 목요일</div><h1>오늘</h1><div class="hero"><small>6분 뒤 수업 · 10:00–11:15</small><h3>신호와 시스템</h3><p>12주차 · 주파수 응답　/　공학관 302</p><span class="action">수업 열기</span>　<span class="alt">녹음 준비</span></div><h2>다가오는 마감</h2><div class="row"><div><strong>실험 보고서</strong><br><small>실험 설계 · 오늘 18:00</small></div><span class="status">미제출</span></div><div class="row"><div><strong>주파수 응답 강의</strong><br><small>신호와 시스템 · 내일 23:59</small></div><span>미시청　›</span></div><h2>나의 할 일</h2><div class="row"><span>□　보고서의 측정값 확인</span><small>+ 추가</small></div><div class="queue">작업 1개　·　지난 수업 전사 중</div></article>
+<article id="week" class="page"><div class="crumb">과목　/　신호와 시스템　/　12주차</div><h1>주파수 응답</h1><div class="row"><strong>수업 자료</strong><span class="status">● 신호와 시스템 녹음 중　08:24</span></div><p class="muted">주차 내 항목</p><div class="split"><div class="box chapter"><strong>주파수 응답.pdf</strong><hr><p>온라인 강의</p><p>수업 녹음</p><p>복습 노트</p></div><div class="box paper"><small>PDF　·　4 / 18</small><h3>주파수에 따른 응답</h3><p>같은 회로에 서로 다른 주파수의 신호를 넣으면 출력의 크기와 위상이 달라진다.</p><mark>어느 구간에서 출력이 가장 크게 변하는가?</mark><p><span class="alt">쉽게 설명</span>　번역</p></div><div class="box memo"><small>과목 메모</small><h3>12주차</h3><p>실험 그래프의 가로축 단위를 확인하기.</p><small>저장됨</small></div></div><div class="queue">자료로 돌아오면 마지막으로 읽은 쪽을 연다.</div></article>
+<article id="submit" class="page"><div class="crumb">과목　/　실험 설계　/　12주차</div><h1>실험 보고서</h1><p><span class="status">미제출</span>　오늘 18:00 마감</p><div class="tabs">안내　　 초안과 자료　　 <strong>제출 내역</strong></div><h2>제출할 파일</h2><div class="row"><div><strong>보고서-최종.pdf</strong><br><small>842 KB · 이 Mac에서 선택함</small></div><span class="alt">다시 고르기</span></div><div class="row"><span>학교 기록</span><strong>이전 제출 없음</strong></div><div class="row"><span>허용 형식과 횟수</span><strong>PDF · 1회 가능</strong></div><h2>제출 방식</h2><p>◉　지금 제출</p><p>○　마감 전까지 미제출이면 예약</p><div class="end"><span class="action">제출 내용 확인</span></div></article>
+</div><p class="example">화면 설계 시안 · 상단에서 세 장면을 전환할 수 있습니다. 화면 안의 과목·파일·상태는 예시입니다.</p></main>
+<script>
+function showScreen(){
+  const pages = [...document.querySelectorAll('article')];
+  const selected = pages.find(page => '#' + page.id === location.hash) || pages[0];
+  pages.forEach(page => page.hidden = page !== selected);
+  document.querySelectorAll('nav a').forEach(link => {
+    if(link.hash === '#' + selected.id) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('[data-menu]').forEach(item => {
+    item.style.background = item.dataset.menu.split(' ').includes(selected.id) ? '#334f64' : '';
+  });
+}
+window.addEventListener('hashchange', showScreen);
+showScreen();
+</script></html>

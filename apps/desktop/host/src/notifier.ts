@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { todos, type CollectionManifest, type CourseLearningStatus, type LearningItem } from "@learningxxx/contracts";
+import { courseLabel, duplicateCourseNames, todos, type CollectionManifest, type CourseLearningStatus, type LearningItem } from "@learningxxx/contracts";
 
 /**
  * macOS notifications for a student who is not looking at the app: work due
@@ -106,12 +106,14 @@ export class Notifier {
     const state = await this.#load();
     const now = this.#now(), skip = new Set(state.skip);
     const out: { title: string; course: string; courseId: string; until: string }[] = [];
-    for (const course of await this.#o.courses()) {
+    const courses = await this.#o.courses();
+    const duplicates = duplicateCourseNames(courses);
+    for (const course of courses) {
       const status = await this.#o.status(course.id).catch(() => undefined);
       if (!status) continue;
       for (const todo of todos([status], now)) {
         if (!todo.until || todo.overdue || skip.has(itemKey(course.id, todo.item))) continue;
-        out.push({ title: todo.item.title, course: course.title, courseId: course.id, until: todo.until });
+        out.push({ title: todo.item.title, course: courseLabel(course.title, duplicates), courseId: course.id, until: todo.until });
       }
     }
     return out.sort((a, b) => a.until.localeCompare(b.until)).slice(0, limit);
@@ -125,7 +127,9 @@ export class Notifier {
       const now = this.#now(), t = now.getTime();
       const skip = new Set(state.skip);
       const alerts: Alert[] = [];
-      for (const course of await this.#o.courses()) {
+      const courses = await this.#o.courses();
+      const duplicates = duplicateCourseNames(courses);
+      for (const course of courses) {
         const status = await this.#o.status(course.id).catch(() => undefined);
         if (!status) continue;
         for (const todo of todos([status], now)) {
@@ -142,7 +146,7 @@ export class Notifier {
           const hours = Math.min(...due);
           alerts.push({
             title: `마감 ${hours}시간 전 · ${KIND[todo.item.kind]}`,
-            body: `${todo.item.title} · ${course.title} · ${seoulTime(todo.until)}까지`,
+            body: `${todo.item.title} · ${courseLabel(course.title, duplicates)} · ${seoulTime(todo.until)}까지`,
             courseId: course.id,
             section: "tasks",
           });
@@ -161,10 +165,12 @@ export class Notifier {
   checkNew(courseIds?: readonly string[]): Promise<void> {
     return this.#serial(async () => {
       const state = await this.#load();
-      const courses = (await this.#o.courses()).filter((c) => !courseIds || courseIds.includes(c.id));
+      const courses = await this.#o.courses();
+      const duplicates = duplicateCourseNames(courses);
       const alerts: Alert[] = [];
       let changed = false;
       for (const course of courses) {
+        if (courseIds && !courseIds.includes(course.id)) continue;
         const manifest = await this.#o.manifest(course.id).catch(() => undefined);
         if (!manifest) continue;
         const lms = manifest.items.map((i) => i.resource).filter((r) => r.source === "lms");
@@ -179,9 +185,9 @@ export class Notifier {
         if (!fresh.length || !this.#o.enabled()) continue;
         const of = (kind: string) => fresh.filter((r) => r.kind === kind);
         const notices = of("notice"), assignments = of("assignment"), files = of("file");
-        if (notices.length) alerts.push({ title: `새 공지 · ${course.title}`, body: notices.length === 1 ? notices[0]!.title : `${notices[0]!.title} 외 ${notices.length - 1}개`, courseId: course.id, section: "notice" });
-        if (assignments.length) alerts.push({ title: `새 과제 · ${course.title}`, body: assignments.length === 1 ? assignments[0]!.title : `${assignments[0]!.title} 외 ${assignments.length - 1}개`, courseId: course.id, section: "tasks" });
-        if (files.length) alerts.push({ title: `새 자료 ${files.length}개 · ${course.title}`, body: files.slice(0, 2).map((r) => r.title).join(", ") + (files.length > 2 ? " …" : ""), courseId: course.id, section: "book" });
+        if (notices.length) alerts.push({ title: `새 공지 · ${courseLabel(course.title, duplicates)}`, body: notices.length === 1 ? notices[0]!.title : `${notices[0]!.title} 외 ${notices.length - 1}개`, courseId: course.id, section: "notice" });
+        if (assignments.length) alerts.push({ title: `새 과제 · ${courseLabel(course.title, duplicates)}`, body: assignments.length === 1 ? assignments[0]!.title : `${assignments[0]!.title} 외 ${assignments.length - 1}개`, courseId: course.id, section: "tasks" });
+        if (files.length) alerts.push({ title: `새 자료 ${files.length}개 · ${courseLabel(course.title, duplicates)}`, body: files.slice(0, 2).map((r) => r.title).join(", ") + (files.length > 2 ? " …" : ""), courseId: course.id, section: "book" });
       }
       if (changed) await this.#save(state);
       this.#deliver(alerts, (n) => ({ title: `새 공지·자료 알림 ${n}개`, body: "YOLO UNIV에서 과목별로 확인하세요." }));

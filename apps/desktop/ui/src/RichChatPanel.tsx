@@ -1,3 +1,4 @@
+import { courseTitleParts, qualifiedCourseTitle } from "@learningxxx/contracts";
 import { Details } from './Details.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { IpcResponse, PreparedAttachment, Session } from '@learningxxx/contracts';
@@ -93,7 +94,7 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
     createLock.current = true; setCreating(true); const origin = { ...context.current };
     try {
       setCreateError('');
-      const r = await invoke('session.create', independent || !courseId ? { mode: 'independent', engine: 'chat', title: `새 대화 ${sessions.filter(s => s.mode === 'independent').length + 1}` } : { mode: 'course', engine: 'chat', courseId, title: `${(courseTitle ?? '과목').slice(0, 150)} · 새 대화 ${sessions.filter(s => s.courseId === courseId).length + 1}` });
+      const r = await invoke('session.create', independent || !courseId ? { mode: 'independent', engine: 'chat', title: `새 대화 ${sessions.filter(s => s.mode === 'independent').length + 1}` } : { mode: 'course', engine: 'chat', courseId, title: `${courseTitleParts(courseTitle ?? '과목').name.slice(0, 150)} · 새 대화 ${sessions.filter(s => s.courseId === courseId).length + 1}` });
       if (r.ok) { await reload(); if (context.current.activeId === origin.activeId && context.current.courseId === origin.courseId) onActiveId(r.data.session.appSessionId); }
       else setCreateError(r.error.message);
     } catch { setCreateError('새 대화를 만들지 못했습니다. 다시 시도하세요.'); } finally { createLock.current = false; setCreating(false); }
@@ -183,7 +184,7 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
   const disabled = blocked || busy || !!state?.busy || !state?.connected;
 
   return <section className="rich-chat" aria-label="Claude Code 채팅">
-    {screenLabel ? <div className="chat-screen-context" aria-label="채팅 화면 문맥"><span>현재 화면 · {screenLabel}</span><strong>전송 대상 · {active ? active.mode === 'independent' ? '일반 대화' : active.courseId === courseId ? courseTitle ?? '과목 대화' : '다른 과목 대화' : '선택 안 됨'}</strong></div> : null}
+    {screenLabel ? <div className="chat-screen-context" aria-label="채팅 화면 문맥"><span>현재 화면 · {screenLabel}</span><strong>전송 대상 · {active ? active.mode === 'independent' ? '일반 대화' : active.courseId === courseId ? qualifiedCourseTitle(courseTitle ?? '과목 대화') : '다른 과목 대화' : '선택 안 됨'}</strong></div> : null}
     {fixed ? <div className="session-toolbar assignment-chat-heading"><strong>과제 전용 · 전체 주차</strong><small>{active?.title ?? '과제 대화 준비 중…'}</small></div> : <div className="session-toolbar"><div className="session-menu" ref={menu}>
       <button className="session-toggle" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><span>{active?.title ?? '대화 선택'}</span><Icon name="chevron" /></button>
       {menuOpen ? <div className="session-dropdown" role="menu"><button aria-pressed={showArchived} title="보관한 대화 포함" aria-label="보관한 대화 포함" onClick={() => setShowArchived(!showArchived)}><Icon name="archive" />보관한 대화</button>{sessions.filter(s => (!s.archivedAt || showArchived) && (s.mode === 'independent' || s.courseId === courseId)).map(s => <button key={s.appSessionId} role="menuitem" aria-current={s.appSessionId === activeId} onClick={async () => { if (s.archivedAt) { const r = await invoke('session.archive', { appSessionId: s.appSessionId, archived: false }); if (!r.ok) return tell(s.appSessionId, '보관 해제 실패', r.error.message); await reload(); } onActiveId(s.appSessionId); setMenuOpen(false); }}><Icon name={s.mode === 'course' ? 'book' : 'chat'} /><span>{s.title}{s.archivedAt ? " · 보관됨" : ""}</span></button>)}{!sessions.length ? <p>새 대화를 시작하세요.</p> : null}</div> : null}

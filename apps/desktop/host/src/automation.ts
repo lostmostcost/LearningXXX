@@ -1,4 +1,4 @@
-import type { AutomationSettings, CourseMeeting, Transcript } from "@learningxxx/contracts";
+import { courseLabel, duplicateCourseNames, type AutomationSettings, type CourseMeeting, type Transcript } from "@learningxxx/contracts";
 
 /**
  * WBS-083: the steps the app takes by itself after a lecture is transcribed
@@ -203,12 +203,14 @@ export class AutomationService {
   async tick(): Promise<void> {
     if (!this.#o.settings().preview) return;
     const now = this.#now();
-    for (const course of await this.#o.preview.courses()) {
+    const courses = await this.#o.preview.courses();
+    const duplicates = duplicateCourseNames(courses);
+    for (const course of courses) {
       const meetings = await this.#o.preview.meetings(course.id).catch(() => []);
       if (!meetings.some((m) => untilMeeting(m, now) <= PREVIEW_AHEAD_MS)) continue;
       const weekId = await this.#o.preview.currentWeek(course.id).catch(() => undefined);
       if (!weekId || await this.#o.preview.has(course.id, weekId).catch(() => true)) continue;
-      this.#add({ key: `preview:${course.id}:${weekId}`, title: `예습 노트 · ${course.title}`, run: async (signal) => { await this.#o.preview.make({ courseId: course.id, weekId, signal }); } });
+      this.#add({ key: `preview:${course.id}:${weekId}`, title: `예습 노트 · ${courseLabel(course.title, duplicates)}`, run: async (signal) => { await this.#o.preview.make({ courseId: course.id, weekId, signal }); } });
     }
   }
 }

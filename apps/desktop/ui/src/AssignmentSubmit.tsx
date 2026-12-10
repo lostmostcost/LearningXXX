@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { IpcResponse } from '@learningxxx/contracts';
+import { qualifiedCourseTitle, type IpcResponse } from '@learningxxx/contracts';
 import { invoke, onHostPush } from './host-api.ts';
 import { formatSeoul } from './library.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -18,7 +18,7 @@ const sizeText = (b: number) => (b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1
  * (the AI chat included) can press it. Resubmitting is a new attempt at the
  * LMS, which keeps the earlier ones.
  */
-export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; resourceId: string }) {
+export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { courseId: string; resourceId: string; courseTitle: string }) {
   const [plan, setPlan] = useState<Plan>();
   const [rules, setRules] = useState<Rule[]>([]);
   const [busy, setBusy] = useState(false);
@@ -56,10 +56,12 @@ export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; r
     await loadRules();
   };
 
+  const target = qualifiedCourseTitle(courseTitle);
   const a = plan?.assignment;
   const label = BEFORE.find(([m]) => m === before)?.[1];
   return <section className="assignment-submit">
     <h3>앱에서 제출</h3>
+    <p className="meta">제출 대상 과목 · {target}</p>
     {!plan && <p className="subtle">파일을 고르면 제출 조건을 확인하고 지금 제출하거나 마감 전으로 예약할 수 있습니다.</p>}
     {!plan ? <button className="primary-action" disabled={busy} onClick={() => void choose()}>{busy ? '확인하는 중…' : '제출할 파일 고르기'}</button> : null}
     {plan && a ? <div className="submit-plan">
@@ -76,6 +78,7 @@ export function AssignmentSubmit({ courseId, resourceId }: { courseId: string; r
       </div>
       <ConfirmDialog open={asking !== undefined} title={asking === 'rule' ? '자동 제출 걸기' : 'LMS에 제출'} approve={asking === 'rule' ? '예약 등록' : 'LMS에 지금 제출'} busy={busy}
         onCancel={() => setAsking(undefined)} onApprove={() => void (asking === 'rule' ? schedule() : submitNow())}>
+        <p>제출 대상 과목 · <strong>{target}</strong></p>
         <p><strong>{a.name}</strong>에 <strong>{plan.fileName}</strong>({sizeText(plan.bytes ?? 0)})을(를) {asking === 'rule' ? `마감 ${label} 전까지 직접 제출하지 않으면 자동으로` : '지금'} 제출합니다.</p>
         <p>마감 {a.dueAt ? formatSeoul(a.dueAt) : '없음'}{a.attempt ? ` · 이미 ${a.attempt}회 제출함(새 제출로 추가됩니다)` : ''}{plan.warning ? ` · ${plan.warning}` : ''}</p>
         <p>{asking === 'rule' ? '그 시각에 앱이 켜져 있어야 합니다. 고른 파일 그대로 보냅니다.' : 'LMS에 실제 제출 기록이 남고, 앱에서 되돌릴 수 없습니다.'}</p>

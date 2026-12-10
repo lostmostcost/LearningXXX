@@ -1,3 +1,4 @@
+import { CourseName } from "./CourseName.tsx";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CourseSyllabus, SyllabusBlock, SyllabusDoc, SyllabusSource } from '@learningxxx/contracts';
 import { invoke } from './host-api.ts';
@@ -38,7 +39,7 @@ export function SyllabusInfo({ courseId, courseTitle, weekLabel, onOpenFile }: {
   const sources = orderedSources(state);
   const source = sources.find((s) => s.id === chosen) ?? sources[0];
   return <div className="syllabus-info">
-    <div className="viewer-head"><h2>강의 정보 · {courseTitle}</h2>
+    <div className="viewer-head"><h2><CourseName title={courseTitle} prefix="강의 정보 · "/></h2>
       {source?.url ? <a className="source-link" href={source.url} target="_blank" rel="noreferrer">학교 사이트에서 열기 ↗</a> : null}</div>
     <div className="knowledge-actions">
       {busy ? <span role="status">학교 사이트에서 강의계획서를 받는 중…</span> : <button onClick={() => void refresh()}>다시 받기</button>}

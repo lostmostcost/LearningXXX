@@ -1,3 +1,5 @@
+import { courseLabel, courseTitleParts, duplicateCourseNames } from "@learningxxx/contracts";
+import { CourseName } from "./CourseName.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Course, IpcResponse, LectureMention, MediaAsset, PreferredLanguage } from "@learningxxx/contracts";
 import { FIXTURE_MANIFEST, loadFixtureAsset } from "./fixtures.ts";
@@ -97,6 +99,8 @@ export function App() {
   /** A downloaded online lecture playing in the viewer instead of a document. */
   const [playing, setPlaying] = useState<MediaAsset>();
   const [courses, setCourses] = useState<Course[]>(FIXTURE_MODE ? [FIXTURE_MANIFEST.course] : []);
+  const duplicateNames = useMemo(() => duplicateCourseNames(courses), [courses]);
+  const activeCourseTitle = library?.course.title;
   const courseRef = useRef<string | undefined>(FIXTURE_MODE ? FIXTURE_MANIFEST.course.id : undefined);
   const [activeSessionId, setActiveSessionId] = useState<string>();
   const [selectionRequest, setSelectionRequest] = useState<SelectionRequest>();
@@ -205,8 +209,8 @@ export function App() {
       : section === 'book' && playing ? { title: playing.title } : visibleEntry ? { title: visibleEntry.resource.title,
         ...(shownPdf && shownPage ? { page: shownPage.page } : {}) } : undefined;
     const week = (visibleEntry?.resource.weekId ? library?.weeks.find(w => w.week.id === visibleEntry.resource.weekId) : library?.weeks[weekIndex])?.week.label;
-    return { section: home ? semester : knowledgeOpen && section === 'book' ? 'review' : section, courseId: library?.course.id, courseTitle: library?.course.title, week, resource };
-  }, [home, semester, section, library, visibleEntry, weekIndex, knowledgeOpen, explanationOpen, playing, shownPdf, shownPage]);
+    return { section: home ? semester : knowledgeOpen && section === 'book' ? 'review' : section, courseId: library?.course.id, courseTitle: activeCourseTitle ? courseLabel(activeCourseTitle, duplicateNames) : undefined, week, resource };
+  }, [home, semester, section, library, activeCourseTitle, duplicateNames, visibleEntry, weekIndex, knowledgeOpen, explanationOpen, playing, shownPdf, shownPage]);
   const viewing = useMemo(() => screenViewing(screenContext), [screenContext]);
   // WBS-088: after the library is read again (e.g. a file moved week), keep showing the same material.
   useEffect(() => {
@@ -377,7 +381,7 @@ export function App() {
   const assistHandler = useRef<(request: AssistNavigation) => Promise<unknown>>(undefined);
   assistHandler.current = async request => {
     if (request.op === 'catalog') return {
-      courses: courses.map(c => ({ id: c.id, title: c.title })), currentCourseId: library?.course.id,
+      courses: courses.map(c => { const { name, section } = courseTitleParts(c.title); return { id: c.id, title: name, ...(section ? { section } : {}) }; }), currentCourseId: library?.course.id,
       resources: library ? entriesOf(library).map(e => ({ id: e.resource.id, title: e.resource.title, kind: e.resource.kind, weekId: e.resource.weekId })) : [],
     };
     // Global tool intents preserve the current screen and also work before a
@@ -400,7 +404,7 @@ export function App() {
     return { courseId: next.course.id, ...(entry ? { resourceId: entry.resource.id } : {}), ...(request.tab ? { tab: request.tab } : {}) };
   };
   useEffect(() => onAssistNavigation(request => assistHandler.current!(request)), []);
-  const materialViewer = <Viewer separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} translator={translator} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
+  const materialViewer = <Viewer courseTitle={activeCourseTitle} separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} translator={translator} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
     empty={library ? <WeekTasks library={library} status={learning.status} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} onSelect={selectEntry} onOpenQuiz={(item) => void openQuiz(item)} /> : undefined} />;
 
   return (
@@ -416,12 +420,12 @@ export function App() {
       </nav>
       <header className="topbar">
         {LMS_LAB && <small className="build-tag">합성 LMS · {now.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>}
-        <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : library?.course.title ?? '과목'}</strong>
+        <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : activeCourseTitle ? <CourseName title={activeCourseTitle}/> : '과목'}</strong>
         {devLabel && <small className="build-tag" title={buildDetail(build)}>{devLabel}</small>}
-        {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{courses.find(c => c.id === recordingSession.snapshot.active?.courseId)?.title} {recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}
+        {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{courseLabel(courses.find(c => c.id === recordingSession.snapshot.active?.courseId)?.title ?? '', duplicateNames)} {recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}
         <span role="status">수집: {status}</span>
         {library ? collectButton : null}
-        {IN_APP || FIXTURE_MODE ? <JobQueue /> : null}
+        {IN_APP || FIXTURE_MODE ? <JobQueue duplicateNames={duplicateNames} /> : null}
         {IN_APP && !FIXTURE_MODE ? <ThemeToggle /> : null}
         {IN_APP && !FIXTURE_MODE ? <SignInSettings /> : null}
         <div className="global-tool-toggles" role="group" aria-label="우측 패널">
@@ -497,7 +501,7 @@ export function App() {
         {panel("viewer", "자료 뷰어", (
           section === 'info' && library ? <SyllabusInfo key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weekLabel={weekIndex >= 0 ? library.weeks[weekIndex]?.week.label : undefined}
             onOpenFile={(resourceId) => { const entry = entriesOf(library).find((e) => e.resource.id === resourceId); if (entry) selectEntry(entry); }} />
-          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : assignmentScope ? <AssignmentPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} workspace={assignment} instructions={materialViewer} submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit courseId={assignmentScope.courseId} resourceId={assignmentScope.assignmentId}/>} presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />} /> : materialViewer
+          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : assignmentScope ? <AssignmentPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} workspace={assignment} instructions={materialViewer} submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit courseId={assignmentScope.courseId} resourceId={assignmentScope.assignmentId} courseTitle={activeCourseTitle ?? "과목"}/>} presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />} /> : materialViewer
         ))}
       </main>
         {panel('media', '녹음·전사', <>
@@ -511,7 +515,7 @@ export function App() {
         {panel('chat', '채팅 패널', <>
           <header className="global-tool-heading"><h2 id="global-chat-title">채팅</h2><button type="button" aria-label="채팅 패널 닫기" onClick={() => toggleTool('chat')}>×</button></header>
           <div className="global-tool-body" id="global-chat" aria-labelledby="global-chat-title">
-            {window.host ? <RichChatPanel screenLabel={screenContextLabel(screenContext)} viewing={viewing} selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id} courseTitle={library?.course.title}
+            {window.host ? <RichChatPanel screenLabel={screenContextLabel(screenContext)} viewing={viewing} selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id} courseTitle={activeCourseTitle}
               activeId={assignmentScope ? assignment.state?.sessionId : activeSessionId} onActiveId={id => { if (!assignmentScope) setActiveSessionId(id); }} fixed={!!assignmentScope} blocked={assignment.state?.phase === 'generating' && !!assignmentScope}
               selectionRequest={assignmentScope ? undefined : selectionRequest} onSelectionUsed={selectionUsed} /> : <p className="empty-tool">앱 안에서 실행하면 채팅할 수 있습니다.</p>}
           </div>

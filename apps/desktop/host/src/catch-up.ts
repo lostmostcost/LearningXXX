@@ -1,3 +1,4 @@
+import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { randomUUID } from "node:crypto";
 import type { CatchUpPlan, CatchUpState, CatchUpStep, Course, CourseLearningStatus, IpcResponse, LearningItem } from "@learningxxx/contracts";
 
@@ -113,8 +114,9 @@ export class CatchUpService {
     const views: CatchUpStep[] = [], retries: CatchUpStep[] = [], downloads: CatchUpStep[] = [];
     const problems: CatchUpPlan["problems"] = [];
     const now = this.#now();
+    const duplicateNames = duplicateCourseNames(courses);
     for (const course of courses) {
-      const base = { courseId: course.id, courseTitle: course.title.slice(0, 300), state: "waiting" as const };
+      const base = { courseId: course.id, courseTitle: courseLabel(course.title, duplicateNames).slice(0, 300), state: "waiting" as const };
       let status: CourseLearningStatus | undefined;
       try { status = await this.#o.status(course.id, true); }
       catch (error) { problems.push({ courseTitle: base.courseTitle, message: `LMS 상태: ${messageOf(error)}` }); }

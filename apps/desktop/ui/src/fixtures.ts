@@ -37,7 +37,7 @@ const file = (n: number, mediaType: string, name: string) => ({
 
 export const FIXTURE_MANIFEST: CollectionManifest = {
   schemaVersion: 1,
-  course: { id: course, accountKey: "acct_synthfixture01", termId: "2026-2", sourceCourseId: "SYN-101", title: "합성 과목 (디지털 논리 예제)" },
+  course: { id: course, accountKey: "acct_synthfixture01", termId: "2026-2", sourceCourseId: "SYN-101", title: "합성 과목 (디지털 논리 예제) 02분반" },
   weeks: [
     { id: week(1), courseId: course, sourceWeekId: "W01", label: "1주차", order: 0 },
     { id: week(2), courseId: course, sourceWeekId: "W02", label: "2주차 (보강)", order: 1 },

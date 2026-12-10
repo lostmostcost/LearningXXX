@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
@@ -821,9 +822,10 @@ app.whenReady().then(async () => {
     alertTimers.push(setInterval(() => void (async () => {
       if (!preferences.get().automation.classAlerts || recordings.activeId || !Notification.isSupported()) return;
       if (!times || Date.now() - times.at > 10 * 60_000) times = { at: Date.now(), courses: (await timetable.get()).courses };
+      const duplicates = duplicateCourseNames(times.courses);
       for (const c of classesStarting(times.courses, new Date(), suggested)) {
         suggested.add(c.key);
-        showAlert({ title: `수업 시작 · ${c.title}`, body: `${c.meeting.start}–${c.meeting.end}${c.meeting.place ? ` · ${c.meeting.place}` : ""} · 누르면 녹음 화면이 열립니다`, courseId: c.courseId, section: "media" });
+        showAlert({ title: `수업 시작 · ${courseLabel(c.title, duplicates)}`, body: `${c.meeting.start}–${c.meeting.end}${c.meeting.place ? ` · ${c.meeting.place}` : ""} · 누르면 녹음 화면이 열립니다`, courseId: c.courseId, section: "media" });
       }
     })().catch(() => undefined), 60_000));
     const deadlines = () => void notifier?.checkDeadlines().catch(() => undefined).finally(() => void menuBar?.refresh());

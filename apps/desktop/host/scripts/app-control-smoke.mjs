@@ -81,6 +81,10 @@ try {
     await click(/^초안 준비하기/);
     await click('제출·예약');
     await click('제출할 파일 고르기');
+    await click('지금 제출');
+    assert(snapshot.text.replace(/\s+/g, ' ').includes('제출 대상 과목 · 합성 과목 (디지털 논리 예제) (02분반)'));
+    await command({ op: 'render', name: 'assignment-section-confirm' });
+    await click('취소');
     await click('취소');
     await command({ op: 'render', name: 'assignment-submission' });
     checks.push('Schedule opens the matching assignment, moves through draft and submission, cancels the fixture file choice');
@@ -130,6 +134,8 @@ try {
   if (mode === 'fixture') {
     if (flow === 'assist') {
       const catalog = (await command({ op: 'catalog' })).navigation;
+      assert.equal(catalog.courses[0].title, '합성 과목 (디지털 논리 예제)');
+      assert.equal(catalog.courses[0].section, '02분반');
       const unavailable = await command({ op: 'navigate', courseId: '00000000-0000-4000-8000-000000000000' }, false);
       assert.match(unavailable.error, /NAVIGATION_UNAVAILABLE/);
       await command({ op: 'snapshot' });
@@ -143,7 +149,7 @@ try {
       checks.push('Assist opens course/material/tool without menu steps and labels shortcut evidence');
     }
     await click('내 과목');
-    await click('합성 과목 (디지털 논리 예제)');
+    await click(/^합성 과목 \(디지털 논리 예제\)\s+02분반$/);
     const selectWeek = async value => {
       await command({ op: 'snapshot' });
       await command({ op: 'select', target: find('학습 주차').id, value });

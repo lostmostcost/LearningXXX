@@ -17,7 +17,7 @@ const OpenSource = ({ url, label = "원문 열기" }: { url: string | undefined;
     </a>
   ) : null;
 
-export function Viewer(props: { separateSubmission?: boolean; entry: Entry | undefined; loadAsset?: AssetLoader; open?: PdfOpener; now: Date; lms?: React.ReactNode;
+export function Viewer(props: { courseTitle?: string | undefined; separateSubmission?: boolean; entry: Entry | undefined; loadAsset?: AssetLoader; open?: PdfOpener; now: Date; lms?: React.ReactNode;
   /** WBS-072: makes and loads translated copies; absent where the host cannot. */
   translator?: PdfTranslator | undefined;
   onSelectionAction?: ((selection: SelectedText, intent: SelectionIntent) => void) | undefined; location?: PageLocation | undefined;
@@ -58,7 +58,7 @@ export function Viewer(props: { separateSubmission?: boolean; entry: Entry | und
       {target.kind === "no_original" ? (
         <p role="note" className="notice-box">이 자료의 원본 파일이 아직 이 Mac에 없습니다. 수집을 다시 실행하거나 원문 열기로 확인하세요.</p>
       ) : null}
-      {target.kind === "assignment" && entry.assignment ? <AssignmentDetail separateSubmission={!!props.separateSubmission} entry={entry} now={props.now} /> : null}
+      {target.kind === "assignment" && entry.assignment ? <AssignmentDetail courseTitle={props.courseTitle} separateSubmission={!!props.separateSubmission} entry={entry} now={props.now} /> : null}
       {target.kind === "notice" || target.kind === "assignment" ? <>
         {entry.body ? <RichText html={entry.body} /> : <p className="meta">{target.kind === "notice" ? "공지 본문이 아직 없습니다. 자료 수집을 다시 하거나 원문 열기로 확인하세요." : "과제 설명이 없습니다."}</p>}
         <Attachments key={resource.id} assets={entry.assets} url={url} pdf={(asset) => <TranslatablePdf key={asset.id} assetId={asset.id} translator={props.translator} onSelectionAction={props.onSelectionAction} location={props.location} onPage={props.onPage} onSnapshot={props.onSnapshot} loadAsset={props.loadAsset} open={props.open} />} />
@@ -67,7 +67,7 @@ export function Viewer(props: { separateSubmission?: boolean; entry: Entry | und
   );
 }
 
-function AssignmentDetail({ entry, now, separateSubmission }: { separateSubmission: boolean; entry: Entry; now: Date }) {
+function AssignmentDetail({ entry, now, separateSubmission, courseTitle }: { courseTitle: string | undefined; separateSubmission: boolean; entry: Entry; now: Date }) {
   const due = deadline(entry.assignment!, now);
   const submit = entry.assignment!.submissionUrl;
   return (
@@ -76,7 +76,7 @@ function AssignmentDetail({ entry, now, separateSubmission }: { separateSubmissi
       {due.note ? <p className="meta">{due.note}</p> : null}
       <OpenSource url={submit?.startsWith("https://") ? submit : undefined} label="LMS 제출 페이지 열기" />
       {/* WBS-058: submitting from the app, always after the student confirms. */}
-      {separateSubmission ? null : window.host && entry.resource.source === "lms" ? <AssignmentSubmit courseId={entry.resource.courseId} resourceId={entry.resource.id} /> : <p>제출은 LMS에서 합니다.</p>}
+      {separateSubmission ? null : window.host && entry.resource.source === "lms" ? <AssignmentSubmit courseId={entry.resource.courseId} resourceId={entry.resource.id} courseTitle={courseTitle ?? "과목"} /> : <p>제출은 LMS에서 합니다.</p>}
     </div>
   );
 }

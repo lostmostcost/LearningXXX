@@ -24,7 +24,7 @@ async function setup() {
   const options = {
     root: join(dir, 'records'), sessionsRoot: join(dir, 'sessions'), accountKey: () => account,
     manifest: async () => manifest,
-    createSession: (cid: string, title: string) => { const id = randomUUID(); const s = { appSessionId: id, mode: 'course', engine: 'chat', courseId: cid, title } as Session; sessions.set(id, s); return s; },
+    createSession: (cid: string) => { const id = randomUUID(); const s = { appSessionId: id, mode: 'course', engine: 'chat', courseId: cid, title: '새 대화', awaitingTitle: true } as Session; sessions.set(id, s); return s; },
     getSession: (id: string) => sessions.get(id)!, busy: () => busy,
     sources: async () => structuredClone(sources),
     generate: async (input: { sources: AssignmentSource[] }, signal: AbortSignal, guard: () => void) => { calls++; generatedSources = input.sources; guard(); return generate(signal); },
@@ -68,6 +68,10 @@ test('reset preserves a last unpolled edit and PDF publication can recover after
     await writeFile(t.working(opened.sessionId), '<html>마지막 수정</html>');
     const reset = await t.service.open({ ...scope, reset: true });
     assert.notEqual(reset.sessionId, opened.sessionId);
+    const restarted = new AssignmentWorkspaces(t.options);
+    assert.equal(restarted.ownsSession(opened.sessionId), true);
+    assert.equal(restarted.ownsSession(reset.sessionId), true);
+    assert.equal(t.sessions.get(reset.sessionId)?.awaitingTitle, true);
     assert.equal(reset.versions.length, 2);
     assert.match(await readFile(t.working(reset.sessionId), 'utf8'), /마지막 수정/);
     const { readdir } = await import('node:fs/promises');

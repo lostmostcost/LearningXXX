@@ -220,7 +220,8 @@ export class SessionService {
       ...(request.engine ? { engine: request.engine } : {}),
       ...(request.mode === "course" ? { courseId: request.courseId } : {}),
       workspaceKey,
-      title: request.title,
+      title: request.title ?? "새 대화",
+      ...(request.engine === "chat" && !request.title ? { awaitingTitle: true } : {}),
       createdAt: now,
       lastUsedAt: now,
       status: "idle",
@@ -238,7 +239,13 @@ export class SessionService {
   }
 
   rename(request: IpcRequest<"session.rename">): Session {
-    return this.#updateSession(request.appSessionId, { title: request.title });
+    return this.#updateSession(request.appSessionId, { title: request.title, awaitingTitle: undefined });
+  }
+
+  acceptAutomaticTitle(id: string, title: string): Session | undefined {
+    const session = this.#session(id);
+    if (!session.awaitingTitle || session.archivedAt) return;
+    return this.#updateSession(id, { title, awaitingTitle: undefined });
   }
 
   /** Hides a session. It deletes nothing and does not reset CLI memory. */

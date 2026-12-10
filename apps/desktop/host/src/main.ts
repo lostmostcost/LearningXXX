@@ -1,3 +1,4 @@
+import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES } from "@learningxxx/contracts";
 import type { CollectionManifest } from '@learningxxx/contracts';
@@ -607,14 +608,20 @@ app.whenReady().then(async () => {
     const binding = await courseWorkspaces.prepare(id, cwd), extra = await assignments?.context(id);
     return binding && extra ? { ...binding, brief: binding.brief + extra, startupBrief: (binding.startupBrief ?? binding.brief) + extra } : binding;
   };
-  conversations = new ConversationService({ prepareCourse, beforeSend: id => assignments?.beforeSend(id), root: join(dataRoot, 'native-sessions'), getSession: id => sessions.get(id), rename: (id, title) => sessions.rename({ appSessionId: id, title }), nativeActive: () => false });
+  conversations = new ConversationService({ prepareCourse, beforeSend: id => assignments?.beforeSend(id), root: join(dataRoot, 'native-sessions'), getSession: id => sessions.get(id), rename: (id, title) => sessions.rename({ appSessionId: id, title }), nativeActive: () => false,
+    generateTitle: (prompt, reply, signal) => claudeText({ prompt: conversationTitlePrompt(prompt, reply), what: '대화 제목 만들기', signal }),
+    acceptTitle: (id, title) => {
+      if (!sessions.acceptAutomaticTitle(id, title)) return;
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: 'chat.title', appSessionId: id, title });
+    },
+  });
   const isAssignmentQuiz = async (scope: { courseId: string; assignmentId?: string | undefined }, manifest: CollectionManifest) => {
     const sourceId = manifest.items.find(i => i.resource.id === scope.assignmentId)?.resource.sourceId;
     return /^quiz:/.test(sourceId ?? '') || ((await learning.status(scope.courseId))?.items.some(i => i.kind === 'quiz' && i.sourceRef === `assignment:${sourceId}`) ?? false);
   };
   assignments = new AssignmentWorkspaces({
     root: join(dataRoot, 'assignment-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), accountKey: () => library.accountKey(),
-    manifest: id => library.manifest(id), getSession: id => sessions.get(id), createSession: (courseId, title) => sessions.create({ mode: 'course', engine: 'chat', courseId, title }), busy: id => conversations.busy(id),
+    manifest: id => library.manifest(id), getSession: id => sessions.get(id), createSession: courseId => sessions.create({ mode: 'course', engine: 'chat', courseId }), busy: id => conversations.busy(id),
     isQuiz: isAssignmentQuiz,
     sources: async (scope, manifest) => assignmentSources(manifest, {
       asset: async id => (await library.asset({ courseId: scope.courseId, assetId: id })).bytes, pdf: pdfPageTexts,
@@ -871,7 +878,7 @@ app.whenReady().then(async () => {
   }
   // WBS-061: read once; a development run shows which code it is in the top bar.
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
-  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer), "app.build": async () => build,
+  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer, id => assignments.ownsSession(id)), "app.build": async () => build,
     'artifacts.inputs': async request => artifacts.inputs(request),
     'artifacts.prepare': async request => artifacts.prepare(request),
     'artifacts.list': async request => artifacts.list(request.courseId),

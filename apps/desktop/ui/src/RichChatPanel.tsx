@@ -1,8 +1,9 @@
-import { courseTitleParts, qualifiedCourseTitle } from "@learningxxx/contracts";
+import { qualifiedCourseTitle } from "@learningxxx/contracts";
+import { CourseName } from './CourseName.tsx';
 import { Details } from './Details.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { IpcResponse, PreparedAttachment, Session } from '@learningxxx/contracts';
-import { invoke } from './host-api.ts';
+import { invoke, onHostPush } from './host-api.ts';
 import { MarkdownAnswer } from './MarkdownAnswer.tsx';
 import { ChatOutputs } from './ChatOutputs.tsx';
 import { Icon } from './StudyUI.tsx';
@@ -17,10 +18,13 @@ const emptyDraft = (): Draft => ({ text: '', attachments: [] });
 /** `settings`: the notice offers to open that macOS Settings pane (WBS-080). */
 type Note = { title: string; text: string; settings?: 'screen' | undefined };
 type Rewind = { id: string; result: IpcResponse<'chat.rewind'> };
+type Pane = 'sessions' | 'conversation' | 'board';
 
 /** Session IDs are captured before every async action; switching views never retargets a send. */
-export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, selectedAssets, selectionRequest, onSelectionUsed, viewing, screenLabel, fixed = false, blocked = false }: {
-  courseId: string | undefined; courseTitle: string | undefined; activeId: string | undefined; onActiveId: (id: string) => void;
+export function RichChatPanel({ visible, courses, courseId, activeId, onActiveId, assignmentId, onAssignment, selectedAssets, selectionRequest, onSelectionUsed, viewing, screenLabel, fixed = false, blocked = false }: {
+  visible: boolean; courses: readonly { id: string; title: string }[];
+  courseId: string | undefined; activeId: string | undefined; onActiveId: (id: string) => void;
+  assignmentId: string | undefined; onAssignment: () => void;
   selectedAssets: { id: string; name: string }[]; selectionRequest: SelectionRequest | undefined; onSelectionUsed: (id: string) => void;
   /** WBS-082: what is open in the viewer, sent with each message. */
   viewing?: { week?: string; title?: string; page?: number } | undefined;
@@ -34,9 +38,9 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
   const [pending, setPending] = useState<{ sessionId: string; item: PreparedAttachment }>();
   const [rewind, setRewind] = useState<{ sessionId: string; item: Rewind }>();
   const [showArchived, setShowArchived] = useState(false);
-  // WBS-081: the files panel, per conversation.
-  const [outputsFor, setOutputsFor] = useState<string>();
-  const [menuOpen, setMenuOpen] = useState(false), [commandIndex, setCommandIndex] = useState(0), [commandsHidden, setCommandsHidden] = useState(false);
+  const [reconnect, setReconnect] = useState(0);
+  const [pane, setPane] = useState<Pane>('conversation');
+  const [commandIndex, setCommandIndex] = useState(0), [commandsHidden, setCommandsHidden] = useState(false);
   const [locked, setLocked] = useState<Set<string>>(new Set()), [creating, setCreating] = useState(false);
   const requests = useRef(new Map<string, { key: string; requestId: string }>());
   const [createError, setCreateError] = useState('');
@@ -44,9 +48,15 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
   context.current = { courseId, activeId };
   const input = useRef<HTMLTextAreaElement>(null), list = useRef<HTMLDivElement>(null), nearBottom = useRef(true);
   const commandMenu = useRef<HTMLDivElement>(null);
-  const modelPicker = useRef<HTMLSelectElement>(null), effortPicker = useRef<HTMLSelectElement>(null), modePicker = useRef<HTMLSelectElement>(null), menu = useRef<HTMLDivElement>(null);
-  const active = sessions.find(s => s.appSessionId === activeId && !s.archivedAt);
-  const state = snapshot && snapshot.id === activeId ? snapshot.state : undefined;
+  const modelPicker = useRef<HTMLSelectElement>(null), effortPicker = useRef<HTMLSelectElement>(null), modePicker = useRef<HTMLSelectElement>(null);
+  const sessionList = useRef<HTMLElement>(null);
+  const active = sessions.find(s => s.appSessionId === activeId && !s.archivedAt &&
+    (s.mode === 'independent' || courses.some(c => c.id === s.courseId)));
+  const assignmentConversation = fixed || !!active?.assignmentChat;
+  const activeCourse = courses.find(c => c.id === active?.courseId);
+  const sameCourse = !!courseId && active?.courseId === courseId;
+  const mayAddSelection = !!active && (sameCourse || active.mode === 'independent');
+  const state = active && snapshot?.id === active.appSessionId ? snapshot.state : undefined;
   const draft = activeId ? drafts[activeId] ?? emptyDraft() : emptyDraft();
   const busy = !!activeId && locked.has(activeId);
   const note = activeId ? notes[activeId] : undefined;
@@ -64,38 +74,63 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
     try { await work(); } catch { tell(id, '연결 오류', '요청을 완료하지 못했습니다. 전송 기록을 확인한 뒤 다시 시도하세요.'); }
     finally { locks.current.delete(id); setLocked(new Set(locks.current)); }
   };
+  const listVersion = useRef(0);
   const reload = async () => {
-    const r = await invoke('session.list', { includeArchived: true });
-    if (r.ok) setSessions(r.data.sessions.filter(s => s.engine === 'chat'));
+    const version = ++listVersion.current;
+    try {
+      const r = await invoke('session.list', { includeArchived: true });
+      if (version !== listVersion.current) return;
+      if (r.ok) setSessions(r.data.sessions.filter(s => s.engine === 'chat'));
+      else setCreateError(r.error.message);
+    } catch {
+      if (version === listVersion.current) setCreateError('대화 목록을 불러오지 못했습니다.');
+    }
   };
-  useEffect(() => { void reload(); }, [activeId, courseId]);
+  useEffect(() => { if (visible) { setPane('conversation'); void reload(); } }, [visible]);
+  useEffect(() => { if (visible && assignmentId) void reload(); }, [assignmentId, visible]);
+  useEffect(() => onHostPush(push => {
+    if (push.kind !== 'chat.title') return;
+    setSessions(old => old.map(s => {
+      if (s.appSessionId !== push.appSessionId || !s.awaitingTitle) return s;
+      const { awaitingTitle: _, ...saved } = s;
+      return { ...saved, title: push.title };
+    }));
+    void reload();
+  }), []);
   useEffect(() => {
     let alive = true, timer: ReturnType<typeof setTimeout>;
     nearBottom.current = true;
-    if (!active) return;
+    if (!active || !visible) return;
     const id = active.appSessionId;
+    const disconnected = (message: string) => {
+      setSnapshot(old => old?.id === id ? { ...old, state: { ...old.state, connected: false, busy: false, permissions: [] } } : old);
+      tell(id, '연결할 수 없습니다', message);
+    };
     const poll = async (open: boolean) => {
       try {
         const r = await invoke(open ? 'chat.open' : 'chat.state', { appSessionId: id });
         if (!alive) return;
         if (r.ok) { accept(id, r.data); timer = setTimeout(() => void poll(false), r.data.busy ? 120 : 600); }
-        else tell(id, '연결할 수 없습니다', r.error.message);
-      } catch { if (alive) tell(id, '연결이 끊겼습니다', '다시 연결을 눌러주세요. 보낸 작업은 자동 재전송하지 않습니다.'); }
+        else disconnected(r.error.message);
+      } catch { if (alive) disconnected('다시 연결을 눌러주세요. 보낸 작업은 자동 재전송하지 않습니다.'); }
     };
     void poll(true); return () => { alive = false; clearTimeout(timer); };
-  }, [active?.appSessionId]);
-  useEffect(() => { if (nearBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [state?.messages, state?.permissions, note]);
+  }, [active?.appSessionId, visible, reconnect]);
+  useEffect(() => { if (visible && nearBottom.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [state?.messages, state?.permissions, note, visible, pane]);
   useEffect(() => { setCommandIndex(0); setCommandsHidden(false); }, [draft.text, activeId]);
-  useEffect(() => { if (!menuOpen) return; const close = (e: PointerEvent) => { if (!menu.current?.contains(e.target as Node)) setMenuOpen(false); }; const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); }; document.addEventListener('pointerdown', close); document.addEventListener('keydown', esc); return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc); }; }, [menuOpen]);
-
-  const create = async (independent = false) => {
-    if (fixed) return;
+  const create = async (targetCourse?: string) => {
     if (createLock.current) return;
     createLock.current = true; setCreating(true); const origin = { ...context.current };
     try {
       setCreateError('');
-      const r = await invoke('session.create', independent || !courseId ? { mode: 'independent', engine: 'chat', title: `새 대화 ${sessions.filter(s => s.mode === 'independent').length + 1}` } : { mode: 'course', engine: 'chat', courseId, title: `${courseTitleParts(courseTitle ?? '과목').name.slice(0, 150)} · 새 대화 ${sessions.filter(s => s.courseId === courseId).length + 1}` });
-      if (r.ok) { await reload(); if (context.current.activeId === origin.activeId && context.current.courseId === origin.courseId) onActiveId(r.data.session.appSessionId); }
+      const r = await invoke('session.create', targetCourse ? { mode: 'course', engine: 'chat', courseId: targetCourse } : { mode: 'independent', engine: 'chat' });
+      if (r.ok) {
+        await reload();
+        if (context.current.activeId === origin.activeId && context.current.courseId === origin.courseId) {
+          onActiveId(r.data.session.appSessionId);
+          setPane('conversation');
+        }
+      }
       else setCreateError(r.error.message);
     } catch { setCreateError('새 대화를 만들지 못했습니다. 다시 시도하세요.'); } finally { createLock.current = false; setCreating(false); }
   };
@@ -108,7 +143,7 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
     });
   };
   const attach = async (kind: 'local' | 'capture' | 'asset', assetId?: string) => {
-    if (!activeId || pending) return;
+    if (!activeId || pending || (kind === 'asset' && (!sameCourse || !assetId))) return;
     const id = activeId;
     await action(id, async () => {
       if (kind === 'capture') {
@@ -134,7 +169,7 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
       if (command) {
         const item = items.find(c => c.name === command.name);
         if (!item || !item.available) { tell(id, `/${command.name}`, '이 명령은 현재 채팅 연결에서 제공되지 않습니다. 고급 터미널에서 사용할 수 있습니다.'); return; }
-        if (fixed && ['new', 'resume'].includes(item.action)) return tell(id, '과제 전용 대화', '새 대화는 초안 미리보기의 “새 과제 대화”를 사용하세요. 기존 대화와 초안 판은 보존됩니다.');
+        if (assignmentConversation && item.action === 'new') return tell(id, '과제 전용 대화', '새 과제 대화는 수업의 초안 화면에서 시작할 수 있습니다.');
         if (['model', 'effort', 'mode', 'plan'].includes(item.action)) {
           if (!command.args && item.action !== 'plan') { const picker = ({ model: modelPicker, effort: effortPicker, mode: modePicker }[item.action])?.current; const settings = picker?.closest('details'); if (settings) settings.open = true; picker?.focus(); clear(); return; }
           const change = item.action === 'plan' ? { mode: /^(off|default|normal)$/i.test(command.args) ? 'default' : 'plan' } : item.action === 'model' ? { model: command.args } : item.action === 'effort' ? { effort: command.args.toLowerCase() } : { mode: ({ normal: 'default', edit: 'acceptEdits', off: 'default' } as Record<string, string>)[command.args] ?? command.args };
@@ -151,8 +186,8 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
           clear();
           return;
         }
-        if (item.action === 'new') { if (state.busy) return; const closed = await invoke('chat.detach', { appSessionId: id }); if (!closed.ok) return tell(id, '새 대화', closed.error.message); await create(active?.mode === 'independent'); clear(); return; }
-        if (item.action === 'resume') { setMenuOpen(true); clear(); return; }
+        if (item.action === 'new') { if (state.busy) return; await create(active?.courseId); clear(); return; }
+        if (item.action === 'resume') { setPane('sessions'); requestAnimationFrame(() => sessionList.current?.focus()); clear(); return; }
         if (item.action === 'rename') {
           if (!command.args) return tell(id, '대화 이름', '/rename 뒤에 새 이름을 입력하세요.');
           const r = await invoke('session.rename', { appSessionId: id, title: command.args });
@@ -174,7 +209,6 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
       }
       const key = JSON.stringify(content);
       if (requests.current.get(id)?.key !== key) requests.current.set(id, { key, requestId: crypto.randomUUID() });
-      const sameCourse = active?.mode === 'course' && active.courseId === courseId;
       const r = await invoke('chat.send', { appSessionId: id, requestId: requests.current.get(id)!.requestId, text: [content.text, ...content.attachments.map(a => a.text)].filter(Boolean).join('\n\n'), ...(sameCourse && viewing ? { viewing } : {}) });
       if (r.ok) { requests.current.delete(id); accept(id, r.data); setDraft(id, old => ({ text: old.text === draft.text ? '' : old.text, attachments: old.attachments.filter(a => !content.attachments.some(b => b.id === a.id)) })); nearBottom.current = true; }
       else tell(id, '전송 실패', r.error.message);
@@ -182,27 +216,86 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
   };
   const currentModel = currentChatModel(state);
   const disabled = blocked || busy || !!state?.busy || !state?.connected;
+  const sessionGroup = (groupCourse?: string) => sessions.filter(s =>
+    s.appSessionId !== assignmentId && (!s.archivedAt || showArchived) &&
+    (groupCourse ? s.courseId === groupCourse : s.mode === 'independent'));
+  const pickSession = async (session: Session) => {
+    setCreateError('');
+    try {
+      if (session.archivedAt) {
+        const r = await invoke('session.archive', { appSessionId: session.appSessionId, archived: false });
+        if (!r.ok) { setCreateError(r.error.message); return; }
+        await reload();
+      }
+      onActiveId(session.appSessionId);
+      setPane('conversation');
+    } catch { setCreateError('대화를 열지 못했습니다. 다시 시도하세요.'); }
+  };
+  const sessionRows = (groupCourse?: string) => sessionGroup(groupCourse).map(s =>
+    <button key={s.appSessionId} className="chat-session-row" type="button" aria-current={s.appSessionId === activeId ? 'true' : undefined}
+      aria-label={s.archivedAt ? `${s.title} · 보관됨` : s.title} title={s.title} onClick={() => void pickSession(s)}>
+      <span>{s.title}</span>{s.archivedAt ? <small>보관됨</small> : s.assignmentChat ? <small>과제</small> : null}
+    </button>);
 
-  return <section className="rich-chat" aria-label="Claude Code 채팅">
-    {screenLabel ? <div className="chat-screen-context" aria-label="채팅 화면 문맥"><span>현재 화면 · {screenLabel}</span><strong>전송 대상 · {active ? active.mode === 'independent' ? '일반 대화' : active.courseId === courseId ? qualifiedCourseTitle(courseTitle ?? '과목 대화') : '다른 과목 대화' : '선택 안 됨'}</strong></div> : null}
-    {fixed ? <div className="session-toolbar assignment-chat-heading"><strong>과제 전용 · 전체 주차</strong><small>{active?.title ?? '과제 대화 준비 중…'}</small></div> : <div className="session-toolbar"><div className="session-menu" ref={menu}>
-      <button className="session-toggle" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><span>{active?.title ?? '대화 선택'}</span><Icon name="chevron" /></button>
-      {menuOpen ? <div className="session-dropdown" role="menu"><button aria-pressed={showArchived} title="보관한 대화 포함" aria-label="보관한 대화 포함" onClick={() => setShowArchived(!showArchived)}><Icon name="archive" />보관한 대화</button>{sessions.filter(s => (!s.archivedAt || showArchived) && (s.mode === 'independent' || s.courseId === courseId)).map(s => <button key={s.appSessionId} role="menuitem" aria-current={s.appSessionId === activeId} onClick={async () => { if (s.archivedAt) { const r = await invoke('session.archive', { appSessionId: s.appSessionId, archived: false }); if (!r.ok) return tell(s.appSessionId, '보관 해제 실패', r.error.message); await reload(); } onActiveId(s.appSessionId); setMenuOpen(false); }}><Icon name={s.mode === 'course' ? 'book' : 'chat'} /><span>{s.title}{s.archivedAt ? " · 보관됨" : ""}</span></button>)}{!sessions.length ? <p>새 대화를 시작하세요.</p> : null}</div> : null}
-    </div><button title="새 과목 대화" aria-label="새 과목 대화" disabled={creating} onClick={() => void create()}><Icon name="plus" /></button><button title="새 일반 대화 · 격리 없음" aria-label="새 일반 대화" disabled={creating} onClick={() => void create(true)}><Icon name="independent" /></button>{active ? <button title="이 대화가 만든 파일" aria-label="이 대화가 만든 파일" aria-pressed={outputsFor === active.appSessionId} onClick={() => setOutputsFor(o => (o === active.appSessionId ? undefined : active.appSessionId))}><Icon name="folder" /></button> : null}{active ? <button title="대화 보관" aria-label="대화 보관" disabled={busy || !!state?.busy} onClick={() => { const id = active.appSessionId; void action(id, async () => { const r = await invoke('session.archive', { appSessionId: id, archived: true }); if (r.ok) { await reload(); if (context.current.activeId === id) onActiveId(''); } else tell(id, '보관 실패', r.error.message); }); }}><Icon name="archive" /></button> : null}</div>}
-
-    {createError ? <p className="chat-error" role="alert">{createError}</p> : null}
-    {active && outputsFor === active.appSessionId ? <ChatOutputs key={active.appSessionId} appSessionId={active.appSessionId} busy={!!state?.busy} onClose={() => setOutputsFor(undefined)} /> : null}
+  return <div className="chat-desk" data-pane={pane}>
+    <nav className="chat-pane-switch" aria-label="채팅 화면 전환">
+      {([['sessions', '대화 목록'], ['conversation', '채팅'], ['board', '결과물']] as const).map(([id, label]) =>
+        <button key={id} type="button" aria-pressed={pane === id} onClick={() => setPane(id)}>{label}</button>)}
+    </nav>
+    <aside className="chat-sessions" aria-labelledby="chat-sessions-label" tabIndex={-1} data-chat-focus ref={sessionList}>
+      <header className="chat-column-head"><h2 id="chat-sessions-label">대화 목록</h2>
+        <button type="button" aria-label="보관한 대화 포함" aria-pressed={showArchived} title="보관한 대화 포함"
+          onClick={() => setShowArchived(value => !value)}><Icon name="archive" /></button>
+      </header>
+      <div className="chat-session-groups">
+        {assignmentId ? <button className="chat-session-row assignment-session" aria-current={fixed ? 'true' : undefined}
+          onClick={() => { onAssignment(); setPane('conversation'); }}>과제 전용 대화</button> : null}
+        {courses.map(course => <div className="chat-session-group" key={course.id}>
+          <div className="chat-group-label">
+            <h3><CourseName title={course.title} /></h3>
+            <button type="button" disabled={creating} aria-label={`${qualifiedCourseTitle(course.title)} 새 대화`} title="새 과목 대화"
+              onClick={() => void create(course.id)}><Icon name="plus" /></button>
+          </div>
+          {sessionRows(course.id)}
+        </div>)}
+        <div className="chat-session-group">
+          <div className="chat-group-label"><h3>일반 대화</h3>
+            <button type="button" disabled={creating} aria-label="새 일반 대화" title="새 일반 대화" onClick={() => void create()}><Icon name="plus" /></button>
+          </div>
+          {sessionRows()}
+        </div>
+      </div>
+    </aside>
+    <section className="rich-chat" aria-label="Claude Code 채팅" tabIndex={-1} data-chat-focus>
+      <header className="chat-conversation-head">
+        <div>
+          <div className="chat-target">{activeCourse ? qualifiedCourseTitle(activeCourse.title) : active ? '일반 대화' : 'Claude Code'}{assignmentConversation ? ' · 과제 전용' : ''}</div>
+          <h2>{active?.title ?? (fixed ? '과제 대화 준비 중…' : '채팅')}</h2>
+        </div>
+        {active && !assignmentConversation ? <button title="대화 보관" aria-label="대화 보관" disabled={busy || !!state?.busy} onClick={() => {
+          const id = active.appSessionId;
+          void action(id, async () => {
+            const r = await invoke('session.archive', { appSessionId: id, archived: true });
+            if (r.ok) { await reload(); if (context.current.activeId === id) onActiveId(''); }
+            else tell(id, '보관 실패', r.error.message);
+          });
+        }}><Icon name="archive" /></button> : null}
+      </header>
+    {screenLabel ? <div className="chat-screen-context" aria-label="채팅 화면 문맥"><span>현재 화면 · {screenLabel}</span></div> : null}
     {<>
       <div className="conversation-scroll" ref={list} onScroll={() => { if (list.current) nearBottom.current = list.current.scrollHeight - list.current.scrollTop - list.current.clientHeight < 80; }} role="log" aria-label="대화 기록">
-        {!state?.messages.length ? <div className="chat-welcome"><span className="claude-spark">✳</span><h3>{fixed ? '과제를 함께 다듬어요' : '함께 생각해볼까요?'}</h3><p>{fixed ? '이 과목의 모든 주차 자료를 읽을 수 있습니다. 초안 작성·수정을 요청하면 미리보기에 반영됩니다.' : '자료에 관해 묻거나, / 로 도구를 찾아보세요.'}</p>{!active && !fixed ? <button onClick={() => void create()} disabled={creating}>대화 시작</button> : null}</div> : null}
+        {!state?.messages.length ? <div className="chat-welcome"><span className="chat-welcome-icon"><Icon name="chat" /></span><h3>{fixed ? '과제를 함께 다듬어요' : '어떤 작업을 시작할까요?'}</h3><p>{fixed ? '이 과목의 주차 자료를 참고해 작성한 초안은 수업의 과제 화면에서 확인할 수 있습니다.' : '수업 내용을 묻거나, 결과물로 남길 작업을 요청해 보세요.'}</p>{!active && !fixed ? <button onClick={() => void create(courseId)} disabled={creating}>대화 시작</button> : null}</div> : null}
         {state?.messages.map(m => <article key={m.id} className={`conversation-message ${m.role}`}><div className="message-author">{m.role === 'user' ? '나' : m.role === 'assistant' ? 'Claude' : 'Claude Code'}</div>{m.text ? <MarkdownAnswer text={m.text} /> : null}{m.tools.map(t => <details className="tool-card" key={t.id}><summary><Icon name="code" /><span>{t.name}</span><Icon name="chevron" /></summary><pre>{t.input}</pre></details>)}</article>)}
         {state?.permissions.map(p => <PermissionCard key={p.id} permission={p} disabled={busy} onAnswer={(allow, answers) => { if (!activeId) return; const id = activeId; void action(id, async () => { const r = await invoke('chat.answer', { appSessionId: id, permissionId: p.id, allow, ...(answers ? { answers } : {}) }); if (r.ok) accept(id, r.data); else tell(id, '확인 요청', r.error.message); }); }} />)}
         {state?.busy ? <div className="working-status" role="status"><span />{state.permissions.length ? '확인을 기다리고 있어요' : 'Claude가 작업하고 있어요'}</div> : null}
         {note ? <aside className="chat-info"><button title="안내 닫기" aria-label="안내 닫기" onClick={() => setNotes(old => { const next = { ...old }; delete next[activeId!]; return next; })}>×</button><strong>{note.title}</strong><MarkdownAnswer text={note.text} />{note.settings ? <button onClick={() => void invoke('app.openSettings', { pane: note.settings! })}>시스템 설정 열기</button> : null}</aside> : null}
         {state?.error ? <p className="chat-error" role="alert">{state.error}</p> : null}
-        {active && !state?.connected ? <button disabled={busy} onClick={() => { const id = active.appSessionId; void action(id, async () => { const r = await invoke('chat.open', { appSessionId: id }); if (r.ok) accept(id, r.data); else tell(id, '연결 실패', r.error.message); }); }}><Icon name="refresh" /> 다시 연결</button> : null}
+        {active && !state?.connected ? <button disabled={busy} onClick={() => {
+          setNotes(old => { const next = { ...old }; delete next[active.appSessionId]; return next; });
+          setReconnect(value => value + 1);
+        }}><Icon name="refresh" /> 다시 연결</button> : null}
       </div>
-      {selectionRequest ? <div className="chat-selection"><span>{INTENT_LABEL[selectionRequest.intent]} · {selectionRequest.selection.page}쪽</span><button disabled={!activeId || !!selectionRequest.targetSessionId && selectionRequest.targetSessionId !== activeId} title="선택 문장을 입력창에 추가" onClick={() => { if (!activeId) return; const r = selectionRequest; setDraft(activeId, d => ({ ...d, text: `${d.text}${d.text ? '\n\n' : ''}${INTENT_LABEL[r.intent]} · ${r.selection.page}쪽 선택 문장\n${r.selection.text}` })); onSelectionUsed(r.id); input.current?.focus(); }}>추가</button>{selectionRequest.targetSessionId && selectionRequest.targetSessionId !== activeId ? <small>선택 당시 대화에서 추가하세요.</small> : null}</div> : null}
+      {selectionRequest ? <div className="chat-selection"><span>{INTENT_LABEL[selectionRequest.intent]} · {selectionRequest.selection.page}쪽</span><button disabled={!mayAddSelection} title="선택 문장을 입력창에 추가" onClick={() => { if (!activeId || !mayAddSelection) return; const r = selectionRequest; setDraft(activeId, d => ({ ...d, text: `${d.text}${d.text ? '\n\n' : ''}${INTENT_LABEL[r.intent]} · ${r.selection.page}쪽 선택 문장\n${r.selection.text}` })); onSelectionUsed(r.id); input.current?.focus(); }}>추가</button><button onClick={() => onSelectionUsed(selectionRequest.id)}>취소</button>{!mayAddSelection ? <small>현재 과목의 대화 또는 일반 대화를 선택하세요.</small> : null}</div> : null}
       {pending && pending.sessionId === activeId ? <div className="attachment-confirm"><strong>{pending.item.name}</strong><small>읽기 전용 전달 사본을 준비합니다. 전송은 별도입니다.</small><button disabled={busy} onClick={() => { const p = pending; void action(p.sessionId, async () => { const confirm = await invoke('attachments.confirm', { appSessionId: p.sessionId, attachmentId: p.item.id }); if (!confirm.ok) return tell(p.sessionId, '첨부 실패', confirm.error.message); const r = await invoke('terminal.stage', { appSessionId: p.sessionId, attachmentId: p.item.id }); if (!r.ok) return tell(p.sessionId, '첨부 실패', r.error.message); setDraft(p.sessionId, d => ({ ...d, attachments: [...d.attachments, { id: p.item.id, name: p.item.name, text: r.data.text }] })); setPending(undefined); }); }}>첨부 확인</button><button disabled={busy} onClick={() => { const p = pending; void action(p.sessionId, async () => { const r = await invoke('attachments.remove', { appSessionId: p.sessionId, attachmentId: p.item.id }); if (r.ok) setPending(undefined); else tell(p.sessionId, '첨부 취소 실패', r.error.message); }); }}>취소</button></div> : null}
       {rewind && rewind.sessionId === activeId ? <div className="attachment-confirm"><strong>파일 복구 미리보기</strong><pre>{rewind.item.result.error ?? ((rewind.item.result.filesChanged ?? []).join('\n') || '변경할 파일이 없습니다.')}</pre><small>체크포인트에 기록된 파일만 복구합니다. 새로 만든 파일은 삭제됩니다. Bash·외부 변경과 대화 기록은 복구하지 않습니다.</small><button disabled={busy || !rewind.item.result.canRewind || !rewind.item.result.filesChanged?.length} onClick={() => { const target = rewind; void action(target.sessionId, async () => { const r = await invoke('chat.rewind', { appSessionId: target.sessionId, messageId: target.item.id, preview: false }); if (r.ok) { tell(target.sessionId, '파일 복구', r.data.canRewind ? `엔진이 파일 복구를 완료했습니다.${r.data.skippedLinks ? ' 안전하게 복구할 수 없어 제외한 파일: ' + r.data.skippedLinks + '개' : ''}` : r.data.error ?? '복구하지 못했습니다.'); setRewind(undefined); } else tell(target.sessionId, '복구 실패', r.error.message); }); }}>이 파일 복구</button><button onClick={() => setRewind(undefined)}>취소</button></div> : null}
       {activeId ? <div className="rich-composer"><div className="composer">
@@ -214,10 +307,17 @@ export function RichChatPanel({ courseId, courseTitle, activeId, onActiveId, sel
           if (showCommands && ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key)) { e.preventDefault(); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') setCommandIndex(i => (i + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length); else { setDraft(activeId, d => ({ ...d, text: '/' + choices[Math.min(commandIndex, choices.length - 1)]!.name + ' ' })); } return; }
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
         }} />
-        <div className="composer-actions"><button disabled={busy || !!pending} aria-label="파일 첨부" title="파일 첨부" onClick={() => void attach('local')}><Icon name="plus" /></button><button disabled={busy || !!pending} aria-label="화면 캡처" title="화면 캡처" onClick={() => void attach('capture')}><Icon name="capture" /></button>{selectedAssets.map(a => <button key={a.id} disabled={busy || !!pending} title={`자료 첨부: ${a.name}`} aria-label={`자료 첨부: ${a.name}`} onClick={() => void attach('asset', a.id)}><Icon name="book" /></button>)}<span className="composer-spacer" />{state?.busy ? <button disabled={busy} className="send-button" aria-label="응답 중지" title="응답 중지" onClick={() => { const id = activeId; void action(id, async () => { const r = await invoke('chat.interrupt', { appSessionId: id }); if (r.ok) accept(id, r.data); else tell(id, '중지 실패', r.error.message); }); }}><Icon name="stop" /></button> : <button className="send-button" disabled={blocked || busy || !state?.connected || !!pending || !draft.text.trim() && !draft.attachments.length} aria-label="메시지 전송" title="메시지 전송" onClick={() => void send()}><Icon name="send" /></button>}</div>
+        <div className="composer-actions"><button disabled={busy || !!pending} aria-label="파일 첨부" title="파일 첨부" onClick={() => void attach('local')}><Icon name="plus" /></button><button disabled={busy || !!pending} aria-label="화면 캡처" title="화면 캡처" onClick={() => void attach('capture')}><Icon name="capture" /></button>{sameCourse && selectedAssets.map(a => <button key={a.id} disabled={busy || !!pending} title={`자료 첨부: ${a.name}`} aria-label={`자료 첨부: ${a.name}`} onClick={() => void attach('asset', a.id)}><Icon name="book" /></button>)}<span className="composer-spacer" />{state?.busy ? <button disabled={busy} className="send-button" aria-label="응답 중지" title="응답 중지" onClick={() => { const id = activeId; void action(id, async () => { const r = await invoke('chat.interrupt', { appSessionId: id }); if (r.ok) accept(id, r.data); else tell(id, '중지 실패', r.error.message); }); }}><Icon name="stop" /></button> : <button className="send-button" disabled={blocked || busy || !state?.connected || !!pending || !draft.text.trim() && !draft.attachments.length} aria-label="메시지 전송" title="메시지 전송" onClick={() => void send()}><Icon name="send" /></button>}</div>
       </div><Details title={<>대화 설정 <small>{MODE_LABEL[state?.mode ?? "default"]}</small></>} className="chat-settings"><div className="chat-controls"><select ref={modelPicker} aria-label="모델" title="/model" disabled={disabled} value={currentModel?.value ?? ''} onChange={e => configure({ model: e.target.value })}><option value="" disabled>기본 모델</option>{state?.models.map(m => <option key={m.value} value={m.value}>{m.displayName}</option>)}</select><select ref={effortPicker} aria-label="추론 강도" title="/effort · 다음 요청부터" disabled={disabled || !currentModel} value={state?.effort ?? 'default'} onChange={e => configure({ effort: e.target.value })}><option value="default">기본 강도</option>{currentModel?.supportedEffortLevels?.map(l => <option key={l} value={l}>{l}</option>)}</select><select ref={modePicker} aria-label="실행 모드" title="/plan · /permissions" disabled={disabled} value={state?.mode ?? 'default'} onChange={e => configure({ mode: e.target.value })}>{Object.entries(MODE_LABEL).filter(([key]) => key !== 'auto' || currentModel?.supportsAutoMode).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div></Details><div className="chat-environment" title="Claude Code 구독 로그인 · 전역 설정을 사용하는 일반 환경">일반 환경{state?.mode === 'acceptEdits' ? ' · 파일 편집 자동 승인' : state?.mode === 'auto' ? ' · 자동 판단: 위험한 작업은 Claude Code가 묻거나 막음' : ''}</div></div> : null}
     </>}
-  </section>;
+    </section>
+    <aside className="chat-board" aria-label="결과물 보드" tabIndex={-1} data-chat-focus>
+      <ChatOutputs key={active?.appSessionId ?? 'empty'} appSessionId={active?.appSessionId} busy={!!state?.busy} />
+    </aside>
+    {createError ? <div className="chat-desk-error" role="alert"><span>{createError}</span>
+      <button type="button" onClick={() => { setCreateError(''); void reload(); }}>목록 새로 고침</button>
+    </div> : null}
+  </div>;
 }
 
 function PermissionCard({ permission, disabled, onAnswer }: { permission: State['permissions'][number]; disabled: boolean; onAnswer: (allow: boolean, answers?: Record<string, string>) => void }) {

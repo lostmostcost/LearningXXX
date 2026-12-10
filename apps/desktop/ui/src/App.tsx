@@ -5,7 +5,7 @@ import type { Course, IpcResponse, LectureMention, MediaAsset, PreferredLanguage
 import { FIXTURE_MANIFEST, loadFixtureAsset } from "./fixtures.ts";
 import { invoke, onHostPush } from "./host-api.ts";
 import { onAssistNavigation, type AssistNavigation } from './assist-navigation.ts';
-import { isNarrow, nextPanel, readToolsWidth, toggleWorkspaceTool, TOOLS_WIDTH_KEY, workspacePanels } from "./layout.ts";
+import { isNarrow, nextPanel, readToolsWidth, TOOLS_WIDTH_KEY, workspacePanels } from "./layout.ts";
 import type { Panel, WorkspaceSection, WorkspaceTools } from "./layout.ts";
 import { screenContextLabel, screenViewing, type ScreenContext } from './screen-context.ts';
 import { Dashboard, Icon, entriesOf } from "./StudyUI.tsx";
@@ -78,12 +78,28 @@ export function App() {
   const [semester, setSemester] = useState<SemesterPage>('home');
   const [section,setSection]=useState<WorkspaceSection>("book");
   const [tools, setTools] = useState<WorkspaceTools>({ chat: false, memo: false });
-  const toolsOpen = tools.chat || tools.memo;
-  const openTool = (tool: keyof WorkspaceTools) => setTools(value => ({ ...value, [tool]: true }));
-  const toggleTool = (tool: keyof WorkspaceTools) => {
-    setTools(value => toggleWorkspaceTool(value, tool));
-    document.getElementById(`toggle-${tool}`)?.focus();
+  const toolsOpen = tools.memo;
+  const [assignmentChat, setAssignmentChat] = useState(true);
+  const chatReturn = useRef<HTMLElement>(null);
+  const openTool = (tool: keyof WorkspaceTools) => {
+    if (tool === 'chat' && !tools.chat) {
+      chatReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setAssignmentChat(true);
+    }
+    setTools(value => tool === 'memo' ? { chat: false, memo: true } : { ...value, chat: true });
   };
+  const closeChat = () => {
+    setTools(value => ({ ...value, chat: false }));
+    requestAnimationFrame(() => {
+      const origin = chatReturn.current;
+      (origin?.isConnected && origin.getClientRects().length ? origin : document.getElementById('toggle-chat'))?.focus();
+    });
+  };
+  const toggleMemo = () => {
+    setTools(value => ({ ...value, memo: !value.memo }));
+    document.getElementById('toggle-memo')?.focus();
+  };
+  useEffect(() => { if (tools.chat) document.getElementById('chat-return')?.focus(); }, [tools.chat]);
   const [weekIndex,setWeekIndex]=useState(0);
   // WBS-082: the course summary (course.md) open in the viewer instead of a material.
   const [knowledgeOpen,setKnowledgeOpen]=useState(false);
@@ -216,7 +232,7 @@ export function App() {
   useEffect(() => {
     setSelected((current) => current && library ? [...library.notices, ...library.weeks.flatMap((w) => w.entries), ...library.other].find((e) => e.resource.id === current.resource.id) : undefined);
   }, [library]);
-  const panels = workspacePanels(windowWidth, home, section, tools);
+  const panels = workspacePanels(windowWidth, home, section, tools.memo);
   const weekList = useMemo(() => library?.weeks.map((w) => w.week) ?? [], [library]);
 
   const refresh = useCallback(async () => {
@@ -274,13 +290,14 @@ export function App() {
   }, []);
   // Getting started: settings brings the card back; it lives on the dashboard.
   useEffect(() => {
-    const show = () => { setSemester('home'); setHome(true); };
+    const show = () => { setTools(value => ({ ...value, chat: false })); setSemester('home'); setHome(true); };
     window.addEventListener(REOPEN_EVENT, show);
     return () => window.removeEventListener(REOPEN_EVENT, show);
   }, []);
   // Alerts: a clicked macOS alert opens its course at the right place (or the dashboard).
   useEffect(() => onHostPush((push) => {
     if (push.kind !== "app.openCourse") return;
+    setTools(value => ({ ...value, chat: false }));
     if (!push.courseId) { setSemester('home'); setHome(true); return; }
     const id = push.courseId, to = push.section ?? "book";
     if (to === 'media') setMediaMode('capture');
@@ -329,8 +346,7 @@ export function App() {
   ) : null;
 
   const selectAction = (selection: SelectedText, intent: SelectionIntent) => {
-    setSelectionRequest({ id: crypto.randomUUID(), selection: { ...selection }, intent,
-      ...(activeSessionId ? { targetSessionId: activeSessionId } : {}) });
+    setSelectionRequest({ id: crypto.randomUUID(), selection: { ...selection }, intent });
     openTool('chat');
   };
   const selectionUsed = useCallback((id: string) => setSelectionRequest((r) => r?.id === id ? undefined : r), []);
@@ -351,10 +367,17 @@ export function App() {
     (event: KeyboardEvent) => {
       if (event.key !== "F6") return;
       event.preventDefault();
+      if (tools.chat) {
+        const regions = [...document.querySelectorAll<HTMLElement>('[data-chat-focus]')].filter(node => node.getClientRects().length);
+        const index = regions.findIndex(node => node.contains(document.activeElement));
+        const offset = event.shiftKey ? -1 : 1;
+        regions[index < 0 ? 0 : (index + offset + regions.length) % regions.length]?.focus();
+        return;
+      }
       const active = panels.find((p) => refs.current[p]?.contains(document.activeElement));
       refs.current[nextPanel(active, panels, event.shiftKey)]?.focus();
     },
-    [panels,home],
+    [panels, tools.chat],
   );
   useEffect(() => {
     window.addEventListener("keydown", onKeyDown);
@@ -370,7 +393,7 @@ export function App() {
   const openExplanation = () => { if (!library?.weeks[weekIndex]) return; setHome(false); setSection('book'); setExplanationOpen(true); setKnowledgeOpen(false); setPlaying(undefined); setTray(false);  };
   const navigateSection = (id: SemesterPage | WorkspaceSection | "review") => {
     setHome(isSemesterPage(id));
-    if (narrow) setTools({ chat: false, memo: false });
+    setTools(value => ({ chat: false, memo: narrow ? false : value.memo }));
     setTray(false);
     if (isSemesterPage(id)) { setSemester(id); return; }
     setExplanationOpen(false);
@@ -408,8 +431,8 @@ export function App() {
     empty={library ? <WeekTasks library={library} status={learning.status} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} onSelect={selectEntry} onOpenQuiz={(item) => void openQuiz(item)} /> : undefined} />;
 
   return (
-    <div className={`app study-app semester-app ${narrow ? 'narrow' : ''} ${home ? 'at-home' : ''}`}>
-      <nav className="semester-nav" aria-label="학기 탐색">
+    <div className={`app study-app semester-app ${narrow ? 'narrow' : ''} ${home ? 'at-home' : ''}${tools.chat ? ' chat-active' : ''}`}>
+      <nav className="semester-nav" aria-label="학기 탐색" inert={tools.chat}>
         <img className="semester-brand" src={brandLogo} alt="YOLO UNIV" />
         {semesterPages.map(page => <button key={page.id} aria-current={(home ? semester === page.id : page.id === 'courses') ? 'page' : undefined} onClick={() => navigateSection(page.id)}>
           <Icon name={page.icon}/><span>{page.title}</span>
@@ -418,7 +441,7 @@ export function App() {
           <Icon name="book"/><span>수업으로 복귀</span>
         </button>}
       </nav>
-      <header className="topbar">
+      <header className="topbar" inert={tools.chat}>
         {LMS_LAB && <small className="build-tag">합성 LMS · {now.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>}
         <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : activeCourseTitle ? <CourseName title={activeCourseTitle}/> : '과목'}</strong>
         {devLabel && <small className="build-tag" title={buildDetail(build)}>{devLabel}</small>}
@@ -428,12 +451,12 @@ export function App() {
         {IN_APP || FIXTURE_MODE ? <JobQueue duplicateNames={duplicateNames} /> : null}
         {IN_APP && !FIXTURE_MODE ? <ThemeToggle /> : null}
         {IN_APP && !FIXTURE_MODE ? <SignInSettings /> : null}
-        <div className="global-tool-toggles" role="group" aria-label="우측 패널">
-          <button id="toggle-chat" type="button" aria-label={tools.chat ? '채팅 닫기' : '채팅 열기'} aria-pressed={tools.chat} aria-controls="global-chat" title="채팅" onClick={() => toggleTool('chat')}><Icon name="chat"/><span>채팅</span></button>
-          <button id="toggle-memo" type="button" aria-label={tools.memo ? '메모 닫기' : '메모 열기'} aria-pressed={tools.memo} aria-controls="global-memo" title="메모" onClick={() => toggleTool('memo')}><Icon name="edit"/><span>메모</span></button>
+        <div className="global-tool-toggles" role="group" aria-label="학습 도구">
+          <button id="toggle-chat" type="button" aria-label="채팅 열기" aria-controls="global-chat" title="채팅" onClick={() => openTool('chat')}><Icon name="chat"/><span>채팅</span></button>
+          <button id="toggle-memo" type="button" aria-label={tools.memo ? '메모 닫기' : '메모 열기'} aria-pressed={tools.memo} aria-controls="global-memo" title="메모" onClick={toggleMemo}><Icon name="edit"/><span>메모</span></button>
         </div>
       </header>
-      <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
+      <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} inert={tools.chat} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
       <section className="home-view" aria-label="학기 작업공간" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
       {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry,weekLabel)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
@@ -519,18 +542,10 @@ export function App() {
             weeks={weekList} lectures={lectures.rows} status={learning.status} selectedAssetId={mediaAssetId} onSelectAsset={setMediaAssetId} onChanged={recordingsChanged} /> : <p className="empty-tool">과목을 선택한 뒤 녹음·전사를 확인하세요.</p>}
         </>)}
       </div>
-      <aside className={`global-tools${tools.chat && tools.memo ? ' both-open' : ''}`} aria-label="우측 도구" hidden={!toolsOpen}>
+      <aside className="global-tools" aria-label="우측 도구" hidden={!toolsOpen}>
         {!narrow && toolsOpen ? <ToolsResizer width={toolsWidth} onChange={resizeTools} onReset={resetTools} /> : null}
-        {panel('chat', '채팅 패널', <>
-          <header className="global-tool-heading"><h2 id="global-chat-title">채팅</h2><button type="button" aria-label="채팅 패널 닫기" onClick={() => toggleTool('chat')}>×</button></header>
-          <div className="global-tool-body" id="global-chat" aria-labelledby="global-chat-title">
-            {window.host ? <RichChatPanel screenLabel={screenContextLabel(screenContext)} viewing={viewing} selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id} courseTitle={activeCourseTitle}
-              activeId={assignmentScope ? assignment.state?.sessionId : activeSessionId} onActiveId={id => { if (!assignmentScope) setActiveSessionId(id); }} fixed={!!assignmentScope} blocked={assignment.state?.phase === 'generating' && !!assignmentScope}
-              selectionRequest={assignmentScope ? undefined : selectionRequest} onSelectionUsed={selectionUsed} /> : <p className="empty-tool">앱 안에서 실행하면 채팅할 수 있습니다.</p>}
-          </div>
-        </>)}
         {panel('memo', '메모 패널', <>
-          <header className="global-tool-heading"><h2 id="global-memo-title">메모</h2><button type="button" aria-label="메모 패널 닫기" onClick={() => toggleTool('memo')}>×</button></header>
+          <header className="global-tool-heading"><h2 id="global-memo-title">메모</h2><button type="button" aria-label="메모 패널 닫기" onClick={toggleMemo}>×</button></header>
           <div className="global-tool-body" id="global-memo" aria-labelledby="global-memo-title">
             {(IN_APP || FIXTURE_MODE) && library ? <MemoPanel key={library.course.id} courseId={library.course.id} weeks={weekList}
               weekId={visibleEntry?.resource.weekId ?? (weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined)}
@@ -539,6 +554,19 @@ export function App() {
         </>)}
       </aside>
       </div>
+      <section className="chat-workspace" id="global-chat" aria-label="AI 채팅 작업공간" hidden={!tools.chat}>
+        <header className="chat-workspace-bar">
+          <button id="chat-return" data-chat-focus type="button" aria-label="수업으로 복귀" onClick={closeChat}><span aria-hidden="true">←</span> 수업으로 복귀</button>
+          <h1>AI 채팅</h1>
+        </header>
+        {window.host ? <RichChatPanel visible={tools.chat} courses={courses} screenLabel={screenContextLabel(screenContext)} viewing={viewing}
+          selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id}
+          activeId={assignmentScope && assignmentChat ? assignment.state?.sessionId : activeSessionId}
+          onActiveId={id => { setAssignmentChat(false); setActiveSessionId(id); }}
+          assignmentId={assignmentScope ? assignment.state?.sessionId : undefined} onAssignment={() => setAssignmentChat(true)}
+          fixed={!!assignmentScope && assignmentChat} blocked={assignment.state?.phase === 'generating' && !!assignmentScope && assignmentChat}
+          selectionRequest={selectionRequest} onSelectionUsed={selectionUsed} /> : <p className="empty-tool">앱 안에서 실행하면 채팅할 수 있습니다.</p>}
+      </section>
     </div>
   );
 }

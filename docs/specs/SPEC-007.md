@@ -62,11 +62,11 @@ PNG와 JSON에는 모드, 생성 시각, CSS 크기와 실제 PNG 픽셀 크기,
 
 
 ## CR-111 · 새 레이아웃의 사용자 흐름
-`debug`는 과목 선택 열기 → 과목 선택 → 주차 열기 → 자료 선택 순서를 지킨다. 상단 채팅/메모 열기·닫기는 실제 버튼이며 모든 주 화면에서 접근한다. 녹음·전사는 좌측 목적별 버튼 → 원본 선택 → 전사 확인 순서다. 좁은 화면에서는 도구를 닫아 콘텐츠로 돌아온다. 이미 열린 패널은 화면 이동 중 유지한다.
+`debug`는 과목 선택 → 주차와 자료 선택 → 상단 **채팅 열기** → 대화 만들기 → 메시지 전송 → 자동 제목과 결과물 미리보기 → **수업으로 복귀** 순서를 따른다. 복귀 후 동일 PDF 쪽과 기존 메모가 유지되는지 확인한다. 다른 대화로 전환했을 때 결과물과 초안이 섞이지 않는지, 좁은 창에서 **대화 목록 / 채팅 / 결과물** 버튼으로 이동할 수 있는지 검증한다. 녹음·전사는 좌측 목적별 버튼 → 원본 선택 → 전사 확인 순서다.
 
-`assist`의 `section`은 `home/schedule/courses/grades/batch/book/info/tasks/notice/media/review`다. `tab: chat/memo`는 해당 전역 패널을 열며 다른 패널을 닫지 않는다. courseId/resourceId/section 없이 tab만 요청하면 현재 주 화면을 유지하고 과목 미선택 상태에서도 열 수 있다. 이전 `tab: recording/transcripts`는 `media` 화면의 녹음·가져오기 및 원본·전사 보기로 연결한다. `home` 단독 탐색은 유지하며, 다른 화면에서도 채팅/메모는 동일한 실제 토글 버튼으로 닫는다. 탐색 단축 이외의 권한·전송·제출 확인 규칙은 그대로다.
+`assist`의 `section`은 `home/schedule/courses/grades/batch/book/info/tasks/notice/media/review`다. `tab: chat`은 채팅 작업공간, `tab: memo`는 수업 화면의 메모를 연다. 과목·자료·화면을 지정하지 않은 채팅 단축은 현재 화면을 복귀 대상으로 유지한다. 기존 `tab: recording/transcripts`는 `media`의 녹음·가져오기 및 원본·전사 보기로 연결한다. 탐색 단축 이외의 권한·전송·제출 확인 규칙은 그대로다.
 
-수용 시나리오: `node apps/desktop/host/scripts/layout-smoke.mjs`(debug), 같은 명령 `--assist`(별도 증거). 같은 React/CSS의 배경 PNG로 자료+채팅·두 도구·녹음/전사·좁은 화면을 검토한다. 합성 데이터 확인은 실제 마이크 권한·실음 녹음·Claude 응답·전사 엔진 실행의 입증이 아니다.
+수용 시나리오: `node apps/desktop/host/scripts/app-control-smoke.mjs --layout`(debug), 같은 명령에 `--assist` 추가(별도 증거). 실제 React/CSS의 배경 PNG에 넓은 대화 작업공간과 좁은 창의 채팅·결과물, 복귀한 메모를 담는다. 합성 제목과 결과물은 화면 동작의 근거다. 실제 Claude 생성과 네이티브 파일 열기는 각각 별도로 확인한다.
 
 
 ## CR-112 · 주차별 녹음 탐색 시나리오

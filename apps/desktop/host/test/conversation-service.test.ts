@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk/core';
 import type { Session } from '@learningxxx/contracts';
 import { ConversationService, type ConversationOptions } from '../src/conversation-service.ts';
+import { conversationTitlePrompt, engineConversationTitle } from '../src/conversation-title.ts';
 class FakeQuery {
   stopped = false; wake?: (() => void) | undefined; frames: SDKMessage[] = []; changes: unknown[] = []; rejects = false;
   async *[Symbol.asyncIterator]() { while (!this.stopped) { const f = this.frames.shift(); if (f) yield f; else await new Promise<void>(r => this.wake = r); } }
@@ -18,10 +19,10 @@ class FakeQuery {
   async interrupt(options: unknown) { this.changes.push(options); return { still_queued: [], cancelled: [] }; }
   close() { this.stopped = true; this.wake?.(); }
 }
-function setup(t: { after: (f: () => void | Promise<void>) => void }, prepareCourse?: ConversationOptions['prepareCourse']) {
+function setup(t: { after: (f: () => void | Promise<void>) => void }, prepareCourse?: ConversationOptions['prepareCourse'], naming?: Pick<ConversationOptions, 'generateTitle' | 'acceptTitle'>) {
   const root = mkdtempSync(join(tmpdir(), 'rich-service-')), id = randomUUID(); const q = new FakeQuery(); let options: Options; let created = 0;
-  const session = { appSessionId: id, engine: 'chat', mode: 'independent', status: 'idle' } as Session;
-  const service = new ConversationService({ ...(prepareCourse ? { prepareCourse } : {}), root, getSession: () => session, rename() {}, nativeActive: () => false, prepare: async () => '/official/claude', sessions: { info: async () => undefined, list: async () => [], messages: async () => [] }, createQuery: ((args: { options: Options }) => { options = args.options; return (++created === 1 ? q : new FakeQuery()) as unknown as Query; }) as never });
+  const session = { appSessionId: id, engine: 'chat', mode: 'independent', status: 'idle', ...(naming ? { awaitingTitle: true } : {}) } as Session;
+  const service = new ConversationService({ ...naming, ...(prepareCourse ? { prepareCourse } : {}), root, getSession: () => session, rename() {}, nativeActive: () => false, prepare: async () => '/official/claude', sessions: { info: async () => undefined, list: async () => [], messages: async () => [] }, createQuery: ((args: { options: Options }) => { options = args.options; return (++created === 1 ? q : new FakeQuery()) as unknown as Query; }) as never });
   t.after(async () => { await service.stopAll(); rmSync(root, { recursive: true, force: true }); });
   return { id, q, service, options: () => options, created: () => created };
 }
@@ -98,12 +99,47 @@ test('simultaneous reconnects reserve one replacement before awaiting the discon
  const [a,b]=await Promise.all([f.service.open(f.id),f.service.open(f.id)]);
  assert.equal(f.created(),2);assert.equal(a.connected,true);assert.equal(b.connected,true);
 });
-test('the eighth session can reconnect without counting its own reservation twice',async t=>{
+test('the connection limit preserves busy conversations and replaces only an idle connection',async t=>{
  const root=mkdtempSync(join(tmpdir(),'chat-cap-')), ids=Array.from({length:9},()=>randomUUID()), queries:FakeQuery[]=[];
  const service=new ConversationService({root,getSession:id=>({appSessionId:id,engine:'chat',mode:'independent',status:'idle'} as Session),rename(){},nativeActive:()=>false,prepare:async()=>'/official/claude',sessions:{info:async()=>undefined,list:async()=>[],messages:async()=>[]},createQuery:(()=>{const q=new FakeQuery();queries.push(q);return q as unknown as Query;}) as never});
  t.after(async()=>{await service.stopAll();rmSync(root,{recursive:true,force:true});});
- await Promise.all(ids.slice(0,8).map(id=>service.open(id)));await assert.rejects(service.open(ids[8]!));
- queries[7]!.close();await tick();await service.open(ids[7]!);assert.equal(queries.length,9);
+ const existing = ids.slice(0, 8);
+ await Promise.all(existing.map(id => service.open(id)));
+ await Promise.all(existing.map(id => service.send(id, '합성 작업', randomUUID())));
+ await assert.rejects(service.open(ids[8]!), /작업 중/);
+ queries[7]!.emit({ type: 'system', subtype: 'session_state_changed', state: 'idle' });
+ await tick();
+ await service.open(ids[8]!);
+ assert.equal(queries.length, 9);
+ assert.ok(queries[7]!.stopped);
+ assert.equal(service.state(ids[0]!).busy, true);
+});
+test('automatic title waits for a reply, uses the first request and runs only once', async t => {
+  const requests: string[] = [], titles: string[] = [];
+  const f = setup(t, undefined, {
+    generateTitle: async prompt => { requests.push(prompt); return '“진리표 비교”\n'; },
+    acceptTitle: (id, title) => { assert.equal(id, f.id); titles.push(title); },
+  });
+  await f.service.open(f.id);
+  await f.service.send(f.id, 'AND와 OR 진리표를 비교해 줘', randomUUID());
+  assert.deepEqual(requests, []);
+  f.q.emit({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'text', text: '진리표입니다.' }] } });
+  const result = { type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 } };
+  f.q.emit(result);
+  await tick();
+  assert.deepEqual(requests, ['AND와 OR 진리표를 비교해 줘']);
+  assert.deepEqual(titles, ['진리표 비교']);
+  await f.service.send(f.id, '다음 예제', randomUUID());
+  f.q.emit(result);
+  await tick();
+  assert.equal(requests.length, 1);
+});
+test('title metadata ignores the raw prompt fallback and the title request omits staged attachment paths', () => {
+  assert.equal(engineConversationTitle({ summary: 'Explain AND', firstPrompt: 'Explain AND using a truth table' }, ''), '');
+  assert.equal(engineConversationTitle({ summary: '키워드', customTitle: '“진리표 비교”' }, ''), '진리표 비교');
+  const prompt = conversationTitlePrompt('Explain AND\n\n사용자가 확인한 첨부 "slide.pdf": "/example/slide.pdf"', 'A truth table');
+  assert.match(prompt, /Explain AND/);
+  assert.doesNotMatch(prompt, /slide\.pdf/);
 });
 test('course identity is appended on startup and refreshed on every real prompt after compact',async t=>{
  let revision=1,calls=0;

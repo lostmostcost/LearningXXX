@@ -11,7 +11,7 @@ import type { AudioImporter } from "./audio-import.ts";
 import type { Handlers } from "./router.ts";
 import type { SessionService } from "./session-service.ts";
 
-export function createHandlers(sessions: SessionService, library: LibraryService, files: FileService, attachments?: AttachmentService, credentials?: CredentialService, recordings?: RecordingService, media?: MediaService, conversations?: ConversationService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter): Handlers {
+export function createHandlers(sessions: SessionService, library: LibraryService, files: FileService, attachments?: AttachmentService, credentials?: CredentialService, recordings?: RecordingService, media?: MediaService, conversations?: ConversationService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter, assignmentSession?: (id: string) => boolean): Handlers {
   const inputs = () => { if (!attachments) throw new Error("Attachment service unavailable"); return attachments; };
   const signIn = () => { if (!credentials) throw new Error("Credential service unavailable"); return credentials; };
   const recorder = () => { if (!recordings) throw new Error("Recording service unavailable"); return recordings; };
@@ -77,12 +77,13 @@ export function createHandlers(sessions: SessionService, library: LibraryService
     },
     "library.asset": (request) => library.asset(request),
     "session.create": async (request) => ({ session: sessions.create(request) }),
-    "session.list": async (request) => ({ sessions: sessions.list(request) }),
+    "session.list": async (request) => ({ sessions: sessions.list(request).map(session => assignmentSession?.(session.appSessionId) ? { ...session, assignmentChat: true as const } : session) }),
     "session.rename": async (request) => {
       if (conversations?.active(request.appSessionId)) { await conversations.rename(request.appSessionId, request.title); return { session: sessions.get(request.appSessionId) }; }
       return { session: sessions.rename(request) };
     },
     "session.archive": async (request) => {
+      if (request.archived && assignmentSession?.(request.appSessionId)) throw Object.assign(new Error("assignment conversation"), { appError: { code: "INVALID_REQUEST", message: "과제 전용 대화는 과제 화면에서 관리합니다.", retryable: false } });
       if (request.archived) {
         if (conversations?.active(request.appSessionId) && conversations.state(request.appSessionId).busy) throw new Error('진행 중인 작업을 중지한 뒤 보관하세요.');
         await conversations?.close(request.appSessionId);

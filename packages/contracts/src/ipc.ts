@@ -318,10 +318,10 @@ export const IpcChannels = {
   "submit.cancelRule": { request: z.object({ ruleId: Id }), response: z.object({}) },
   "session.create": {
     request: z.discriminatedUnion("mode", [
-      z.object({ mode: z.literal("course"), courseId: Id, engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200) }),
+      z.object({ mode: z.literal("course"), courseId: Id, engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200).optional() }),
       // No courseId field at all: the browsing course cannot be passed in.
-      z.strictObject({ mode: z.literal("independent"), engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200) }),
-    ]),
+      z.strictObject({ mode: z.literal("independent"), engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200).optional() }),
+    ]).refine(value => value.engine === "chat" || !!value.title, { message: "title is required outside Claude chat" }),
     response: z.object({ session: Session }),
   },
   "session.list": {
@@ -535,6 +535,7 @@ export type IpcResponse<C extends IpcChannel> = z.infer<(typeof IpcChannels)[C][
 /** Host → renderer push messages. */
 export const HostPush = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("run.event"), event: RunEvent }),
+  z.object({ kind: z.literal("chat.title"), appSessionId: Id, title: z.string().min(1).max(200) }),
   z.object({ kind: z.literal("collection.progress"), syncRun: SyncRun }),
   /** The host stopped a recording on its own (sleep, low disk): the renderer stops capturing. */
   z.object({ kind: z.literal("recording.stopped"), recording: Recording, asset: MediaAsset.optional() }),

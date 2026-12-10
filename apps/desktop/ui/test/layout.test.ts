@@ -1,28 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isNarrow, NARROW_WIDTH, nextPanel, toggleWorkspaceTool, workspacePanels } from "../src/layout.ts";
+import { isNarrow, NARROW_WIDTH, nextPanel, workspacePanels } from "../src/layout.ts";
 
 test("wide windows show the current main screen and only enabled tools", () => {
-  assert.deepEqual(workspacePanels(1280, false, "tasks", { chat: true, memo: false }), ["library", "viewer", "chat"]);
-  assert.deepEqual(workspacePanels(1280, false, "book", { chat: false, memo: false }), ["viewer"]);
+  assert.deepEqual(workspacePanels(1280, false, "tasks", true), ["library", "viewer", "memo"]);
+  assert.deepEqual(workspacePanels(1280, false, "book", false), ["viewer"]);
 });
 
-test('global chat and memo toggle independently and recover the main content when both close', () => {
-  let tools = { chat: false, memo: false };
-  assert.deepEqual(workspacePanels(1280, true, 'book', tools), ['home']);
-  tools = toggleWorkspaceTool(tools, 'chat'); tools = toggleWorkspaceTool(tools, 'memo');
-  assert.deepEqual(workspacePanels(1280, true, 'book', tools), ['home', 'chat', 'memo']);
-  tools = toggleWorkspaceTool(tools, 'chat');
-  assert.deepEqual(workspacePanels(700, false, 'media', tools), ['memo']);
-  tools = toggleWorkspaceTool(tools, 'memo');
-  assert.deepEqual(workspacePanels(700, false, 'media', tools), ['media']);
-  assert.deepEqual(workspacePanels(1280, false, 'tasks', tools), ['library', 'viewer']);
+test('the memo shares a wide Home view and replaces a narrow study view', () => {
+  assert.deepEqual(workspacePanels(1280, true, 'book', false), ['home']);
+  assert.deepEqual(workspacePanels(1280, true, 'book', true), ['home', 'memo']);
+  assert.deepEqual(workspacePanels(700, false, 'media', true), ['memo']);
+  assert.deepEqual(workspacePanels(700, false, 'media', false), ['media']);
+  assert.deepEqual(workspacePanels(1280, false, 'tasks', false), ['library', 'viewer']);
 });
 
 test("narrow windows show the enabled global tools or the main screen", () => {
-  assert.deepEqual(workspacePanels(700, false, "tasks", { chat: false, memo: false }), ["library", "viewer"]);
-  assert.deepEqual(workspacePanels(700, false, "book", { chat: false, memo: false }), ["viewer"]);
-  assert.deepEqual(workspacePanels(700, false, "book", { chat: true, memo: false }), ["chat"]);
+  assert.deepEqual(workspacePanels(700, false, "tasks", false), ["library", "viewer"]);
+  assert.deepEqual(workspacePanels(700, false, "book", false), ["viewer"]);
+  assert.deepEqual(workspacePanels(700, false, "book", true), ["memo"]);
 });
 
 test("the narrow boundary is exact", () => {
@@ -31,19 +27,19 @@ test("the narrow boundary is exact", () => {
 });
 
 test("F6 cycles forward and wraps", () => {
-  const all = workspacePanels(1280, false, "tasks", { chat: true, memo: false });
+  const all = workspacePanels(1280, false, "tasks", true);
   assert.equal(nextPanel(undefined, all), "library");
   assert.equal(nextPanel("library", all), "viewer");
-  assert.equal(nextPanel("chat", all), "library");
+  assert.equal(nextPanel("memo", all), "library");
 });
 
 test("Shift+F6 cycles backward and wraps", () => {
-  const all = workspacePanels(1280, false, "tasks", { chat: true, memo: false });
-  assert.equal(nextPanel("library", all, true), "chat");
+  const all = workspacePanels(1280, false, "tasks", true);
+  assert.equal(nextPanel("library", all, true), "memo");
 });
 
 test("focus on a hidden panel returns to the first visible one", () => {
-  assert.equal(nextPanel("chat", workspacePanels(700, false, "book", { chat: false, memo: false })), "viewer");
+  assert.equal(nextPanel("memo", workspacePanels(700, false, "book", false)), "viewer");
 });
 
 test("WBS-103: the tools column stays between its minimum and what leaves the middle readable", async () => {

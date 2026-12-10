@@ -145,6 +145,7 @@ export function createLearningSources(canvasToken: () => string | undefined): im
     attendanceItem: (id, itemId) => lx(`courses/${encodeURIComponent(id)}/attendance_items/${encodeURIComponent(itemId)}`),
     assignments: (id) => canvas().getList(`/api/v1/courses/${encodeURIComponent(id)}/assignments?include[]=submission&per_page=100`),
     quizzes: (id) => canvas().getList(`/api/v1/courses/${encodeURIComponent(id)}/quizzes?per_page=100`),
+    enrollments: (id) => canvas().getList(`/api/v1/courses/${encodeURIComponent(id)}/enrollments?user_id=self&per_page=10`),
   };
 }
 

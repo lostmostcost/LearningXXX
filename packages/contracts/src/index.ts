@@ -13,6 +13,7 @@ export * from "./learning.ts";
 export * from "./events.ts";
 export * from "./ipc.ts";
 export * from "./todos.ts";
+export * from "./overview.ts";
 export * from "./artifacts.ts";
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: AppError };

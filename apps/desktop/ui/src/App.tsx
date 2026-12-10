@@ -46,6 +46,7 @@ import type { PageLocation, SelectedText, SelectionIntent, SelectionRequest } fr
 
 /** `?fixture` shows the synthetic course (WBS-013); otherwise material comes from the host's local library (WBS-012). */
 const FIXTURE_MODE = new URLSearchParams(window.location.search).has("fixture");
+const LMS_LAB = new URLSearchParams(window.location.search).has("labTime");
 const IN_APP = window.host !== undefined;
 
 /** Collected courses and the chosen one's material (the first by default), read from disk by the host; works offline. */
@@ -414,6 +415,7 @@ export function App() {
         </button>}
       </nav>
       <header className="topbar">
+        {LMS_LAB && <small className="build-tag">합성 LMS · {now.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>}
         <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : library?.course.title ?? '과목'}</strong>
         {devLabel && <small className="build-tag" title={buildDetail(build)}>{devLabel}</small>}
         {recState !== "idle" ? <button type="button" className={`rec-pill ${recState}`} onClick={() => openRecordingCourse()} title="녹음 중인 과목의 녹음 화면으로">{recLight}{courses.find(c => c.id === recordingSession.snapshot.active?.courseId)?.title} {recState === "paused" ? "녹음 일시정지" : "녹음 중"}</button> : null}

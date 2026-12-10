@@ -46,7 +46,7 @@ export async function startFixtureAgent(uiEntry: string, output: string, flow: A
 }
 
 /** Stdio is inherited only by the child started by our CLI. No socket/HTTP/CDP port. */
-export async function attachAgent(window: BrowserWindow, output: string, mode: 'fixture' | 'local', flow: AgentFlow = 'debug'): Promise<void> {
+export async function attachAgent(window: BrowserWindow, output: string, mode: 'fixture' | 'local', flow: AgentFlow = 'debug', labDate?: string): Promise<void> {
   const stat = lstatSync(output);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) throw new Error('Agent output must be a private owned directory');
   const out = realpathSync(output), web = window.webContents;
@@ -105,7 +105,7 @@ export async function attachAgent(window: BrowserWindow, output: string, mode: '
           const path = join(out, `${c.name}.png`);
           // Refuse overwrites and symlinks. Each piece of evidence has an explicit unique name.
           writeFileSync(path, image, { flag: 'wx', mode: 0o600 });
-          evidence = { image: path, sha256: createHash('sha256').update(image).digest('hex'), uiHtmlSha256, mode, flow, shortcutsUsed,
+          evidence = { image: path, sha256: createHash('sha256').update(image).digest('hex'), uiHtmlSha256, mode, flow, shortcutsUsed, ...(labDate ? { source: 'lms-lab', labDate } : {}),
             evidenceUse: flow === 'debug' ? 'user-journey-verification' : 'assisted-operation-not-debug-evidence',
             pixels: { width: image.readUInt32BE(16), height: image.readUInt32BE(20) },
             generatedAt: new Date().toISOString(), viewport: window.getContentSize(), snapshot: state,
@@ -123,7 +123,7 @@ export async function attachAgent(window: BrowserWindow, output: string, mode: '
   };
   const lines = new AgentLines();
   // Publish readiness before attaching the flowing stdin listener, including piped scripts.
-  send({ ready: true, mode, flow, shortcutsUsed, navigationShortcuts: flow === 'assist' ? ['catalog', 'navigate'] : [],
+  send({ ready: true, mode, flow, shortcutsUsed, ...(labDate ? { source: 'lms-lab', labDate } : {}), navigationShortcuts: flow === 'assist' ? ['catalog', 'navigate'] : [],
     evidenceUse: flow === 'debug' ? 'user-journey-verification' : 'assisted-operation-not-debug-evidence', snapshot: await snapshot(), output: resolve(out) });
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk: string) => {

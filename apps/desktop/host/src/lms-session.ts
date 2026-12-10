@@ -1,3 +1,4 @@
+import { labFetch } from "./lms-lab.ts";
 import { CanvasClient, KHU_CANVAS_BASE_URL, LearningXClient } from "@learningxxx/collector";
 import { BrowserWindow, dialog, net, session } from "electron";
 import { KHU_LOGIN_URL, type SchoolLoginDeps, type SignInPage } from "./school-login.ts";
@@ -8,7 +9,11 @@ import { isAllowedLoginUrl, LOGIN_WEB_PREFERENCES } from "./window-options.ts";
  * The school's cookies end when the app quits; saved sign-in details or a
  * Canvas token (credential-store.ts) re-create or replace them (WBS-040).
  */
-const LMS_PARTITION = "persist:lms";
+export const LMS_PARTITION = "persist:lms";
+
+function lmsFetch(lms: Electron.Session): typeof fetch {
+  return labFetch() ?? ((input, init) => lms.fetch(String(input), init));
+}
 
 /**
  * Canvas through the sign-in session, or with the user's own Canvas access
@@ -21,7 +26,7 @@ export function createLmsClient(canvasToken: () => string | undefined = () => un
       const token = canvasToken();
       return token ? { Authorization: `Bearer ${token}` } : {};
     },
-    fetch: ((input, init) => lms.fetch(String(input), init)) as typeof globalThis.fetch,
+    fetch: lmsFetch(lms),
   });
 }
 
@@ -49,7 +54,7 @@ export function createLearningXClient(): LearningXClient {
   const lms = session.fromPartition(LMS_PARTITION);
   return new LearningXClient({
     getToken: learningxToken,
-    fetch: ((input, init) => lms.fetch(String(input), init)) as typeof globalThis.fetch,
+    fetch: lmsFetch(lms),
   });
 }
 
@@ -57,7 +62,7 @@ export function createLearningXClient(): LearningXClient {
 export function schoolLoginDeps(trace?: (step: string) => void): SchoolLoginDeps {
   const lms = session.fromPartition(LMS_PARTITION);
   return {
-    fetch: ((input, init) => lms.fetch(String(input), init)) as typeof globalThis.fetch,
+    fetch: lmsFetch(lms),
     cookie: async (url, name) => (await lms.cookies.get({ url, name }))[0]?.value,
     signedIn: async () => (await learningxToken()) !== undefined,
     ...(trace ? { trace } : {}),
@@ -118,8 +123,15 @@ export function allowedRedirectFetch(allowedOrigins: readonly string[]): typeof 
   return (async (input, init) => {
     let url = new URL(String(input)).href;
     const headers = new Headers(init?.headers);
+    const local = labFetch();
     for (let hop = 0; ; hop += 1) {
-      const next = await redirectTarget(lms, url, headers, init?.signal);
+      let next: string | undefined;
+      if (local) {
+        const response = await local(url, { ...init, redirect: "manual" });
+        next = response.status >= 300 && response.status < 400 ? response.headers.get("location") ?? undefined : undefined;
+        if (!next) return response;
+        await response.body?.cancel();
+      } else next = await redirectTarget(lms, url, headers, init?.signal);
       if (next === undefined) break;
       const target = new URL(next, url);
       if (hop === MAX_REDIRECTS || target.protocol !== "https:" || !allowedOrigins.includes(target.origin)) return new Response(null, { status: 302 });
@@ -134,7 +146,7 @@ export function createLearningSources(canvasToken: () => string | undefined): im
   const lms = session.fromPartition(LMS_PARTITION);
   const lx = async (path: string) => {
     const token = await learningxToken();
-    const response = await lms.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), Accept: "application/json" } });
+    const response = await lmsFetch(lms)(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), Accept: "application/json" } });
     if (response.status === 401 || response.status === 403) throw Object.assign(new Error("auth"), { appError: { code: "AUTH_REQUIRED" } });
     if (!response.ok) throw new Error(`learningx ${response.status}`);
     return (await response.json()) as unknown;
@@ -169,7 +181,7 @@ export function windowSignInPage(contents: Electron.WebContents): SignInPage {
     cookie: async (url, name) => (await lms.cookies.get({ url, name }))[0]?.value,
     webSignedIn: async (timeoutMs) => {
       for (const until = Date.now() + timeoutMs; Date.now() < until; await new Promise((r) => setTimeout(r, 1000))) {
-        const self = await lms.fetch(`${KHU_CANVAS_BASE_URL}/api/v1/users/self`, { redirect: "manual", headers: { Accept: "application/json" } }).catch(() => undefined);
+        const self = await lmsFetch(lms)(`${KHU_CANVAS_BASE_URL}/api/v1/users/self`, { redirect: "manual", headers: { Accept: "application/json" } }).catch(() => undefined);
         if (self?.status === 200) return true;
       }
       return false;
@@ -385,7 +397,7 @@ export function createCanvasHttp(canvasToken: () => string | undefined): import(
       // Cookies and the token go to the LMS only; the upload host gets just the file and the fields Canvas gave.
       if (target.origin !== new URL(KHU_CANVAS_BASE_URL).origin) {
         if (target.protocol !== "https:") throw Object.assign(new Error("upload url"), { appError: { code: "SOURCE_CHANGED", message: "업로드 주소가 안전하지 않습니다.", retryable: false } });
-        return globalThis.fetch(target.href, { method, ...(body ? { body } : {}), redirect: "manual" }).catch(() => {
+        return (labFetch() ?? globalThis.fetch)(target.href, { method, ...(body ? { body } : {}), redirect: "manual" }).catch(() => {
           throw Object.assign(new Error("network"), { appError: { code: "DOWNLOAD_FAILED", message: "업로드 서버에 연결하지 못했습니다. 다시 시도하세요.", retryable: true } });
         });
       }
@@ -398,7 +410,7 @@ export function createCanvasHttp(canvasToken: () => string | undefined): import(
       // instead of returning it, so every other LMS call reads a redirect as the login page.
       const upload = method === "POST" && body instanceof FormData;
       try {
-        return await lms.fetch(target.href, { method, headers, ...(body ? { body } : {}), redirect: upload ? "follow" : "manual" });
+        return await lmsFetch(lms)(target.href, { method, headers, ...(body ? { body } : {}), redirect: upload ? "follow" : "manual" });
       } catch (error) {
         if (!upload && /redirect/i.test(String(error))) throw Object.assign(new Error("redirect"), { appError: { code: "AUTH_REQUIRED", message: "학교 로그인이 만료되었습니다. 설정에서 학교 로그인을 확인한 뒤 다시 제출하세요.", retryable: false } });
         throw Object.assign(new Error("network"), { appError: { code: "DOWNLOAD_FAILED", message: "LMS에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.", retryable: true } });

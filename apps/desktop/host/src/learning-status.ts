@@ -249,7 +249,8 @@ export class LearningStatusService {
     if (!course) return undefined;
     const cached = this.#cached(account, courseId);
     const now = (this.#o.now ?? (() => new Date()))();
-    if (cached && !refresh && now.getTime() - Date.parse(cached.fetchedAt) < (this.#o.maxAgeMs ?? 10 * 60_000)) return cached;
+    const age = cached ? now.getTime() - Date.parse(cached.fetchedAt) : Infinity;
+    if (cached && !refresh && age >= 0 && age < (this.#o.maxAgeMs ?? 10 * 60_000)) return cached;
     const key = `${account}:${courseId}`;
     const running = this.#inflight.get(key);
     if (running) return running;

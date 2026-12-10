@@ -81,3 +81,26 @@ Package checks do not by themselves establish successful real LMS/Claude calls, 
 `packages/cli-adapter/src/text-compatibility.ts`의 검사 또는 스트림 해석을 바꾸면 TEXT_COMPAT_POLICY revision도 올린다(flags는 해시에 포함). 검증 metadata에 사용자 텍스트·인증/원시 응답을 넣지 않는다. 재확인이 필요하면 해당 private 캐시 JSON만 지울 수 있으며 다음 작업에서 다시 검사한다. legacy independent/app_modify 버전 목록과 기존 G0 증거를 이 캐시로 확장하지 않는다. 일반 SDK/native 채팅의 환경·권한 정책도 별개다.
 
 실제 합성 확인: `node --experimental-strip-types apps/desktop/host/scripts/text-compat-smoke.ts`. 별도 임시 캐시를 사용하며 구독 사용량을 소량 쓴다. API/provider 환경 검사를 우회하지 않는다. 사용자 강의는 보내지 않으며, 결과는 CLI 엔진 확인과 UI fixture 검사로 각각 기록한다.
+
+## 종강 후 LMS 수집 재현 (WBS-135)
+
+macOS의 프로젝트 Node에서 실제 앱을 로컬 합성 LMS에 연결한다.
+
+```sh
+node apps/desktop/host/scripts/app-control.mjs --mode local \
+  --lms-date 2026-09-09T12:00:00+09:00 --profile /private/tmp/yolo-lms-lab-profile
+node apps/desktop/host/scripts/lms-lab-smoke.mjs
+```
+
+| 기준 시각 (한국) | 확인할 상태 |
+|---|---|
+| 2026-09-04 12:00 | 자료 수집 가능. 2주차 공지·영상·과제 제출은 아직 시작 전 |
+| 2026-09-09 12:00 | 공지·강의계획서·PDF·영상·과제 수집. 과제 제출과 영상 출석 기간 |
+| 2026-09-16 12:00 | 마감 이후 지각 제출 기간 |
+| 2026-09-23 12:00 | 제출 종료, 지난 과제와 미시청 강의 상태 |
+
+`--lms-auth signed-out`으로 로그인 필요 상태에서 시작할 수 있다. 설정에서 아이디 `test-student`, 비밀번호 `test-password`로 합성 SSO를 검증한다. Canvas 토큰 경로는 `synthetic-canvas-token`을 사용한다. 기본값은 합성 로그인 상태다.
+
+같은 `--profile`에서 날짜를 바꾸면 원본, 학습 기록, 제출 시도 기록이 이어진다. 시간을 되감아 개방 조건만 비교하려면 새 프로필 경로를 쓴다. 일반 앱 및 다른 CLI 프로필과 분리된다. 앱 화면의 **합성 LMS** 표기로 확인한다. 지원하는 호출을 합성 데이터로 재현하며 새 학교 API 동작, 실제 SSO/MFA, 미지원 자료 유형, 실계정 권한·과금·OS 권한은 별도로 검증한다.
+
+실제 창을 띄우려면 같은 명령에 `--lms-ui visible`을 추가한다. 터미널을 열어둔 상태로 앱 창을 클릭해 합성 강의·퀴즈 창을 열거나 제출할 테스트 파일을 고른다. 제출을 눌러도 이 프로필 안의 합성 Canvas에만 기록된다. 창을 닫거나 터미널에 `{"op":"stop"}`을 보내 종료한다.

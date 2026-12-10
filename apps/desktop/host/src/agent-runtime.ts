@@ -24,8 +24,15 @@ export function agentFlow(argv = process.argv): AgentFlow {
   return value;
 }
 
+/** Fixture data variant: `fresh` is a Mac that just installed the app (getting started). */
+export function agentFixture(argv = process.argv): 'default' | 'fresh' {
+  const value = argv.find(a => a.startsWith('--agent-fixture='))?.slice('--agent-fixture='.length) ?? 'default';
+  if (value !== 'default' && value !== 'fresh') throw new Error('Invalid fixture variant');
+  return value;
+}
+
 /** Fixture renderer uses the production UI bundle and no preload, host services, credentials or network. */
-export async function startFixtureAgent(uiEntry: string, output: string, flow: AgentFlow = 'debug'): Promise<void> {
+export async function startFixtureAgent(uiEntry: string, output: string, flow: AgentFlow = 'debug', variant: 'default' | 'fresh' = 'default'): Promise<void> {
   const isolated = session.fromPartition(`agent-fixture-${process.pid}`);
   isolated.setPermissionRequestHandler((_web, _permission, answer) => answer(false));
   isolated.setPermissionCheckHandler(() => false);
@@ -34,7 +41,7 @@ export async function startFixtureAgent(uiEntry: string, output: string, flow: A
     webPreferences: { ...WEB_PREFERENCES, session: isolated, backgroundThrottling: false } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', e => e.preventDefault());
-  await window.loadFile(uiEntry, { search: flow === 'assist' ? 'fixture&agentFlow=assist' : 'fixture' });
+  await window.loadFile(uiEntry, { search: (flow === 'assist' ? 'fixture&agentFlow=assist' : 'fixture') + (variant === 'fresh' ? '&fresh' : '') });
   await attachAgent(window, output, 'fixture', flow);
 }
 

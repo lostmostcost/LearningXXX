@@ -35,6 +35,7 @@ import { VideoFile, VideoViewer, useVideoLectures } from "./VideoLectures.tsx";
 import { rowsForWeek } from "./video-lectures.ts";
 import { openPdfInBrowser } from "./pdf-browser.ts";
 import { SignInSettings } from "./SignInSettings.tsx";
+import { REOPEN_EVENT } from "./getting-started.ts";
 import { ThemeToggle } from "./ThemeControls.tsx";
 import { syncStatusText } from "./sync-status.ts";
 import { Viewer } from "./Viewer.tsx";
@@ -277,6 +278,12 @@ export function App() {
       setStatus(result.error.message);
     }
   }, []);
+  // Getting started: settings brings the card back; it lives on the dashboard.
+  useEffect(() => {
+    const show = () => setHome(true);
+    window.addEventListener(REOPEN_EVENT, show);
+    return () => window.removeEventListener(REOPEN_EVENT, show);
+  }, []);
   // WBS-062: collect once when the app starts; sign-in and errors show as for the button.
   useEffect(() => {
     if (IN_APP && !FIXTURE_MODE && claimLaunchSync(window.sessionStorage)) void collect();
@@ -417,7 +424,7 @@ export function App() {
       <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
       <section className="home-view" aria-label="대시보드" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
-      {home?<Dashboard fixture={FIXTURE_MODE} courses={courses} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(()=>{if(courseRef.current===id&&entry)setSelected(entry);});}}/>:null}
+      {home?<Dashboard fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(()=>{if(courseRef.current===id&&entry)setSelected(entry);});}}/>:null}
       </section>
       <main className={`panels mode-${section}`} hidden={home || section === 'media'}>
         <div className={`week-tray ${tray?'is-open':''} ${trayDismissed?'is-dismissed':''}`} onMouseLeave={() => setTray(false)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTray(false); }}>

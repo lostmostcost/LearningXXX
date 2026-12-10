@@ -8,6 +8,7 @@ import { signInSummary } from "./signin.ts";
 import { Details } from './Details.tsx';
 import { ThemeSetting } from "./ThemeControls.tsx";
 import { PREFERENCES_EVENT } from "./theme.ts";
+import { OPEN_SETTINGS_EVENT, REOPEN_EVENT, writeDismissed } from "./getting-started.ts";
 
 /**
  * Saves the school ID/password and the Canvas access token on this Mac
@@ -34,6 +35,13 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
     void invoke("credentials.status", {}).then(r => { if (alive) { if (r.ok) apply(r.data); else setMessage(r.error.message); } }).catch(() => { if (alive) setMessage('로그인 설정을 불러오지 못했습니다.'); });
     return () => { alive = false; };
   }, [reload]);
+
+  // Getting started: the dashboard card's "자동 로그인 설정" opens this dialog.
+  useEffect(() => {
+    const open = () => { setMessage(""); setReload(v => v + 1); if (!dialog.current?.open) dialog.current?.showModal(); };
+    window.addEventListener(OPEN_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
+  }, []);
 
   const run = async (work: () => ReturnType<typeof invoke<"credentials.status">>, done: string) => {
     if (requestBusy.current) return;
@@ -81,6 +89,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <ThemeSetting />
         <Details title="자동화 설정"><AutomationSettings /></Details>
         <HeygenSettings status={status} onStatus={apply} />
+        <button type="button" onClick={() => { writeDismissed(window.localStorage, false); window.dispatchEvent(new Event(REOPEN_EVENT)); dialog.current?.close(); }}>시작하기 안내 다시 보기</button>
         <button type="button" onClick={() => dialog.current?.close()}>닫기</button>
       </dialog>
     </>

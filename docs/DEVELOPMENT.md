@@ -36,6 +36,12 @@ node apps/desktop/host/scripts/app-control-smoke.mjs --local
 node apps/desktop/host/scripts/app-control.mjs --mode local --profile /tmp/yolo-agent-profile
 ```
 
+처음 설치한 Mac의 화면(시작하기 카드: Claude Code 없음, 전사 엔진 없음, 학교 로그인 저장 안 됨)은 `--fixture fresh`로 시작합니다(fixture 모드에서만). fixture의 "터미널에서 설치·로그인"은 누를 때마다 설치 → 로그인 순서로 합성 상태만 바꿉니다. local 모드에서 같은 버튼은 실제 터미널을 열기 때문에 `NATIVE_REQUIRED`로 멈춥니다.
+
+```sh
+node apps/desktop/host/scripts/app-control.mjs --fixture fresh
+```
+
 코드 테스트는 기본 `--flow debug`를 사용합니다. 앱 조작용 에이전트가 메뉴를 건너뛰고 탐색하려면 `--flow assist`를 명시합니다. 두 flow는 데이터 모드(`fixture`/`local`)와 독립적입니다.
 
 ```sh

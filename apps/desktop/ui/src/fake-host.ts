@@ -55,6 +55,8 @@ export function installFakeHost(courseTitle: string): void {
   let fakeTheme = "system";
   let fixtureExams: { id: string; weekIds: string[]; markdown: string; generatedAt: string }[] = [];
   let fakeLoginItem = false;
+  let fixtureOwnTimes: { day: string; start: string; end: string; place?: string }[] | undefined;
+  const fixtureTimes = () => fresh ? [] : [{ courseId: FIXTURE_MANIFEST.course.id, title: FIXTURE_MANIFEST.course.title, ...(fixtureOwnTimes ? { meetings: fixtureOwnTimes, source: 'manual' } : { meetings: [{ day: '화', start: '09:00', end: '10:15', place: '합성관 101' }], source: 'syllabus' }) }];
   let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true, menuBar: true, classAlerts: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
@@ -119,6 +121,9 @@ export function installFakeHost(courseTitle: string): void {
     // As in the installed app: opening at login can be turned on and off.
     'app.loginItem': () => ok({ available: true, enabled: fakeLoginItem, needsApproval: false }),
     'app.setLoginItem': (p) => { fakeLoginItem = !!p.enabled; return ok({ available: true, enabled: fakeLoginItem, needsApproval: false }); },
+    // A synthetic timetable as if read from the syllabus; the student may change it.
+    'timetable.get': () => ok({ courses: fixtureTimes() }),
+    'timetable.set': (p) => { if (p.meetings === null) fixtureOwnTimes = undefined; else fixtureOwnTimes = p.meetings as typeof fixtureOwnTimes; return ok({ courses: fixtureTimes() }); },
     // The fixture's save dialog: as if the student chose the default file.
     'calendar.export': () => ok({ saved: true, deadlines: 3, classes: 2, fileName: 'YOLO UNIV 학기 일정.ics' }),
     'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },

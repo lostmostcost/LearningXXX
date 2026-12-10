@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ClaudeReadiness, CredentialStatus, SttStatus } from "@learningxxx/contracts";
 import { invoke } from "./host-api.ts";
-import { OPEN_SETTINGS_EVENT, REOPEN_EVENT, allFinished, gettingStartedSteps, progressText, readDismissed, writeDismissed, type Step } from "./getting-started.ts";
+import { OPEN_SETTINGS_EVENT, OPEN_TIMETABLE_EVENT, REOPEN_EVENT, TIMETABLE_CONFIRMED_EVENT, allFinished, confirmTimetable, gettingStartedSteps, progressText, readDismissed, readTimetableConfirmed, writeDismissed, type Step } from "./getting-started.ts";
 
 /**
  * The first thing a student who just installed the app sees on the dashboard:
@@ -9,13 +9,16 @@ import { OPEN_SETTINGS_EVENT, REOPEN_EVENT, allFinished, gettingStartedSteps, pr
  * does it. Hidden once everything is ready, or until settings brings it back
  * when the student chose "나중에 하기".
  */
-export function GettingStarted({ courses, collecting, syncText, onCollect }: { courses: number; collecting: boolean; syncText: string; onCollect: () => void }) {
+export function GettingStarted({ courses, collecting, syncText, onCollect, timetable, accountKey }: { courses: number; collecting: boolean; syncText: string; onCollect: () => void; timetable?: { total: number; withTimes: number } | undefined; accountKey?: string | undefined }) {
   const [dismissed, setDismissed] = useState(() => readDismissed(window.localStorage));
   const [credentials, setCredentials] = useState<CredentialStatus>();
   const [claude, setClaude] = useState<ClaudeReadiness>();
   const [engine, setEngine] = useState<SttStatus>();
   const [busy, setBusy] = useState<string>();
   const [note, setNote] = useState("");
+  const [confirmedFor, setConfirmedFor] = useState<string>();
+  useEffect(() => { const done = () => setConfirmedFor(accountKey); window.addEventListener(TIMETABLE_CONFIRMED_EVENT, done); return () => window.removeEventListener(TIMETABLE_CONFIRMED_EVENT, done); }, [accountKey]);
+  const timetableConfirmed = !!accountKey && (confirmedFor === accountKey || readTimetableConfirmed(window.localStorage, accountKey));
 
   const readClaude = useCallback(async (refresh: boolean) => {
     const r = await invoke("app.claudeStatus", { refresh }).catch(() => undefined);
@@ -57,7 +60,7 @@ export function GettingStarted({ courses, collecting, syncText, onCollect }: { c
     return () => clearInterval(timer);
   }, [dismissed, courses]);
 
-  const steps = gettingStartedSteps({ courses, collecting, syncText, credentials, claude, engine });
+  const steps = gettingStartedSteps({ courses, collecting, syncText, credentials, claude, engine, timetable, timetableConfirmed });
   if (dismissed || allFinished(steps)) return null;
 
   const act = async (key: string, work: () => Promise<void>) => {
@@ -85,6 +88,10 @@ export function GettingStarted({ courses, collecting, syncText, onCollect }: { c
         <button className="primary-action" disabled={collecting} onClick={onCollect}>{collecting ? "가져오는 중…" : "과목 가져오기"}</button>
         <button disabled={!!busy} onClick={() => window.dispatchEvent(new Event(OPEN_SETTINGS_EVENT))}>자동 로그인 설정</button>
       </>;
+      case "timetable": return courses > 0 && timetable ? <>
+        <button className="primary-action" onClick={() => window.dispatchEvent(new Event(OPEN_TIMETABLE_EVENT))}>시간표 보기·고치기</button>
+        <button disabled={!accountKey} onClick={() => { if (accountKey) confirmTimetable(accountKey); }}>맞아요</button>
+      </> : null;
       case "claude": return <>
         {claude?.state === "not_installed" || claude?.state === "not_logged_in"
           ? <button className="primary-action" disabled={!!busy} onClick={() => void openTerminal()}>{claude.state === "not_installed" ? "터미널에서 설치·로그인" : "터미널에서 로그인"}</button>

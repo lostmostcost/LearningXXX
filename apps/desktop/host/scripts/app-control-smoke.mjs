@@ -68,6 +68,11 @@ try {
   }
   if (mode === 'fixture' && flow === 'debug') {
     // WBS-119: dashboard → one touch → confirm the plan → background run → done; a dismissed plan starts nothing.
+    // First-run card: the timetable read from the syllabus is confirmed with the card's own button, which closes the card.
+    await until(s => s.text.includes('시간표 확인') && s.controls.some(c => c.name === '맞아요'));
+    await click('맞아요');
+    await until(s => !s.text.includes('시작하기') && !s.controls.some(c => c.name === '맞아요'));
+    checks.push('Getting started: timetable confirmed from the card, card closes');
     await until(s => s.controls.some(c => c.name === '한 번에 처리' && !c.disabled));
     await click('한 번에 처리');
     await until(s => s.text.includes('밀린 학습을 한 번에 처리할까요?'));

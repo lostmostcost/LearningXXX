@@ -1,5 +1,5 @@
 import { DRIVE_SCOPE } from "./drive.ts";
-import { page, s256, type OwnerAuthEnv } from "./owner-auth.ts";
+import { escapeHtml, page, s256, type OwnerAuthEnv } from "./owner-auth.ts";
 
 /**
  * /drive/connect: the owner gives this Worker access to their Google Drive.
@@ -13,6 +13,7 @@ const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 const STATE_PREFIX = "drive-state:";
 const STATE_TTL_SECONDS = 600;
+const AUTH_TIMEOUT_MS = 10_000;
 
 export interface DriveAuthDeps {
   kv: KVNamespace;
@@ -45,6 +46,11 @@ export async function handleDriveAuth(request: Request, env: OwnerAuthEnv, deps:
 <form method="post"><button>구글로 연결</button></form>`);
   }
   if (request.method !== "POST") return new Response("허용하지 않는 요청입니다.", { status: 405 });
+  const origin = request.headers.get("Origin");
+  const fetchSite = request.headers.get("Sec-Fetch-Site");
+  if ((origin && origin !== url.origin) || fetchSite === "cross-site") {
+    return page("요청을 거절했습니다", "<p>다른 사이트에서는 드라이브 연결을 시작할 수 없습니다.</p>", undefined, 403);
+  }
   const state = crypto.randomUUID().replace(/-/g, "");
   const verifier = crypto.randomUUID() + crypto.randomUUID();
   await deps.kv.put(STATE_PREFIX + state, verifier, { expirationTtl: STATE_TTL_SECONDS });
@@ -65,7 +71,7 @@ export async function handleDriveAuth(request: Request, env: OwnerAuthEnv, deps:
 }
 
 async function finish(request: Request, env: OwnerAuthEnv, deps: DriveAuthDeps, fetchFn: typeof globalThis.fetch, verifier: string): Promise<Response> {
-  const fail = (text: string, status = 400) => page("드라이브를 연결하지 못했습니다", `<p>${text}</p><p><a href="/drive/connect">다시 연결</a></p>`, undefined, status);
+  const fail = (text: string, status = 400) => page("드라이브를 연결하지 못했습니다", `<p>${escapeHtml(text)}</p><p><a href="/drive/connect">다시 연결</a></p>`, undefined, status);
   if (!env.OWNER_EMAIL || !env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return fail("Worker 비밀값이 없습니다.", 503);
   const code = new URL(request.url).searchParams.get("code");
   if (!code) return fail("구글에서 연결을 취소했습니다.");
@@ -73,11 +79,12 @@ async function finish(request: Request, env: OwnerAuthEnv, deps: DriveAuthDeps, 
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: callbackUrl(request), grant_type: "authorization_code", code_verifier: verifier }).toString(),
+    signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
   });
   const token = await res.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; scope?: string };
   if (!res.ok || !token.access_token) return fail("구글 로그인을 마치지 못했습니다.");
-  const revoke = () => fetchFn("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: token.refresh_token ?? token.access_token! }).toString() }).catch(() => undefined);
-  const info = await fetchFn(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${token.access_token}` } });
+  const revoke = () => fetchFn("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: token.refresh_token ?? token.access_token! }).toString(), signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) }).catch(() => undefined);
+  const info = await fetchFn(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) });
   const user = await info.json().catch(() => ({})) as { email?: string; email_verified?: boolean };
   const owner = env.OWNER_EMAIL.trim().toLowerCase();
   if (!info.ok || user.email_verified !== true || user.email?.trim().toLowerCase() !== owner) {

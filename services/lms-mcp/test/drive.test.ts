@@ -120,6 +120,20 @@ test("a file the owner keeps anywhere in Drive is read by id, within the size li
   await assert.rejects(sync.download("missing", 100), /찾지 못했습니다/);
 });
 
+test("download and taggedKeys persist expired status immediately on invalid_grant", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  drive.refreshError = "invalid_grant";
+  await assert.rejects(sync.download("f1", 100), /만료/);
+  const status = sync.status();
+  assert.ok(status.connected && status.expired, "download persisted expired state");
+
+  sync.connect("rt2", "owner@example.com");
+  await assert.rejects(sync.taggedKeys("tag1"), /만료/);
+  const status2 = sync.status();
+  assert.ok(status2.connected && status2.expired, "taggedKeys persisted expired state");
+});
+
 test("a lecture file goes into the course's folders under YOLO UNIV, tagged, and the tagged list finds it", async () => {
   const { drive, sync } = setup();
   sync.connect("rt", "owner@example.com");

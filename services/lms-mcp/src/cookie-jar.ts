@@ -22,6 +22,7 @@ export interface StoredCookie {
 
 const SCHOOL_HOST = /(^|\.)khu\.ac\.kr$/;
 const MAX_REDIRECTS = 10;
+const DEFAULT_TIMEOUT_MS = 15_000;
 /** The school answers Chrome on a Mac, as it does for the app's Electron window. */
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
@@ -57,10 +58,12 @@ export class CookieJar {
   #cookies: StoredCookie[];
   readonly #now: () => number;
   readonly #fetch: typeof globalThis.fetch;
+  readonly #timeoutMs: number;
 
-  constructor(options: { saved?: readonly StoredCookie[]; now?: () => number; fetch?: typeof globalThis.fetch } = {}) {
+  constructor(options: { saved?: readonly StoredCookie[]; now?: () => number; fetch?: typeof globalThis.fetch; timeoutMs?: number } = {}) {
     this.#now = options.now ?? (() => Date.now());
     this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.#cookies = (options.saved ?? []).filter((c) => c.expires === undefined || c.expires > this.#now());
   }
 
@@ -96,7 +99,7 @@ export class CookieJar {
       const val = at < 0 ? "" : attribute.slice(at + 1).trim();
       if (key === "domain" && val) {
         const d = val.replace(/^\./, "").toLowerCase();
-        if (!domainMatches(url.hostname, d)) return; // a host cannot set cookies for another
+        if (!domainMatches(url.hostname, d) || !SCHOOL_HOST.test(d)) return; // never set cookies for another host or outside khu.ac.kr
         domain = d;
         hostOnly = false;
       } else if (key === "path" && val.startsWith("/")) path = val;
@@ -152,12 +155,14 @@ export class CookieJar {
       const cookie = this.header(url);
       if (cookie) sent.set("Cookie", cookie);
       if (!sent.has("User-Agent")) sent.set("User-Agent", USER_AGENT);
-      const response = await this.#fetch(url, { method, headers: sent, redirect: "manual", ...(body !== undefined && body !== null ? { body } : {}), ...(init?.signal ? { signal: init.signal } : {}) });
+      const signal = init?.signal ?? (this.#timeoutMs > 0 ? AbortSignal.timeout(this.#timeoutMs) : undefined);
+      const response = await this.#fetch(url, { method, headers: sent, redirect: "manual", ...(body !== undefined && body !== null ? { body } : {}), ...(signal ? { signal } : {}) });
       this.store(url, response.headers.getSetCookie());
       const location = response.headers.get("location");
       if (response.status < 300 || response.status >= 400 || location === null || init?.redirect === "manual") return response;
       await response.body?.cancel();
       const next = new URL(location, url);
+      if (next.origin !== url.origin) headers.delete("Authorization");
       if (response.status === 303 || ((response.status === 301 || response.status === 302) && method === "POST")) {
         method = "GET";
         body = undefined;

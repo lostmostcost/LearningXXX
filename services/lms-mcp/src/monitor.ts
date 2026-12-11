@@ -1,7 +1,7 @@
 import { watchedSeconds } from "@learningxxx/collector/learning-map";
 import { CookieJar, type StoredCookie } from "./cookie-jar.ts";
 import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
-import { AuthExpiredError, LmsSession, type LmsSources } from "./lms.ts";
+import { AuthExpiredError, CanvasTokenError, LmsSession, type LmsSources } from "./lms.ts";
 import { buildAnnouncements, buildBriefing, buildCourses, buildLearningStatus, parseSeoulRange, QueryError, type QueryMeta } from "./queries.ts";
 import { activeCourses, diffCourse, itemKey, itemUrl, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
 
@@ -26,6 +26,7 @@ export interface MonitorStore {
   saveCourses(courses: readonly CourseSnapshot[]): void;
   addChanges(changes: readonly Change[], at: string): void;
   changesSince(seq: number, limit: number): StoredChange[];
+  latestChanges(limit: number): StoredChange[];
   lastSeq(): number;
   pruneChanges(before: string): void;
 }
@@ -121,7 +122,11 @@ export class Monitor {
     return this.withSession((session) => work(session.canvasHttp()));
   }
 
-  /** As withLms, with the whole signed-in session (lecture files, the viewer's report). */
+  /**
+   * As withLms, with the whole signed-in session (lecture files, the viewer's report).
+   * If a cached session is rejected mid-work (AuthExpiredError), clears the stale
+   * cookies and retries once with a fresh sign-in.
+   */
   withSession<T>(work: (session: LmsSession) => Promise<T>): Promise<T> {
     return this.#exclusive(async () => {
       const credentials = this.#o.credentials();
@@ -129,19 +134,32 @@ export class Monitor {
       const fp = await fingerprint(credentials);
       const block = this.#o.store.getValue<LoginBlock>("loginBlock");
       if (block && block.fingerprint === fp) throw new LmsUnavailable("학교가 저장된 학번·비밀번호를 거절해 서버가 멈춰 있습니다. 비밀값을 고친 뒤 다시 시도하세요.");
-      const { session, saveJar } = this.#session(credentials, []);
-      const login = await session.ensureSignedIn(credentials);
-      saveJar();
-      if (login === "rejected") {
-        this.#o.store.setValue("loginBlock", { fingerprint: fp, at: this.#now().toISOString() } satisfies LoginBlock);
-        throw new LmsUnavailable("학교가 저장된 학번·비밀번호를 거절했습니다. 계정 잠금을 막으려고 멈춥니다.");
-      }
-      if (login !== "signed_in") throw new LmsUnavailable("학교 로그인을 끝내지 못했습니다. 잠시 뒤 다시 시도하세요.");
-      try {
-        return await work(session);
-      } finally {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const { jar, session, saveJar } = this.#session(credentials, []);
+        const hadCached = session.token() !== undefined;
+        const login = await session.ensureSignedIn(credentials);
         saveJar();
+        if (login === "rejected") {
+          this.#o.store.setValue("loginBlock", { fingerprint: fp, at: this.#now().toISOString() } satisfies LoginBlock);
+          throw new LmsUnavailable("학교가 저장된 학번·비밀번호를 거절했습니다. 계정 잠금을 막으려고 멈춥니다.");
+        }
+        if (login !== "signed_in") throw new LmsUnavailable("학교 로그인을 끝내지 못했습니다. 잠시 뒤 다시 시도하세요.");
+        try {
+          const out = await work(session);
+          saveJar();
+          return out;
+        } catch (error) {
+          if (error instanceof AuthExpiredError) {
+            jar.clear();
+            saveJar();
+            if (hadCached && attempt === 0) continue;
+          } else {
+            saveJar();
+          }
+          throw error;
+        }
       }
+      throw new LmsUnavailable("학교 로그인이 만료되었습니다. 잠시 뒤 다시 시도하세요.");
     });
   }
 
@@ -205,6 +223,10 @@ export class Monitor {
         ? result("partial", `과목 ${next.length}개를 읽었고 변화 ${changes.length}건. 일부를 읽지 못해 이전 내용을 유지: ${partial.join(", ")}`, next.length, changes.length)
         : result("ok", firstRun ? `처음 확인: 과목 ${next.length}개를 기억했습니다. 다음 확인부터 변화를 기록합니다.` : `과목 ${next.length}개 확인, 변화 ${changes.length}건.`, next.length, changes.length);
     } catch (error) {
+      if (error instanceof CanvasTokenError) {
+        saveJar();
+        return result("login_failed", error.message);
+      }
       if (error instanceof AuthExpiredError) {
         jar.clear();
         saveJar();
@@ -228,6 +250,11 @@ export class Monitor {
   changes(since = 0, limit = 50, max = 200): { changes: StoredChange[]; next: number } {
     const list = this.#o.store.changesSince(since, Math.min(Math.max(limit, 1), max));
     return { changes: list, next: list.at(-1)?.seq ?? since };
+  }
+
+  /** Newest `limit` changes, oldest first, for `서버/변화 기록.jsonl`. */
+  latestChanges(limit = 5000): StoredChange[] {
+    return this.#o.store.latestChanges(Math.max(1, limit));
   }
 
   /** Per course: what is due soon and not done, missed work, absences, the total. */

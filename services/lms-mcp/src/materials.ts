@@ -192,6 +192,9 @@ export class Materials {
       state[m.contentId] = { ...state[m.contentId], ...change };
       this.#o.store.setValue("materialState", state);
     };
+    const prevTries = this.state()[m.contentId]?.tries ?? 0;
+    // Count the try before downloading: if an oversized file OOM-crashes the isolate, it will not loop forever.
+    save({ tries: prevTries + 1 });
     try {
       // Opening the file through the viewer path is the viewing; the report follows only once it came in.
       const { bytes, extension } = await session.materials().download(m.contentId, m.type === "file" ? "" : m.type);
@@ -217,9 +220,11 @@ export class Materials {
       }
       save({ tries: 0, error: undefined });
     } catch (error) {
-      if (error instanceof AuthExpiredError) throw error;
-      const s = this.state()[m.contentId];
-      save({ tries: (s?.tries ?? 0) + 1, error: message(error).slice(0, 300) });
+      if (error instanceof AuthExpiredError) {
+        save({ tries: prevTries });
+        throw error;
+      }
+      save({ error: message(error).slice(0, 300) });
     }
   }
 }

@@ -23,6 +23,8 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const FOLDER = "application/vnd.google-apps.folder";
+const API_TIMEOUT_MS = 15_000;
+const TRANSFER_TIMEOUT_MS = 30_000;
 /** Marks the Worker's own files, so the app can tell them from the student's. */
 const SERVER_PROPERTY = { yolo_server: "1" };
 
@@ -198,7 +200,7 @@ export class DriveSync {
     if (meta.trashed) throw new DriveFailure("휴지통에 있는 드라이브 파일입니다.");
     if (meta.mimeType?.startsWith("application/vnd.google-apps.")) throw new DriveFailure("구글 문서·시트·슬라이드는 파일이 아닙니다. PDF나 docx로 내보내 드라이브에 저장한 뒤 그 파일을 주세요.");
     if (meta.size === undefined || Number(meta.size) > maxBytes) throw new DriveFailure(`드라이브 파일이 ${Math.round(maxBytes / 1_000_000)}MB보다 큽니다.`);
-    const bytes = new Uint8Array(await (await this.#call(link, `${API}/files/${encodeURIComponent(id)}?alt=media`)).arrayBuffer());
+    const bytes = new Uint8Array(await (await this.#call(link, `${API}/files/${encodeURIComponent(id)}?alt=media`, {}, false, TRANSFER_TIMEOUT_MS)).arrayBuffer());
     if (bytes.byteLength > maxBytes) throw new DriveFailure(`드라이브 파일이 ${Math.round(maxBytes / 1_000_000)}MB보다 큽니다.`);
     return { name: meta.name ?? "", mimeType: meta.mimeType ?? "application/octet-stream", bytes };
   }
@@ -251,7 +253,7 @@ export class DriveSync {
     const session = start.headers.get("location");
     await start.body?.cancel();
     if (!session || !session.startsWith(`${UPLOAD}/`)) throw new DriveFailure("드라이브가 올릴 주소를 주지 않았습니다.");
-    const done = await this.#call(link, session, { method: "PUT", headers: { "Content-Type": file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> });
+    const done = await this.#call(link, session, { method: "PUT", headers: { "Content-Type": file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> }, false, TRANSFER_TIMEOUT_MS);
     return (await done.json() as { id: string }).id;
   }
 
@@ -264,6 +266,13 @@ export class DriveSync {
     return link;
   }
 
+  #markExpired(link: DriveLink, message: string): void {
+    link.expired = true;
+    link.error = message;
+    this.#store.deleteValue(ACCESS_KEY);
+    this.#store.setValue(LINK_KEY, link);
+  }
+
   async #access(link: DriveLink, force = false): Promise<string> {
     const cached = this.#store.getValue<{ token: string; expiresAt: number }>(ACCESS_KEY);
     if (!force && cached && cached.expiresAt - 60_000 > this.#now().getTime()) return cached.token;
@@ -273,28 +282,41 @@ export class DriveSync {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, refresh_token: link.refreshToken, grant_type: "refresh_token" }).toString(),
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
     const json = await res.json().catch(() => ({})) as { access_token?: string; expires_in?: number; error?: string };
     if (json.error === "invalid_grant" || json.error === "unauthorized_client") {
-      throw new DriveFailure("구글 드라이브 연결이 만료됐거나 취소됐습니다. 서버 주소 뒤에 /drive/connect를 열어 다시 연결하세요.", true);
+      const msg = "구글 드라이브 연결이 만료됐거나 취소됐습니다. 서버 주소 뒤에 /drive/connect를 열어 다시 연결하세요.";
+      this.#markExpired(link, msg);
+      throw new DriveFailure(msg, true);
     }
     if (!res.ok || !json.access_token) throw new DriveFailure("구글 로그인 갱신에 실패했습니다. 다음 확인 때 다시 시도합니다.");
     this.#store.setValue(ACCESS_KEY, { token: json.access_token, expiresAt: this.#now().getTime() + (json.expires_in ?? 3600) * 1000 });
     return json.access_token;
   }
 
-  async #call(link: DriveLink, url: string, init: RequestInit = {}, retried = false): Promise<Response> {
+  async #call(link: DriveLink, url: string, init: RequestInit = {}, retried = false, timeoutMs = API_TIMEOUT_MS): Promise<Response> {
     const token = await this.#access(link, retried);
-    const res = await this.#fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` } });
-    if (res.status === 401 && !retried) return this.#call(link, url, init, true);
+    const res = await this.#fetch(url, {
+      ...init,
+      headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` },
+      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 401 && !retried) {
+      await res.body?.cancel();
+      return this.#call(link, url, init, true, timeoutMs);
+    }
     if (res.ok) return res;
     const body = await res.json().catch(() => ({})) as { error?: { errors?: { reason?: string }[] } };
     const reason = body.error?.errors?.[0]?.reason ?? "";
     if (res.status === 404) throw new DriveFailure("드라이브에서 파일을 찾지 못했습니다.", false, 404);
     if (res.status === 403 && (reason === "insufficientPermissions" || reason === "accessNotConfigured" || reason === "SERVICE_DISABLED")) {
-      throw new DriveFailure(reason === "insufficientPermissions"
+      const expired = reason === "insufficientPermissions";
+      const msg = expired
         ? "드라이브 권한이 없습니다. /drive/connect에서 다시 연결하며 드라이브 항목을 체크하세요."
-        : "구글 클라우드 프로젝트에서 Google Drive API를 켜야 합니다.", reason === "insufficientPermissions", 403);
+        : "구글 클라우드 프로젝트에서 Google Drive API를 켜야 합니다.";
+      if (expired) this.#markExpired(link, msg);
+      throw new DriveFailure(msg, expired, 403);
     }
     if (reason === "storageQuotaExceeded") throw new DriveFailure("구글 드라이브 저장공간이 가득 찼습니다.", false, res.status);
     throw new DriveFailure(`구글 드라이브가 요청을 거절했습니다(${res.status}). 다음 확인 때 다시 시도합니다.`, false, res.status);

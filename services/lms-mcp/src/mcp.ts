@@ -52,6 +52,13 @@ interface Tool {
 
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 
+/** Accepts a non-empty string or non-negative integer id (LLMs sometimes send numeric IDs as numbers). */
+function optId(value: unknown, prefix?: string): string | undefined {
+  const raw = typeof value === "string" ? value.trim() : typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? String(value) : "";
+  if (!raw) return undefined;
+  return prefix && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw;
+}
+
 const TOOLS: Tool[] = [
   {
     name: "lms_overview",
@@ -109,11 +116,14 @@ const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     annotations: readOnly,
-    call: (api, args) => api.learningStatus({
-      ...(typeof args.courseId === "string" ? { courseId: args.courseId } : {}),
-      ...(args.includeProgress === true ? { includeProgress: true } : {}),
-      ...(args.fresh === true ? { fresh: true } : {}),
-    }),
+    call: (api, args) => {
+      const courseId = optId(args.courseId, "course:");
+      return api.learningStatus({
+        ...(courseId ? { courseId } : {}),
+        ...(args.includeProgress === true ? { includeProgress: true } : {}),
+        ...(args.fresh === true ? { fresh: true } : {}),
+      });
+    },
   },
   {
     name: "lms_announcements",
@@ -131,13 +141,17 @@ const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     annotations: readOnly,
-    call: (api, args) => api.announcements({
-      ...(typeof args.courseId === "string" ? { courseId: args.courseId } : {}),
-      ...(typeof args.announcementId === "string" ? { announcementId: args.announcementId } : {}),
-      ...(typeof args.days === "number" ? { days: Math.floor(args.days) } : {}),
-      ...(args.unreadOnly === true ? { unreadOnly: true } : {}),
-      ...(args.fresh === true ? { fresh: true } : {}),
-    }),
+    call: (api, args) => {
+      const courseId = optId(args.courseId, "course:");
+      const announcementId = optId(args.announcementId, "announcement:");
+      return api.announcements({
+        ...(courseId ? { courseId } : {}),
+        ...(announcementId ? { announcementId } : {}),
+        ...(typeof args.days === "number" ? { days: Math.floor(args.days) } : {}),
+        ...(args.unreadOnly === true ? { unreadOnly: true } : {}),
+        ...(args.fresh === true ? { fresh: true } : {}),
+      });
+    },
   },
   {
     name: "lms_changes",
@@ -168,7 +182,7 @@ const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     annotations: readOnly,
-    call: (api, args) => api.get(String(args.courseId ?? ""), String(args.ref ?? "")),
+    call: (api, args) => api.get(optId(args.courseId, "course:") ?? "", optId(args.ref) ?? ""),
   },
   {
     name: "lms_collect_now",
@@ -216,8 +230,8 @@ const TOOLS: Tool[] = [
     call: (api, args) => {
       const file = args.file && typeof args.file === "object" ? args.file as Record<string, unknown> : undefined;
       return api.saveDraft({
-        courseId: String(args.courseId ?? ""),
-        assignmentId: String(args.assignmentId ?? "").replace(/^assignment:/, ""),
+        courseId: optId(args.courseId, "course:") ?? "",
+        assignmentId: optId(args.assignmentId, "assignment:") ?? "",
         ...(typeof args.text === "string" ? { text: args.text } : {}),
         ...(file ? { file: typeof file.driveFileId === "string"
           ? { driveFileId: file.driveFileId, ...(typeof file.name === "string" ? { name: file.name } : {}) }
@@ -236,7 +250,10 @@ const TOOLS: Tool[] = [
       additionalProperties: false,
     },
     annotations: readOnly,
-    call: (api, args) => (typeof args.draftId === "string" ? api.draft(args.draftId) : api.drafts(typeof args.courseId === "string" ? args.courseId : undefined)),
+    call: (api, args) => {
+      const draftId = optId(args.draftId);
+      return draftId ? api.draft(draftId) : api.drafts(optId(args.courseId, "course:"));
+    },
   },
   {
     name: "assignment_submit",
@@ -289,7 +306,7 @@ const TOOLS: Tool[] = [
     call: (api, args) => {
       const add = args.add && typeof args.add === "object" ? args.add as Record<string, unknown> : undefined;
       return api.setRules({
-        ...(add ? { add: { courseId: String(add.courseId ?? ""), hoursBefore: typeof add.hoursBefore === "number" ? add.hoursBefore : Number.NaN, ...(typeof add.titleContains === "string" ? { titleContains: add.titleContains } : {}), ...(typeof add.kind === "string" ? { kind: add.kind } : {}) } } : {}),
+        ...(add ? { add: { courseId: optId(add.courseId, "course:") ?? "", hoursBefore: typeof add.hoursBefore === "number" ? add.hoursBefore : Number.NaN, ...(typeof add.titleContains === "string" ? { titleContains: add.titleContains } : {}), ...(typeof add.kind === "string" ? { kind: add.kind } : {}) } } : {}),
         ...(typeof args.remove === "string" ? { remove: args.remove } : {}),
         ...(typeof args.paused === "boolean" ? { paused: args.paused } : {}),
       });
@@ -335,7 +352,12 @@ export async function handleMcp(request: Request, api: ToolApi): Promise<Respons
       const args = params?.arguments && typeof params.arguments === "object" ? (params.arguments as Record<string, unknown>) : {};
       try {
         const value = await tool.call(api, args);
-        if (value === undefined || value === null) return rpc(id, { content: [{ type: "text", text: "찾지 못했습니다. lms_overview나 lms_changes의 courseId·ref를 그대로 넣었는지 확인하세요." }], isError: true });
+        if (value === undefined || value === null) {
+          const msg = tool.name === "assignment_drafts"
+            ? "없는 초안입니다. assignment_drafts로 draftId를 확인하세요."
+            : "찾지 못했습니다. lms_overview·lms_courses·lms_changes의 courseId·ref를 그대로 넣었는지 확인하세요.";
+          return rpc(id, { content: [{ type: "text", text: msg }], isError: true });
+        }
         const body = tool.name === "lms_get" || tool.name === "lms_announcements" ? { note: UNTRUSTED, ...(value as object) } : value;
         const structured = body && typeof body === "object" && !Array.isArray(body) ? { structuredContent: body } : {};
         return rpc(id, { ...structured, content: [{ type: "text", text: JSON.stringify(body, null, 1) }] });

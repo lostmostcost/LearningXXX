@@ -239,24 +239,28 @@ export class Drafts {
     };
     try {
       const result = await this.#o.withLms(async (http) => {
-        const before = await readAssignment(http, draft.courseId, draft.assignmentId);
+        // Re-check inside the exclusive LMS lock so two concurrent submits of the same draft never both send.
+        const currentDraft = this.list().find((d) => d.id === id);
+        if (!currentDraft) throw new DraftError("없는 초안입니다. assignment_drafts로 draftId를 확인하세요.");
+        if (currentDraft.submitted) throw new DraftError(`이 초안은 ${seoulTime(currentDraft.submitted.at)}에 이미 제출했습니다. 다시 내려면 새 초안을 저장하세요.`);
+        const before = await readAssignment(http, currentDraft.courseId, currentDraft.assignmentId);
         const previous = before.submission.attempt ?? 0;
         if (previous > 0 && !resubmit) {
           throw new DraftError(`LMS에 이미 제출이 있습니다(${previous}번째${before.submission.submittedAt ? `, ${seoulTime(before.submission.submittedAt)}` : ""}). 다시 내야 한다면 소유자에게 확인받고 resubmit=true로 부르세요.`);
         }
-        const problem = draft.kind === "text" ? cannotSubmitText(before, now) : cannotSubmit(before, draft.fileName!, now);
+        const problem = currentDraft.kind === "text" ? cannotSubmitText(before, now) : cannotSubmit(before, currentDraft.fileName!, now);
         if (problem) throw new DraftError(problem);
         const late = lateNote(before, now);
-        const done = draft.kind === "text"
-          ? await submitText(http, { courseId: draft.courseId, assignmentId: draft.assignmentId, text: body.text ?? "", before, now })
-          : await submitFile(http, { courseId: draft.courseId, assignmentId: draft.assignmentId, file: { name: draft.fileName!, bytes: this.#fileBytes(id, body), contentType: body.contentType ?? "application/octet-stream" }, before, now });
-        return { ...done, late };
+        const done = currentDraft.kind === "text"
+          ? await submitText(http, { courseId: currentDraft.courseId, assignmentId: currentDraft.assignmentId, text: body.text ?? "", before, now })
+          : await submitFile(http, { courseId: currentDraft.courseId, assignmentId: currentDraft.assignmentId, file: { name: currentDraft.fileName!, bytes: this.#fileBytes(id, body), contentType: body.contentType ?? "application/octet-stream" }, before, now });
+        const submitted = { at: done.submittedAt ?? this.#now().toISOString(), attempt: done.attempt };
+        this.#saveList(this.list().map((d) => (d.id === id ? { ...d, submitted } : d)));
+        return { ...done, late, submitted };
       });
-      const submitted = { at: result.submittedAt ?? this.#now().toISOString(), attempt: result.attempt };
-      this.#saveList(this.list().map((d) => (d.id === id ? { ...d, submitted } : d)));
       entry("제출함", { attempt: result.attempt });
       this.#o.record({ courseId: draft.courseId, courseName: draft.course, kind: "submitted", ref: `assignment:${draft.assignmentId}`, title: draft.assignment, detail: `서버가 초안을 ${how === "규칙 제출" ? "자동 제출 규칙으로 " : ""}제출함${result.attempt ? ` (${result.attempt}번째)` : ""}` });
-      return { draft: { ...draft, submitted }, attempt: result.attempt, submittedAt: result.submittedAt, ...(result.late ? { note: result.late } : {}) };
+      return { draft: { ...draft, submitted: result.submitted }, attempt: result.attempt, submittedAt: result.submittedAt, ...(result.late ? { note: result.late } : {}) };
     } catch (error) {
       const why = message(error);
       // A refusal before anything was sent is not a failed submission.

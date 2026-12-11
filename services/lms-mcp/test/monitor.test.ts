@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { LmsSources } from "../src/lms.ts";
+import { AuthExpiredError, CanvasTokenError, type LmsSources } from "../src/lms.ts";
 import { Monitor } from "../src/monitor.ts";
 import { QueryError } from "../src/queries.ts";
 import { GOOD, fakeSchool } from "./fake-school.ts";
@@ -165,4 +165,45 @@ test("unified queries: briefing, courses, learningStatus with live progress, ann
   const blockedCourse = blockedStatus.courses[0]!;
   assert.ok("items" in blockedCourse && blockedCourse.items.length > 0);
   assert.equal(blockedCourse.errors[0]!.part, "영상 시청 시간");
+});
+
+test("withSession clears stale cookies and retries once on AuthExpiredError; CanvasTokenError keeps school cookies", async () => {
+  const { monitor, store, school } = setup();
+  await monitor.run("1");
+  const loginsAfterFirst = school.calls.filter((c) => c.startsWith("POST")).length;
+  let attempts = 0;
+  const out = await monitor.withSession(async () => {
+    attempts += 1;
+    if (attempts === 1) throw new AuthExpiredError();
+    return "recovered";
+  });
+  assert.equal(out, "recovered");
+  assert.equal(attempts, 2);
+  assert.equal(school.calls.filter((c) => c.startsWith("POST")).length, loginsAfterFirst + 1, "re-signed in once after cached session expired");
+
+  // CanvasTokenError does not wipe the valid school cookies
+  const badCanvasMonitor = new Monitor({
+    store,
+    credentials: () => ({ ...GOOD, canvasToken: "expired-pat" }),
+    fetch: school.fetch,
+    now: () => new Date(NOW),
+    sources: () => ({
+      courses: async () => { throw new CanvasTokenError(); },
+      modules: async () => [], assignments: async () => [], quizzes: async () => [], enrollments: async () => [], announcements: async () => [],
+    }),
+  });
+  const beforeCookies = store.getValue<unknown[]>("cookies")?.length ?? 0;
+  const failed = await badCanvasMonitor.run("pat-expired");
+  assert.equal(failed.outcome, "login_failed");
+  assert.match(failed.message, /CANVAS_TOKEN/);
+  assert.equal(store.getValue<unknown[]>("cookies")?.length, beforeCookies, "school cookies preserved when only CANVAS_TOKEN failed");
+});
+
+test("latestChanges returns the newest N changes in oldest-first order", () => {
+  const { monitor, store } = setup();
+  for (let i = 1; i <= 5; i += 1) {
+    store.addChanges([{ courseId: "777", courseName: "논리회로", kind: "announcement", ref: `announcement:${i}`, title: `공지 ${i}`, detail: "새 공지" }], `2026-12-11T0${i}:00:00Z`);
+  }
+  const latest = monitor.latestChanges(3);
+  assert.deepEqual(latest.map((c) => c.seq), [3, 4, 5]);
 });

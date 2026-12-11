@@ -17,6 +17,7 @@ export class MemoryStore implements MonitorStore {
   saveCourses(courses: readonly CourseSnapshot[]): void { this.#courses = structuredClone([...courses]); }
   addChanges(changes: readonly Change[], at: string): void { for (const c of changes) this.#changes.push({ ...c, seq: ++this.#seq, at }); }
   changesSince(seq: number, limit: number): StoredChange[] { return this.#changes.filter((c) => c.seq > seq).slice(0, limit); }
+  latestChanges(limit: number): StoredChange[] { return this.#changes.slice(-limit); }
   lastSeq(): number { return this.#seq; }
   pruneChanges(before: string): void { this.#changes = this.#changes.filter((c) => c.at >= before); }
 }

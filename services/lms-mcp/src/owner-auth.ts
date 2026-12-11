@@ -21,26 +21,31 @@ export interface OwnerProps {
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
+const AUTH_TIMEOUT_MS = 10_000;
 
-const escape = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function page(title: string, body: string, headers = new Headers(), status = 200): Response {
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Cache-Control", "no-store");
-  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title>
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+  return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title>
 <style>body{font:16px/1.6 -apple-system,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem;margin-right:.5rem}.warn{color:#b00}</style>
-<h1>${escape(title)}</h1>${body}`, { status, headers });
+<h1>${escapeHtml(title)}</h1>${body}`, { status, headers });
 }
 
 export function consentPage(details: ConsentDescription, handle: string, headers: Headers): Response {
-  const name = escape(details.clientName);
-  const origin = details.clientDomain ? `<p>게시한 곳: <strong>${escape(details.clientDomain)}</strong></p>` : "<p>이 앱은 스스로 등록했으며 이름이 확인되지 않았습니다.</p>";
+  const name = escapeHtml(details.clientName);
+  const origin = details.clientDomain ? `<p>게시한 곳: <strong>${escapeHtml(details.clientDomain)}</strong></p>` : "<p>이 앱은 스스로 등록했으며 이름이 확인되지 않았습니다.</p>";
   return page("YOLO UNIV LMS 연결", `<p><strong>${name}</strong>이(가) 내 LMS 감시 서버에 연결하려고 합니다.</p>
 ${origin}
-<p>연결이 허락되면 접근 권한이 <strong>${escape(details.redirectHost)}</strong>(으)로 갑니다.</p>
+<p>연결이 허락되면 접근 권한이 <strong>${escapeHtml(details.redirectHost)}</strong>(으)로 갑니다.</p>
 ${details.redirectIsLoopback ? "<p class=\"warn\"><strong>이 컴퓨터의 앱으로 권한을 보냅니다.</strong> 방금 직접 연결을 시작했을 때만 계속하세요.</p>" : ""}
 <p>계속하면 구글 로그인으로 소유자 본인인지 확인합니다.</p>
-<form method="post"><input type="hidden" name="handle" value="${escape(handle)}">
+<form method="post"><input type="hidden" name="handle" value="${escapeHtml(handle)}">
 <button name="decision" value="approve">허락하고 구글로 로그인</button><button name="decision" value="deny">거절</button></form>`, headers);
 }
 
@@ -107,10 +112,11 @@ export async function handleOwnerAuth(request: Request, env: OwnerAuthEnv, oauth
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: callbackUrl(request), grant_type: "authorization_code", code_verifier: data.verifier }).toString(),
+        signal: AbortSignal.timeout(AUTH_TIMEOUT_MS),
       });
       const tokenJson = await token.json().catch(() => ({})) as { access_token?: string };
       if (!token.ok || !tokenJson.access_token) return deny("Google sign-in failed");
-      const info = await fetchFn(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokenJson.access_token}` } });
+      const info = await fetchFn(GOOGLE_USERINFO, { headers: { Authorization: `Bearer ${tokenJson.access_token}` }, signal: AbortSignal.timeout(AUTH_TIMEOUT_MS) });
       const user = await info.json().catch(() => ({})) as { email?: string; email_verified?: boolean };
       const owner = env.OWNER_EMAIL.trim().toLowerCase();
       if (!info.ok || user.email_verified !== true || user.email?.trim().toLowerCase() !== owner) return deny("Only the owner's Google account may connect");

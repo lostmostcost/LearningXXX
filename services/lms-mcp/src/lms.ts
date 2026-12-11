@@ -4,8 +4,9 @@ import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submi
 import { schoolLogin, type SchoolLoginResult } from "../../../apps/desktop/host/src/school-login.ts";
 import type { CookieJar } from "./cookie-jar.ts";
 
-/** Lecture files the Worker opens and saves; larger ones are the Mac app's. */
-export const MAX_MATERIAL_BYTES = 50_000_000;
+/** Lecture files the Worker opens and saves (25 MB fits safely inside a 128 MB isolate); larger ones are the Mac app's. */
+export const MAX_MATERIAL_BYTES = 25_000_000;
+const UPLOAD_TIMEOUT_MS = 30_000;
 
 /** The LearningX bearer token the school sign-in leaves (about 2 hours). */
 const LEARNINGX_TOKEN = "xn_api_token";
@@ -26,6 +27,13 @@ export class AuthExpiredError extends Error {
   constructor() {
     super("학교 로그인이 만료되었습니다.");
     this.name = "AuthExpiredError";
+  }
+}
+
+export class CanvasTokenError extends Error {
+  constructor() {
+    super("저장된 CANVAS_TOKEN이 Canvas에서 거절되었습니다. 이캠퍼스 설정에서 새 토큰을 발급해 CANVAS_TOKEN 비밀값을 갱신하세요.");
+    this.name = "CanvasTokenError";
   }
 }
 
@@ -111,10 +119,10 @@ export class LmsSession {
         const target = new URL(url, KHU_CANVAS_BASE_URL);
         if (target.origin !== lms) {
           if (target.protocol !== "https:") throw new Error("업로드 주소가 https가 아닙니다.");
-          return this.#fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), redirect: "manual" });
+          return this.#fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), redirect: "manual", signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
         }
         const token = this.#canvasToken ?? this.token();
-        return this.#jar.fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: "manual" });
+        return this.#jar.fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: "manual", signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
       },
     };
   }
@@ -122,7 +130,9 @@ export class LmsSession {
   /** Commons through the sign-in cookies, as the app downloads lecture files (collector learningx.ts). */
   materials(): LearningXClient {
     // A Worker has 128 MB: a larger lecture file is left to the Mac app.
-    return new LearningXClient({ getToken: async () => this.token(), fetch: this.#jar.fetch, maxBytes: MAX_MATERIAL_BYTES });
+    const timedFetch: typeof globalThis.fetch = (input, init) =>
+      this.#jar.fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
+    return new LearningXClient({ getToken: async () => this.token(), fetch: timedFetch, maxBytes: MAX_MATERIAL_BYTES });
   }
 
   /** The owner's Canvas user id and login id (the student number), for the viewer's report. */
@@ -176,6 +186,7 @@ export class LmsSession {
         const appError = (error as { appError?: { code?: string; detail?: { httpStatus?: number } } }).appError;
         if (appError?.code === "AUTH_REQUIRED") {
           this.#trace(`canvas ${path.split("?")[0]!.replace(/\d+/g, "#")} ${appError.detail?.httpStatus ?? "?"}`);
+          if (this.#canvasToken) throw new CanvasTokenError();
           throw new AuthExpiredError();
         }
         throw error;

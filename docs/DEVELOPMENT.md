@@ -104,3 +104,14 @@ node apps/desktop/host/scripts/lms-lab-smoke.mjs
 같은 `--profile`에서 날짜를 바꾸면 원본, 학습 기록, 제출 시도 기록이 이어진다. 시간을 되감아 개방 조건만 비교하려면 새 프로필 경로를 쓴다. 일반 앱 및 다른 CLI 프로필과 분리된다. 앱 화면의 **합성 LMS** 표기로 확인한다. 지원하는 호출을 합성 데이터로 재현하며 새 학교 API 동작, 실제 SSO/MFA, 미지원 자료 유형, 실계정 권한·과금·OS 권한은 별도로 검증한다.
 
 실제 창을 띄우려면 같은 명령에 `--lms-ui visible`을 추가한다. 터미널을 열어둔 상태로 앱 창을 클릭해 합성 강의·퀴즈 창을 열거나 제출할 테스트 파일을 고른다. 제출을 눌러도 이 프로필 안의 합성 Canvas에만 기록된다. 창을 닫거나 터미널에 `{"op":"stop"}`을 보내 종료한다.
+
+## 구글 드라이브 연결 준비
+
+드라이브 동기화([결정](decisions/google-drive-sync.md))에는 소유자가 만든 Google OAuth 클라이언트가 필요하다. 없으면 설정 → 구글 드라이브에 "이 앱 빌드에는 구글 연결 설정이 아직 없습니다"가 나온다.
+
+1. Google Cloud Console에서 프로젝트를 만들고 **Google Drive API**를 사용 설정한다.
+2. OAuth 동의 화면: 외부, 범위에 `.../auth/drive` 추가. 검증 전에는 테스트 사용자로 등록한 계정만 로그인할 수 있고 7일마다 다시 연결해야 한다.
+3. 사용자 인증 정보 → OAuth 클라이언트 ID → 애플리케이션 유형 **데스크톱 앱**. JSON을 내려받는다.
+4. 내려받은 파일을 `apps/desktop/host/google-oauth-client.json`(또는 패키지된 앱 루트)에 두거나, 환경 변수 `YOLO_GOOGLE_CLIENT_ID`, `YOLO_GOOGLE_CLIENT_SECRET`을 준다. 이 파일은 `.gitignore`에 있고 커밋하지 않는다.
+
+fixture·agent 모드에서는 구글에 연결하지 않는다. 화면은 브라우저 미리보기 `?guidedPreview&drive=connected`(연결된 상태) 또는 `&drive=unconfigured`로 볼 수 있다.

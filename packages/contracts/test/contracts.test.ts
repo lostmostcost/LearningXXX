@@ -171,6 +171,8 @@ describe("producer → consumer round trip", () => {
       "media.importAudio": { planId: sid, courseId: sid, files: [{ id: sid, title: "녹음", weekId: sid }] },
       "media.translation": { courseId: sid, assetId: sid, transcriptId: sid, language: "en" },
       "media.translate": { courseId: sid, assetId: sid, transcriptId: sid, language: "en" },
+      "drive.status": {}, "drive.connect": {}, "drive.cancelConnect": {}, "drive.disconnect": {}, "drive.syncNow": {},
+      "drive.configure": { paused: true, uploadRecordings: false }, "drive.restore": { key: "asset:1" }, "drive.openFolder": {},
       "app.preferences": {},
       "app.openSettings": { pane: "screen" },
       "app.claudeStatus": { refresh: true },

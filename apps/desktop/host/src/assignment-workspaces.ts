@@ -54,6 +54,25 @@ export class AssignmentWorkspaces {
     }
   }
   ownsSession(id: string): boolean { return this.#binding.has(id); }
+  /**
+   * Google Drive sync: the newest saved draft (HTML, and its PDF when printed)
+   * of each assignment of the course, for the current account. Read only.
+   */
+  driveFiles(courseId: string): { assignmentId: string; createdAt: string; html: { path: string; sha256: string }; pdf?: { path: string } }[] {
+    const account = this.#o.accountKey(); if (!account) return [];
+    const out: ReturnType<AssignmentWorkspaces['driveFiles']> = [];
+    for (const name of readdirSync(this.#o.root).filter(n => /^[0-9a-f]{64}\.json$/.test(n))) {
+      let r: Record; try { r = readRecord(join(this.#o.root, name)); } catch { continue; }
+      if (r.account !== account || r.courseId !== courseId) continue;
+      const latest = r.versions.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
+      if (!latest) continue;
+      const dir = join(this.#o.root, name.slice(0, -5)), html = join(dir, `${latest.id}.html`), pdf = join(dir, `${latest.id}.pdf`);
+      if (!existsSync(html) || lstatSync(html).isSymbolicLink()) continue;
+      out.push({ assignmentId: r.assignmentId, createdAt: latest.createdAt, html: { path: html, sha256: latest.hash }, ...(latest.pdf && existsSync(pdf) && !lstatSync(pdf).isSymbolicLink() ? { pdf: { path: pdf } } : {}) });
+    }
+    return out;
+  }
+
   #bind(r: Record) { for (const id of [r.sessionId, ...r.past]) this.#binding.set(id, { account: r.account, courseId: r.courseId, assignmentId: r.assignmentId }); }
   #assert(c: Context) { if (this.#o.accountKey() !== c.account) fail('학교 계정이 바뀌어 과제 작업을 중단했습니다.'); }
   #directory(c: Context) {

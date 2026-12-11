@@ -120,6 +120,19 @@ export function installFakeHost(courseTitle: string): void {
     return ok({ sessionId, title: entry.resource.title, phase: 'idle', error: '', sourceToken: 'a'.repeat(64),
       sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
   };
+  // Google Drive sync: synthetic account and history only; nothing leaves the page.
+  const driveStart = new URLSearchParams(window.location.search).get('drive');
+  let fakeDrive = {
+    configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
+    paused: false, uploadRecordings: false, uploadVideos: false, files: driveStart === 'connected' ? 128 : 0, ignored: driveStart === 'connected' ? 1 : 0,
+    ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 } } : {}),
+    notices: driveStart === 'connected' ? [
+      { at: now(), text: "드라이브에 새로 넣은 'AI 요약.md'을 합성 과목의 직접 추가한 자료로 가져왔습니다." },
+      { at: now(), text: "드라이브에서 고친 'OT.pdf'을 직접 추가한 자료 'OT (Drive에서 고침)'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다." },
+    ] : [] as { at: string; text: string }[],
+    removed: driveStart === 'connected' ? [{ key: 'asset:synthetic', title: '1주차 실습 안내.pdf', course: '합성 과목', at: now(), reason: 'drive-deleted' as const }] : [] as { key: string; title: string; course: string; at: string; reason: 'drive-deleted' | 'replaced' }[],
+  };
+  const driveStatus = () => ok(structuredClone(fakeDrive));
   const handlers: Partial<Record<IpcChannel, (p: Record<string, unknown>) => Promise<unknown>>> = {
     'assignment.open': assignmentState,
     'assignment.state': assignmentState,
@@ -201,6 +214,14 @@ export function installFakeHost(courseTitle: string): void {
     // WBS-071: preferences and translations in memory (the fixture prefers English so the toggle shows).
     "credentials.status": () => new URLSearchParams(location.search).has('statusFailure') ? fail('INTERNAL', '합성 연결 조회 실패') : ok({ ...fakeCredentials }),
     "credentials.clear": p => { fakeCredentials = { ...fakeCredentials, ...(p.which === 'school' ? { school: false } : { canvasToken: false }) }; return ok({ ...fakeCredentials }); },
+    "drive.status": async () => driveStatus(),
+    "drive.connect": async () => { if (!fakeDrive.configured) return fail('NOT_FOUND', '이 앱에는 아직 구글 연결 설정이 없습니다(개발자 설정 필요).'); fakeDrive = { ...fakeDrive, connected: true, needsReconnect: false, email: 'student@example.com', lastSyncAt: now(), files: 128, storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, notices: [{ at: now(), text: '구글 드라이브(student@example.com)를 연결했습니다. 내 드라이브의 \'YOLO UNIV\' 폴더에 올립니다. · 합성 예시' }, ...fakeDrive.notices] }; return driveStatus(); },
+    "drive.cancelConnect": async () => driveStatus(),
+    "drive.disconnect": async () => { const { email: _e, lastSyncAt: _l, storage: _s, ...rest } = fakeDrive as typeof fakeDrive & { email?: string; lastSyncAt?: string; storage?: unknown }; fakeDrive = { ...rest, connected: false, files: 0, removed: [], notices: [{ at: now(), text: '구글 드라이브 연결을 끊었습니다. 드라이브에 올린 파일과 앱의 자료는 그대로입니다.' }, ...fakeDrive.notices] } as typeof fakeDrive; return driveStatus(); },
+    "drive.syncNow": async () => { fakeDrive = { ...fakeDrive, lastSyncAt: now() } as typeof fakeDrive; return driveStatus(); },
+    "drive.configure": async (p) => { for (const k of ['paused', 'uploadRecordings', 'uploadVideos'] as const) if (typeof p[k] === 'boolean') fakeDrive[k] = p[k]; return driveStatus(); },
+    "drive.restore": async (p) => { fakeDrive.removed = fakeDrive.removed.filter(r => r.key !== p.key); return driveStatus(); },
+    "drive.openFolder": async () => ok({}),
     "app.preferences": () => ok({ language: fakeLanguage, automation: fakeAutomation, theme: fakeTheme }),
     "app.setPreferences": (p) => { if (p.language) fakeLanguage = String(p.language); if (p.automation) fakeAutomation = { ...fakeAutomation, ...p.automation as Partial<typeof fakeAutomation> }; if (p.theme) fakeTheme = String(p.theme); return ok({ language: fakeLanguage, automation: fakeAutomation, theme: fakeTheme }); },
     "media.translation": (p) => ok(fakeTranslations.has(`${String(p.transcriptId)}.${String(p.language)}`) ? { texts: fakeTranslations.get(`${String(p.transcriptId)}.${String(p.language)}`) } : {}),

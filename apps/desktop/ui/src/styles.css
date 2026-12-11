@@ -541,3 +541,9 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .automation-group legend {font-weight:650;padding:0 5px}
 
 .screen-reader-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* Google Drive sync settings */
+.drive-setting{margin-top:12px;}.signin .drive-setting label.automation-item{flex-direction:row;font-size:13px;}.drive-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.drive-rules{padding-left:18px;margin:4px 0;}.drive-rules li{margin:3px 0;}
+.drive-removed{list-style:none;padding:0;margin:4px 0;}.drive-removed li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:13px;}.drive-removed small{display:block;font-size:11px;opacity:.75;}
+.drive-notices{padding-left:18px;margin:4px 0;max-height:180px;overflow:auto;}

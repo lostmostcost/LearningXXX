@@ -1,0 +1,412 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm } from "node:fs/promises";
+import { extname, join } from "node:path";
+import type { ExternalEntry } from "../external-materials.ts";
+import { DriveError, FOLDER, GOOGLE_DOC, type DriveClient, type RemoteFile } from "./drive-api.ts";
+import { ROOT_FOLDER, type Category, type CourseProjection, type LocalEntry } from "./projection.ts";
+
+/**
+ * Two-way Google Drive sync for one LMS account.
+ *
+ * - App → Drive: every projected file is created, updated, moved or renamed
+ *   to match the app; a file the app no longer has goes to Drive's trash.
+ * - Drive → app: an edit to a memo or to the student's own file updates it;
+ *   an edit to a read-only file (LMS file, transcript, generated note) comes
+ *   in as the student's own copy "(Drive에서 고침)"; a new file in a course
+ *   folder becomes the student's own file in that week; a deletion takes the
+ *   memo/own file off the course (restorable) or stops uploading the rest.
+ * - Both sides changed: the later edit wins.
+ *
+ * State is saved after every step, so a crash or a lost connection resumes
+ * where it stopped.
+ */
+
+export interface FileState {
+  id: string;
+  courseId: string;
+  category: Category;
+  /** Drive folder the file is in (as last seen). */
+  parent: string;
+  name: string;
+  /** Local fingerprint at the last sync. */
+  fp: string;
+  md5?: string | undefined;
+  modified: string;
+  /** A Google Docs file made in Drive: read in as Markdown, never overwritten. */
+  native?: boolean | undefined;
+}
+
+export interface Removed {
+  key: string;
+  title: string;
+  course: string;
+  courseId: string;
+  at: string;
+  reason: "drive-deleted" | "replaced";
+  entry?: ExternalEntry | undefined;
+  memo?: { weekId?: string | undefined; text: string } | undefined;
+}
+
+export interface SyncState {
+  version: 1;
+  email: string;
+  tag: string;
+  rootId?: string | undefined;
+  pageToken?: string | undefined;
+  /** LMS term id → folder label, fixed once given. */
+  terms: Record<string, string>;
+  /** Folder path below the root ("" is the root) → Drive id. */
+  folders: Record<string, string>;
+  /** Folders the student made inside ours: id → path. */
+  userFolders: Record<string, string>;
+  files: Record<string, FileState>;
+  /** Keys not uploaded any more (deleted in Drive, or replaced by an edited copy). */
+  tombstones: string[];
+  removed: Removed[];
+  /** Files in Drive the app cannot take in: id → name. */
+  ignored: Record<string, string>;
+  lastSyncAt?: string | undefined;
+}
+
+export const emptyState = (email: string, tag: string): SyncState => ({ version: 1, email, tag, terms: {}, folders: {}, userFolders: {}, files: {}, tombstones: [], removed: [], ignored: {} });
+
+/** How Drive changes reach the app's own stores. */
+export interface Inbound {
+  saveMemo(courseId: string, weekId: string | undefined, text: string): Promise<void>;
+  /** Empties the memo and returns what it held. */
+  clearMemo(courseId: string, weekId: string | undefined): Promise<string>;
+  replaceExternal(courseId: string, resourceId: string, path: string): Promise<ExternalEntry>;
+  importExternal(input: { courseId: string; weekId?: string | undefined; path: string; name: string; title?: string | undefined }): Promise<ExternalEntry>;
+  removeExternal(courseId: string, resourceId: string): Promise<ExternalEntry | undefined>;
+  reinstateExternal(courseId: string, entry: ExternalEntry): Promise<void>;
+  /** A file of this name can become the student's own file. */
+  supported(name: string): boolean;
+}
+
+export interface LocalView {
+  courses: CourseProjection[];
+  /** Courses whose every source was read; only their missing files are deleted from Drive. */
+  certain: ReadonlySet<string>;
+  /** Kinds the student turned off: already-uploaded files stay in Drive. */
+  keepRemote: ReadonlySet<Category>;
+}
+
+export interface Progress { done: number; current?: string | undefined }
+
+const MAX_IMPORT = 300 * 1024 ** 2;
+const MAX_MEMO_BYTES = 1_000_000;
+const MAX_REMOVED = 300;
+const hex = (s: string) => createHash("sha256").update(s).digest("hex");
+export const keyHash = (key: string) => hex(key).slice(0, 32);
+const fpHash = (fp: string) => hex(fp).slice(0, 32);
+const pathOf = (segments: readonly string[]) => segments.join("/");
+const editedTitle = (name: string) => { const ext = extname(name); return `${ext ? name.slice(0, -ext.length) : name} (Drive에서 고침)`; };
+
+export class SyncEngine {
+  readonly #drive: DriveClient;
+  readonly #inbound: Inbound;
+  readonly #tmp: string;
+  readonly #now: () => Date;
+  readonly #notice: (message: string) => void;
+  readonly #progress: (p: Progress) => void;
+  #done = 0;
+
+  constructor(o: { drive: DriveClient; inbound: Inbound; tmpDir: string; now?: () => Date; notice?: (message: string) => void; progress?: (p: Progress) => void }) {
+    this.#drive = o.drive; this.#inbound = o.inbound; this.#tmp = o.tmpDir; this.#now = o.now ?? (() => new Date());
+    this.#notice = o.notice ?? (() => undefined); this.#progress = o.progress ?? (() => undefined);
+  }
+
+  async run(state: SyncState, local: LocalView, save: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+    this.#done = 0;
+    const step = async (current?: string) => { this.#done++; this.#progress({ done: this.#done, current }); await save(); signal?.throwIfAborted(); };
+    await mkdir(this.#tmp, { recursive: true, mode: 0o700 });
+
+    // 1. The root folder, found again after a reinstall or on a second Mac.
+    let adopt = new Map<string, RemoteFile>();
+    let firstToken: string | undefined;
+    if (!state.rootId || !state.pageToken) {
+      firstToken = await this.#drive.startPageToken();
+      const found = await this.#drive.findFolder(ROOT_FOLDER, "root");
+      state.rootId = found?.id ?? (await this.#drive.createFolder(ROOT_FOLDER, "root")).id;
+      state.folders = { "": state.rootId };
+      if (found) adopt = await this.#tagged(state.tag);
+      await save();
+    }
+
+    // 2. What changed in Drive since the last sync.
+    const known = () => { const m = new Map<string, string>(Object.entries(state.folders).map(([p, id]) => [id, p])); for (const [id, p] of Object.entries(state.userFolders)) if (!m.has(id)) m.set(id, p); return m; };
+    const byId = new Map(Object.entries(state.files).map(([key, f]) => [f.id, key]));
+    const deleted = new Set<string>(), edited = new Map<string, RemoteFile>(), fresh: RemoteFile[] = [];
+    let nextToken = firstToken;
+    if (!firstToken) {
+      // A file can be reported more than once; only its latest state counts.
+      const latest = new Map<string, RemoteFile | undefined>();
+      let token: string | undefined = state.pageToken;
+      while (token) {
+        const page = await this.#drive.changes(token);
+        for (const c of page.changes) { latest.delete(c.fileId); latest.set(c.fileId, c.file && !c.removed ? c.file : undefined); }
+        if (page.newStartPageToken) nextToken = page.newStartPageToken;
+        token = page.next;
+      }
+      const all = [...latest.values()].filter((f): f is RemoteFile => f !== undefined);
+      const gone = [...latest].filter(([, f]) => f === undefined).map(([id]) => id);
+      // Folders first, parents before children, whatever order Drive reported them in.
+      // A trashed folder takes its files with it; a renamed or moved one does not (its files are put back in place).
+      const trashedFolders = new Set<string>(), detachedFolders = new Set<string>();
+      const subtree = (path: string) => [
+        ...Object.entries(state.folders).filter(([p]) => p === path || p.startsWith(`${path}/`)).map(([p, id]) => [id, p] as const),
+        ...Object.entries(state.userFolders).filter(([, p]) => p === path || p.startsWith(`${path}/`)),
+      ];
+      const unmap = (path: string) => {
+        for (const [p] of Object.entries(state.folders)) if (p === path || p.startsWith(`${path}/`)) delete state.folders[p];
+        for (const [id, p] of Object.entries(state.userFolders)) if (p === path || p.startsWith(`${path}/`)) delete state.userFolders[id];
+      };
+      const rootId = state.rootId!;
+      if (gone.includes(rootId) || all.some((f) => f.id === rootId && f.trashed)) {
+        // The whole YOLO UNIV folder was deleted: start over with a new one instead of emptying the app.
+        Object.assign(state, emptyState(state.email, state.tag), { rootId: undefined, pageToken: undefined, lastSyncAt: undefined, terms: state.terms, removed: state.removed, tombstones: state.tombstones });
+        this.#notice(`드라이브의 '${ROOT_FOLDER}' 폴더가 지워져 새 폴더에 다시 올립니다. 앱의 자료는 그대로입니다.`);
+        await save();
+        return this.run(state, local, save, signal);
+      }
+      for (const id of gone) { const path = known().get(id); if (path) { for (const [fid] of subtree(path)) trashedFolders.add(fid); unmap(path); } }
+      for (let changed = true, pass = 0; changed && pass < 50; pass++) {
+        changed = false;
+        const map = known();
+        for (const f of all) {
+          if (f.mimeType !== FOLDER || f.id === rootId) continue;
+          const path = map.get(f.id);
+          const parentPath = f.parents.map((p) => map.get(p)).find((p) => p !== undefined);
+          const now = parentPath === undefined ? undefined : parentPath === "" ? f.name : `${parentPath}/${f.name}`;
+          if (path !== undefined) {
+            if (!f.trashed && now === path) continue;
+            const inner = subtree(path);
+            if (f.trashed) for (const [id] of inner) trashedFolders.add(id);
+            else if (now === undefined) for (const [id] of inner) detachedFolders.add(id);
+            unmap(path);
+            if (!f.trashed && now !== undefined) for (const [id, p] of inner) state.userFolders[id] = now + p.slice(path.length);
+            changed = true;
+            continue;
+          }
+          if (f.trashed || now === undefined || trashedFolders.has(f.id)) continue;
+          if (state.folders[now] === undefined) state.folders[now] = f.id; else state.userFolders[f.id] = now;
+          changed = true;
+        }
+      }
+      const map = known();
+      for (const id of gone) { const key = byId.get(id); if (key) deleted.add(key); }
+      const detached = new Set<string>();
+      for (const f of all) {
+        if (f.mimeType === FOLDER) continue;
+        const key = byId.get(f.id);
+        const inside = f.parents.some((p) => map.has(p));
+        if (key) {
+          const s = state.files[key]!;
+          if (f.trashed) { deleted.add(key); continue; }
+          if (!inside) { detached.add(key); continue; }
+          if (s.native ? f.modifiedTime !== s.modified : f.md5 !== undefined && f.md5 !== s.md5) edited.set(key, f);
+          s.parent = f.parents.find((p) => map.has(p))!; s.name = f.name;
+          continue;
+        }
+        if (f.trashed || !inside) continue;
+        if (f.appProperties.ya === state.tag && f.appProperties.yk) { adopt.set(f.appProperties.yk, f); continue; }
+        if (state.ignored[f.id] === undefined) fresh.push(f);
+      }
+      for (const [key, s] of Object.entries(state.files)) {
+        if (trashedFolders.has(s.parent)) deleted.add(key);
+        else if (detachedFolders.has(s.parent)) detached.add(key);
+      }
+      // Moved out of YOLO UNIV: left where the student put it, and the app's copy is uploaded again in place. Nothing in the app changes.
+      for (const key of detached) if (!deleted.has(key)) delete state.files[key];
+      if (detached.size) { this.#notice(`드라이브에서 '${ROOT_FOLDER}' 밖으로 옮긴 파일 ${detached.size}개는 그대로 두고, 앱의 자료를 제자리에 다시 올립니다.`); await save(); }
+    }
+
+    // 3. Each file sync already knows.
+    const entries = new Map<string, LocalEntry>();
+    for (const course of local.courses) for (const e of course.entries) if (!state.tombstones.includes(e.key)) entries.set(e.key, e);
+    const courseName = (courseId: string) => local.courses.find((c) => c.courseId === courseId)?.folder.at(-1) ?? "과목";
+    for (const key of Object.keys(state.files)) {
+      const s = state.files[key]!, entry = entries.get(key);
+      if (deleted.has(key)) {
+        // Changed in the app since (uploaded again below), or already gone from the app: nothing to take off.
+        if (!entry || entry.fingerprint !== s.fp) { delete state.files[key]; await save(); continue; }
+        await this.#removedInDrive(state, key, s, entry, courseName(s.courseId));
+        delete state.files[key];
+        await step(entry?.name);
+        continue;
+      }
+      if (!entry) {
+        if (!local.certain.has(s.courseId) || local.keepRemote.has(s.category)) continue;
+        await this.#drive.update(s.id, { trashed: true }).catch((e: unknown) => { if (!(e instanceof DriveError && e.kind === "missing")) throw e; });
+        delete state.files[key];
+        await step(s.name);
+        continue;
+      }
+      const remote = edited.get(key);
+      const localChanged = entry.fingerprint !== s.fp;
+      if (remote && localChanged) {
+        const localAt = entry.modifiedAt ? Date.parse(entry.modifiedAt) : this.#now().getTime();
+        if (Date.parse(remote.modifiedTime) > localAt) { this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 드라이브 판을 남겼습니다.`); await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue; }
+        this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 앱 판을 남겼습니다(이전 판은 드라이브 판 기록에 있습니다).`);
+        await this.#upload(state, key, s, entry); await step(entry.name);
+      } else if (remote) {
+        await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue;
+      } else if (localChanged) {
+        if (s.native) s.fp = entry.fingerprint; else await this.#upload(state, key, s, entry);
+        await step(entry.name);
+      }
+      await this.#place(state, key, entry);
+    }
+
+    // 4. Files new to Drive (or found again after a reinstall).
+    for (const [key, entry] of entries) {
+      if (state.files[key]) continue;
+      const parent = await this.#folder(state, entry.folder);
+      const found = adopt.get(keyHash(key));
+      if (found) {
+        state.files[key] = { id: found.id, courseId: entry.courseId, category: entry.category, parent: found.parents[0] ?? parent, name: found.name, fp: found.appProperties.yf === fpHash(entry.fingerprint) ? entry.fingerprint : "", md5: found.md5, modified: found.modifiedTime };
+        if (!state.files[key]!.fp) await this.#upload(state, key, state.files[key]!, entry);
+        await this.#place(state, key, entry);
+      } else {
+        const f = await this.#drive.create(entry.name, parent, entry.content(), this.#tags(state, key, entry.fingerprint));
+        state.files[key] = { id: f.id, courseId: entry.courseId, category: entry.category, parent, name: entry.name, fp: entry.fingerprint, md5: f.md5, modified: f.modifiedTime };
+      }
+      await step(entry.name);
+    }
+
+    // 5. Files the student (or a cloud AI) put into a course folder.
+    const folderMap = known();
+    for (const f of fresh) {
+      const path = f.parents.map((p) => folderMap.get(p)).find((p) => p !== undefined) ?? "";
+      const segments = path ? path.split("/") : [];
+      const course = local.courses.find((c) => c.folder.length <= segments.length && c.folder.every((s, i) => segments[i] === s));
+      if (!course) { state.ignored[f.id] = f.name; this.#notice(`드라이브의 '${f.name}'은 과목 폴더 밖에 있어 가져오지 않았습니다.`); await save(); continue; }
+      const native = f.mimeType === GOOGLE_DOC;
+      const name = native ? `${f.name}.md` : f.name;
+      if (f.mimeType.startsWith("application/vnd.google-apps.") && !native) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'은 구글 문서가 아닌 구글 파일이라 가져오지 않았습니다.`); await save(); continue; }
+      if (!this.#inbound.supported(name) || (f.size ?? 0) > MAX_IMPORT) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'은 앱이 받는 형식(PDF·문서·표·한글·이미지·텍스트, 300MB까지)이 아니라 드라이브에만 둡니다.`); await save(); continue; }
+      const weekId = course.weeks.get(segments[course.folder.length] ?? "");
+      const own = await this.#download(f, async (file) => this.#inbound.importExternal({ courseId: course.courseId, weekId, path: file, name }));
+      const key = `external:${own.resourceId}`;
+      state.files[key] = { id: f.id, courseId: course.courseId, category: "external", parent: f.parents[0]!, name: f.name, fp: own.sha256, md5: f.md5, modified: f.modifiedTime, ...(native ? { native: true } : {}) };
+      const tagged = await this.#drive.update(f.id, { appProperties: this.#tags(state, key, own.sha256) }).catch(() => undefined);
+      if (tagged) state.files[key]!.modified = tagged.modifiedTime;
+      this.#notice(`드라이브에 새로 넣은 '${f.name}'을 ${course.folder.at(-1)}의 직접 추가한 자료로 가져왔습니다.`);
+      await step(f.name);
+    }
+
+    if (nextToken) state.pageToken = nextToken;
+    state.lastSyncAt = this.#now().toISOString();
+    await save();
+  }
+
+  /** Puts back what was taken off in Drive; the next sync uploads it again. */
+  async restore(state: SyncState, key: string): Promise<boolean> {
+    const i = state.removed.findIndex((r) => r.key === key);
+    if (i < 0) return false;
+    const r = state.removed[i]!;
+    if (r.entry) await this.#inbound.reinstateExternal(r.courseId, r.entry);
+    if (r.memo) await this.#inbound.saveMemo(r.courseId, r.memo.weekId, r.memo.text);
+    state.removed.splice(i, 1);
+    state.tombstones = state.tombstones.filter((k) => k !== key);
+    return true;
+  }
+
+  #tags(state: SyncState, key: string, fp: string) { return { ya: state.tag, yk: keyHash(key), yf: fpHash(fp) }; }
+
+  async #tagged(tag: string): Promise<Map<string, RemoteFile>> {
+    const out = new Map<string, RemoteFile>();
+    let token: string | undefined;
+    do { const page = await this.#drive.tagged(tag, token); for (const f of page.files) if (f.appProperties.yk) out.set(f.appProperties.yk, f); token = page.next; } while (token);
+    return out;
+  }
+
+  async #folder(state: SyncState, segments: readonly string[]): Promise<string> {
+    const path = pathOf(segments);
+    const existing = state.folders[path];
+    if (existing) return existing;
+    const parent = await this.#folder(state, segments.slice(0, -1));
+    const name = segments.at(-1)!;
+    const id = (await this.#drive.findFolder(name, parent))?.id ?? (await this.#drive.createFolder(name, parent)).id;
+    state.folders[path] = id;
+    return id;
+  }
+
+  async #upload(state: SyncState, key: string, s: FileState, entry: LocalEntry) {
+    let f: RemoteFile;
+    try { f = await this.#drive.update(s.id, { content: entry.content(), appProperties: this.#tags(state, key, entry.fingerprint) }); }
+    catch (e) {
+      if (!(e instanceof DriveError && e.kind === "missing")) throw e;
+      f = await this.#drive.create(entry.name, await this.#folder(state, entry.folder), entry.content(), this.#tags(state, key, entry.fingerprint)); // gone for good in Drive: made again
+      s.id = f.id; s.parent = f.parents[0] ?? s.parent; s.name = f.name;
+    }
+    Object.assign(s, { fp: entry.fingerprint, md5: f.md5, modified: f.modifiedTime, category: entry.category });
+  }
+
+  async #place(state: SyncState, key: string, entry: LocalEntry) {
+    const s = state.files[key];
+    if (!s) return;
+    const parent = await this.#folder(state, entry.folder);
+    const name = s.native ? s.name : entry.name;
+    if (parent === s.parent && name === s.name) return;
+    const f = await this.#drive.update(s.id, { ...(name !== s.name ? { name } : {}), ...(parent !== s.parent ? { addParent: parent, removeParent: s.parent } : {}) });
+    s.parent = parent; s.name = name; s.modified = f.modifiedTime;
+  }
+
+  async #download<T>(f: RemoteFile, use: (path: string) => Promise<T>): Promise<T> {
+    const path = join(this.#tmp, `${randomUUID()}${extname(f.name) || ".md"}`);
+    try {
+      await this.#drive.download(f.id, path, f.mimeType === GOOGLE_DOC ? "text/markdown" : undefined);
+      return await use(path);
+    } finally { await rm(path, { force: true }); }
+  }
+
+  async #editedInDrive(state: SyncState, key: string, s: FileState, entry: LocalEntry, remote: RemoteFile) {
+    const accept = () => Object.assign(s, { md5: remote.md5, modified: remote.modifiedTime });
+    if (entry.edit.type === "memo") {
+      const memo = entry.edit;
+      if ((remote.size ?? 0) > MAX_MEMO_BYTES) { accept(); this.#notice(`드라이브에서 고친 메모 '${entry.name}'가 너무 길어 앱에 반영하지 않았습니다.`); return; }
+      const text = await this.#download(remote, async (path) => (await readFile(path, "utf8")).replace(/\r\n/g, "\n"));
+      await this.#inbound.saveMemo(entry.courseId, memo.weekId, text);
+      Object.assign(s, { fp: hex(text) }); accept();
+      return;
+    }
+    if (entry.edit.type === "external") {
+      const resourceId = entry.edit.resourceId;
+      const own = await this.#download(remote, (path) => this.#inbound.replaceExternal(entry.courseId, resourceId, path));
+      Object.assign(s, { fp: own.sha256 }); accept();
+      return;
+    }
+    if (!this.#inbound.supported(entry.name) || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'은 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
+    // A read-only app file: the edited version becomes the student's own copy, in the same week.
+    const own = await this.#download(remote, (path) => this.#inbound.importExternal({ courseId: entry.courseId, weekId: entry.weekId, path, name: entry.name, title: editedTitle(entry.name) }));
+    const next = `external:${own.resourceId}`;
+    delete state.files[key];
+    state.files[next] = { ...s, category: "external", fp: own.sha256, md5: remote.md5, modified: remote.modifiedTime };
+    await this.#drive.update(s.id, { appProperties: this.#tags(state, next, own.sha256) }).catch(() => undefined);
+    if (!state.tombstones.includes(key)) state.tombstones.push(key);
+    this.#remember(state, { key, title: entry.title, course: entry.folder[1] ?? "", courseId: entry.courseId, at: this.#now().toISOString(), reason: "replaced" });
+    this.#notice(`드라이브에서 고친 '${entry.name}'을 직접 추가한 자료 '${own.title}'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다.`);
+  }
+
+  async #removedInDrive(state: SyncState, key: string, s: FileState, entry: LocalEntry | undefined, course: string) {
+    const at = this.#now().toISOString(), title = entry?.title ?? s.name;
+    const edit = entry?.edit;
+    if (edit?.type === "memo") {
+      const text = await this.#inbound.clearMemo(s.courseId, edit.weekId);
+      this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted", memo: { weekId: edit.weekId, text } });
+    } else if (edit?.type === "external") {
+      const removed = await this.#inbound.removeExternal(s.courseId, edit.resourceId);
+      this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted", ...(removed ? { entry: removed } : {}) });
+    } else {
+      if (!state.tombstones.includes(key)) state.tombstones.push(key);
+      this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted" });
+    }
+    this.#notice(`드라이브에서 지운 '${title}'을 앱에서도 뺐습니다. 설정 › 구글 드라이브에서 되살릴 수 있습니다.`);
+  }
+
+  /** Past the list's length a tombstone stays (the file is not uploaded again) but can no longer be restored from the list. */
+  #remember(state: SyncState, removed: Removed) {
+    state.removed = [removed, ...state.removed.filter((r) => r.key !== removed.key)].slice(0, MAX_REMOVED);
+  }
+}

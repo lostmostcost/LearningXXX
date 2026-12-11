@@ -74,6 +74,35 @@ export type LoginItem = z.infer<typeof LoginItem>;
 export const ExamPack = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/), weekIds: z.array(Id).min(1).max(40), markdown: z.string(), generatedAt: z.string() });
 export type ExamPack = z.infer<typeof ExamPack>;
 
+/** Google Drive sync, as the settings screen shows it. Tokens and paths never reach the renderer. */
+export const DriveSyncStatus = z.object({
+  /** The app has its Google sign-in set up (a release, or a developer build with the OAuth client). */
+  configured: z.boolean(),
+  /** The Mac's Keychain-backed encryption works, so the Google sign-in can be kept. */
+  available: z.boolean(),
+  connected: z.boolean(),
+  email: z.string().optional(),
+  /** Google ended the sign-in (revoked, or expired): connect again. */
+  needsReconnect: z.boolean(),
+  phase: z.enum(["idle", "connecting", "syncing"]),
+  progress: z.object({ done: z.number().int().nonnegative(), current: z.string().optional() }).optional(),
+  paused: z.boolean(),
+  uploadRecordings: z.boolean(),
+  uploadVideos: z.boolean(),
+  lastSyncAt: z.string().optional(),
+  lastError: z.string().optional(),
+  /** Files kept in Drive by sync. */
+  files: z.number().int().nonnegative(),
+  /** What the last syncs did that the student should know (newest first). */
+  notices: z.array(z.object({ at: z.string(), text: z.string() })),
+  /** Taken off in Drive: restorable. */
+  removed: z.array(z.object({ key: z.string(), title: z.string(), course: z.string(), at: z.string(), reason: z.enum(["drive-deleted", "replaced"]) })),
+  /** Files in the Drive folders the app does not take in. */
+  ignored: z.number().int().nonnegative(),
+  storage: z.object({ usage: z.number().nonnegative(), limit: z.number().nonnegative().optional() }).optional(),
+});
+export type DriveSyncStatus = z.infer<typeof DriveSyncStatus>;
+
 export const IpcChannels = {
   'artifacts.inputs': { request: ArtifactScope.superRefine(checkArtifactScope), response: ArtifactInput },
   'artifacts.prepare': { request: ArtifactScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }).superRefine(checkArtifactScope), response: ArtifactJob },
@@ -123,6 +152,14 @@ export const IpcChannels = {
   /** WBS-071: this Mac's app preferences. */
   /** WBS-080: open the macOS Settings pane for a permission (screen recording, microphone). */
   "app.openSettings": { request: z.object({ pane: z.enum(["screen", "microphone"]) }), response: z.object({}) },
+  "drive.status": { request: z.object({}), response: DriveSyncStatus },
+  "drive.connect": { request: z.object({}), response: DriveSyncStatus },
+  "drive.cancelConnect": { request: z.object({}), response: DriveSyncStatus },
+  "drive.disconnect": { request: z.object({}), response: DriveSyncStatus },
+  "drive.syncNow": { request: z.object({}), response: DriveSyncStatus },
+  "drive.configure": { request: z.object({ paused: z.boolean().optional(), uploadRecordings: z.boolean().optional(), uploadVideos: z.boolean().optional() }), response: DriveSyncStatus },
+  "drive.restore": { request: z.object({ key: z.string().min(1).max(200) }), response: DriveSyncStatus },
+  "drive.openFolder": { request: z.object({}), response: z.object({}) },
   "app.preferences": { request: z.object({}), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
   /**
    * Getting started: whether the official Claude Code is installed and logged in
@@ -544,6 +581,8 @@ export const HostPush = z.discriminatedUnion("kind", [
   /** WBS-058: a confirmed automatic submission ran (or found the work already submitted, or failed). */
   z.object({ kind: z.literal("submit.auto"), courseId: Id, title: z.string(), ok: z.boolean(), message: z.string().optional() }),
   /** The student clicked a macOS alert about this course (or about the dashboard when no course). */
+  /** Google Drive sync status changed (connecting, progress, finished, failed). */
+  z.object({ kind: z.literal("drive.status"), status: DriveSyncStatus }),
   z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book", "media"]).optional() }),
 ]);
 export type HostPush = z.infer<typeof HostPush>;

@@ -35,6 +35,7 @@ const Entry = z.object({
   mediaType: z.string(), bytes: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/), storageKey: z.string().min(1), addedAt: z.string(),
 });
 type Entry = z.infer<typeof Entry>;
+export type ExternalEntry = Entry;
 const Index = z.object({ items: z.array(Entry) });
 
 interface Chosen { path: string; name: string; bytes: number; ext: string }
@@ -141,6 +142,45 @@ export class ExternalMaterials {
       return items;
     });
     return {};
+  }
+
+  /** Google Drive sync: the student's own files of a course as stored (one entry per file). */
+  async entries(courseId: string): Promise<ExternalEntry[]> {
+    try { return await this.#read(this.#file(courseId).file); } catch { return []; }
+  }
+
+  /**
+   * Google Drive sync: a file that appeared in the course's Drive folder (or a
+   * Drive-edited copy of an app file), copied in like a picked file.
+   */
+  async importFile(input: { courseId: string; weekId?: string | undefined; path: string; name: string; title?: string | undefined }): Promise<ExternalEntry> {
+    const ext = extname(input.name).slice(1).toLowerCase();
+    if (!(ext in EXTERNAL_TYPES)) fail("INVALID_REQUEST", "지원하지 않는 형식입니다.");
+    const stat = await lstat(input.path);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_BYTES) fail("INVALID_REQUEST", "비어 있거나 300MB보다 큰 파일입니다.");
+    const weekId = input.weekId && (await this.#o.collected(input.courseId))?.weeks.some((w) => w.id === input.weekId) ? input.weekId : undefined;
+    const stored = await this.#o.store.put(Readable.toWeb(createReadStream(input.path)) as ReadableStream<Uint8Array>, { expectedBytes: stat.size, extension: ext });
+    const name = input.name.slice(0, 300);
+    const entry: Entry = { resourceId: this.#id(), assetId: this.#id(), ...(weekId ? { weekId } : {}), title: (input.title?.trim() || name).slice(0, 300), originalName: name, mediaType: EXTERNAL_TYPES[ext]!, bytes: stored.bytes, sha256: stored.sha256, storageKey: stored.storageKey, addedAt: (this.#o.now?.() ?? new Date()).toISOString().replace(/\.\d{3}Z$/, "Z") };
+    await this.#update(input.courseId, (items) => [...items, entry]);
+    return entry;
+  }
+
+  /** Google Drive sync: the file was edited in Drive; its content is replaced, everything else kept. */
+  async replaceFile(courseId: string, resourceId: string, path: string): Promise<ExternalEntry> {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_FILE_BYTES) fail("INVALID_REQUEST", "비어 있거나 300MB보다 큰 파일입니다.");
+    const current = (await this.entries(courseId)).find((x) => x.resourceId === resourceId) ?? fail("NOT_FOUND", "직접 추가한 자료를 찾을 수 없습니다.");
+    const stored = await this.#o.store.put(Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>, { expectedBytes: stat.size, extension: extname(current.originalName).slice(1).toLowerCase() });
+    let next: Entry | undefined;
+    await this.#update(courseId, (items) => items.map((x) => x.resourceId === resourceId ? (next = { ...x, assetId: this.#id(), bytes: stored.bytes, sha256: stored.sha256, storageKey: stored.storageKey }) : x));
+    return next ?? fail("NOT_FOUND", "직접 추가한 자료를 찾을 수 없습니다.");
+  }
+
+  /** Google Drive sync: puts back a file taken off the course (its stored copy is never deleted). */
+  async reinstate(courseId: string, entry: ExternalEntry): Promise<void> {
+    const parsed = Entry.parse(entry);
+    await this.#update(courseId, (items) => items.some((x) => x.resourceId === parsed.resourceId) ? items : [...items, parsed]);
   }
 
   /**

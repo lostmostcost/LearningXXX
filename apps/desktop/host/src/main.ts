@@ -1,6 +1,6 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
-import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES } from "@learningxxx/contracts";
+import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type MediaAsset } from "@learningxxx/contracts";
 import type { CollectionManifest } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
@@ -14,7 +14,7 @@ import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
-import { statfsSync } from "node:fs";
+import { statSync, statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
@@ -77,6 +77,10 @@ import { ArtifactWorkflows, type ArtifactEngine } from './artifact-workflows.ts'
 import { ArtifactRuntimes } from './artifact-runtime.ts';
 import { artifactSources } from './artifact-sources.ts';
 import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
+import { DriveSync } from "./drive/drive-sync.ts";
+import { loadOAuthClient } from "./drive/google-auth.ts";
+import { projectCourse, termLabel, type Category, type CourseProjection } from "./drive/projection.ts";
+import { mediaWeek } from "./week-notes.ts";
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'assignment-preview', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -235,6 +239,8 @@ app.whenReady().then(async () => {
   let watchQueue: WatchQueueService | undefined;
   // WBS-088: the student's own files, added to the served course material (declared before the library uses it).
   let externals: ExternalMaterials | undefined;
+  // Google Drive sync (declared before the library, which starts a sync after each collection).
+  let driveSync: DriveSync | undefined;
   // Alerts: deadlines and new LMS items (declared before the library reports runs).
   let notifier: Notifier | undefined;
   let refreshMenuBar: (() => Promise<void>) | undefined;
@@ -254,6 +260,7 @@ app.whenReady().then(async () => {
     },
     onFinished: ({ courses, failed, signIn }) => {
       const at = seoulTime(new Date().toISOString());
+      if (!signIn) void driveSync?.trigger();
       syncNote = signIn ? `${at} 수집 멈춤 · 학교 로그인이 필요합니다` : failed === 0 ? `${at} 수집 완료` : failed < courses ? `${at} 수집 일부 완료 (${courses - failed}/${courses}과목)` : `${at} 수집 실패`;
       void refreshMenuBar?.();
     },
@@ -717,7 +724,7 @@ app.whenReady().then(async () => {
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
-    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void catchUp?.stop(); void watchQueue?.stop(); assignments.stopAll();
+    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); assignments.stopAll();
     const artifactStop = artifacts.stopAll(), runtimeStop = artifactRuntime.stop();
     void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
       await Promise.allSettled([artifactStop, runtimeStop]);
@@ -878,7 +885,72 @@ app.whenReady().then(async () => {
   }
   // WBS-061: read once; a development run shows which code it is in the top bar.
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
+  // Google Drive sync: the student's own Google account, files in their own Drive (folders by term/course/week).
+  driveSync = new DriveSync({
+    root: join(dataRoot, "drive-sync"),
+    cipher: labTime !== undefined ? { available: () => true, encrypt: text => Buffer.from(text), decrypt: data => data.toString() } : { available: () => safeStorage.isEncryptionAvailable(), encrypt: (plain) => safeStorage.encryptString(plain), decrypt: (data) => safeStorage.decryptString(data) },
+    client: () => agent || labTime !== undefined ? undefined : loadOAuthClient(appRoot),
+    accountKey: () => library.accountKey(),
+    openExternal: (url) => shell.openExternal(url),
+    onStatus: (status) => { for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "drive.status", status }); },
+    inbound: {
+      saveMemo: async (courseId, weekId, text) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, text, current.updatedAt); },
+      clearMemo: async (courseId, weekId) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, "", current.updatedAt); return current.text; },
+      replaceExternal: (courseId, resourceId, path) => externals!.replaceFile(courseId, resourceId, path),
+      importExternal: (input) => externals!.importFile(input),
+      removeExternal: async (courseId, resourceId) => {
+        const entry = (await externals!.entries(courseId)).find((e) => e.resourceId === resourceId);
+        if (entry) await externals!.change({ courseId, resourceId, remove: true });
+        return entry;
+      },
+      reinstateExternal: (courseId, entry) => externals!.reinstate(courseId, entry),
+      supported: (name) => (name.split(".").pop()?.toLowerCase() ?? "") in EXTERNAL_TYPES,
+    },
+    project: async ({ terms, recordings: withRecordings, videos }) => {
+      const courses: CourseProjection[] = [], certain = new Set<string>(), next = { ...terms };
+      for (const course of await library.courses()) {
+        let sure = true;
+        const read = async <T,>(work: () => Promise<T> | T, fallback: T): Promise<T> => { try { return await work(); } catch { sure = false; return fallback; } };
+        const manifest = await library.manifest(course.id).catch(() => undefined);
+        if (!manifest) continue;
+        const label = next[course.termId] ??= termLabel(manifest);
+        const notes = [...await read(() => notesFor(course.id), []), ...await read(() => memos.notes(course.id), []), ...await read(() => study.weekNotes(course.id), [])];
+        let originals: { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] = [];
+        if (withRecordings || videos) {
+          const listed = await read(() => media.list(course.id), undefined);
+          const status = await learning.status(course.id).catch(() => undefined);
+          originals = (await read(() => media.originals(course.id), [])).filter((o) => o.asset.source.type === "recording" ? withRecordings : o.asset.source.type === "lms_video" && videos)
+            .map((o) => ({ ...o, weekId: mediaWeek(o.asset, { manifest, media: listed, learning: status }), modifiedAt: o.asset.createdAt }));
+        }
+        const drafts = await read(() => assignments.driveFiles(course.id).map((d) => {
+          const pdf = d.pdf ? (() => { try { const st = statSync(d.pdf!.path); return { path: d.pdf!.path, fingerprint: `${st.size}:${st.mtimeMs}` }; } catch { return undefined; } })() : undefined;
+          return { ...d, pdf };
+        }), []);
+        const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
+        courses.push(projectCourse({
+          manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
+          originals, drafts, artifacts: outputs, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
+        }));
+        if (sure) certain.add(course.id);
+      }
+      // Originals stay in Drive after the app tidies them from this Mac, or after uploading them is turned off.
+      return { courses, certain, keepRemote: new Set<Category>(["media"]), terms: next };
+    },
+  });
+  if (!agent) driveSync.start();
   const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer, id => assignments.ownsSession(id)), "app.build": async () => build,
+    "drive.status": async () => driveSync!.status(),
+    "drive.connect": () => driveSync!.connect(),
+    "drive.cancelConnect": async () => driveSync!.cancelConnect(),
+    "drive.disconnect": () => driveSync!.disconnect(),
+    "drive.syncNow": async () => { void driveSync!.trigger(); return driveSync!.status(); },
+    "drive.configure": async (change) => driveSync!.configure(change),
+    "drive.restore": ({ key }) => driveSync!.restore(key),
+    "drive.openFolder": async () => {
+      const url = driveSync!.folderUrl();
+      if (!url) throw Object.assign(new Error("no folder"), { appError: { code: "NOT_FOUND", message: "아직 드라이브에 올린 폴더가 없습니다. 동기화가 한 번 끝난 뒤 열 수 있습니다.", retryable: false } });
+      await shell.openExternal(url); return {};
+    },
     'artifacts.inputs': async request => artifacts.inputs(request),
     'artifacts.prepare': async request => artifacts.prepare(request),
     'artifacts.list': async request => artifacts.list(request.courseId),

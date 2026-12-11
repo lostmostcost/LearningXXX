@@ -175,7 +175,7 @@ export class MemoService {
       const weekId = m[1] === NONE ? undefined : m[1];
       if (weekId !== undefined && !manifest?.weeks.some((w) => w.id === weekId)) continue;
       const memo = await this.#read(dir, weekId);
-      if (memo?.text.trim()) out.push({ weekId, kind: "memo", title: "내 메모", text: memo.text });
+      if (memo?.text.trim()) out.push({ weekId, kind: "memo", key: `memo:${weekId ?? "none"}`, ...(memo.updatedAt ? { modifiedAt: memo.updatedAt } : {}), title: "내 메모", text: memo.text });
     }
     return out;
   }

@@ -8,6 +8,7 @@ import { handleDriveAuth } from "./drive-auth.ts";
 import { handleMcp, ToolError, type ToolApi } from "./mcp.ts";
 import { Monitor, type RunResult } from "./monitor.ts";
 import { handleOwnerAuth, type OwnerAuthEnv, type OwnerProps } from "./owner-auth.ts";
+import { parseSeoulRange, QueryError } from "./queries.ts";
 import { serverFiles, type Overview, type ServerState } from "./server-files.ts";
 import { SqlStore } from "./sql-store.ts";
 
@@ -32,6 +33,10 @@ export interface Env extends OwnerAuthEnv {
 export interface LmsMonitorApi {
   run(reason: string): Promise<RunResult>;
   overview(): Promise<unknown>;
+  briefing(input: Parameters<ToolApi["briefing"]>[0]): Promise<Refusable>;
+  courses(input: Parameters<ToolApi["courses"]>[0]): Promise<Refusable>;
+  learningStatus(input: Parameters<ToolApi["learningStatus"]>[0]): Promise<Refusable>;
+  announcements(input: Parameters<ToolApi["announcements"]>[0]): Promise<Refusable>;
   changes(since: number, limit: number): Promise<unknown>;
   get(courseId: string, ref: string): Promise<unknown>;
   status(): Promise<unknown>;
@@ -109,9 +114,15 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     try {
       return { result: await work() };
     } catch (error) {
-      if (error instanceof DraftError) return { refused: error.message };
+      if (error instanceof DraftError || error instanceof QueryError) return { refused: error.message };
       throw error;
     }
+  }
+
+  async #refresh(fresh?: boolean): Promise<void> {
+    if (!fresh) return;
+    const result = await this.run("요청");
+    if (result.outcome !== "ok" && result.outcome !== "partial") throw new QueryError(result.message);
   }
 
   async #pushSoon(): Promise<void> {
@@ -212,6 +223,28 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   }
 
   async overview() { return this.#m().overview(); }
+  async briefing(input: Parameters<ToolApi["briefing"]>[0]): Promise<Refusable> {
+    return this.#refusable(async () => {
+      parseSeoulRange(input);
+      await this.#refresh(input.fresh);
+      return this.#m().briefing({ ...input, fresh: false });
+    });
+  }
+  async courses(input: Parameters<ToolApi["courses"]>[0]): Promise<Refusable> {
+    return this.#refusable(async () => { await this.#refresh(input.fresh); return this.#m().courses({ fresh: false }); });
+  }
+  async learningStatus(input: Parameters<ToolApi["learningStatus"]>[0]): Promise<Refusable> {
+    return this.#refusable(async () => { await this.#refresh(input.fresh); return this.#m().learningStatus({ ...input, fresh: false }); });
+  }
+  async announcements(input: Parameters<ToolApi["announcements"]>[0]): Promise<Refusable> {
+    return this.#refusable(async () => {
+      if (input.announcementId?.trim() && !input.courseId?.trim()) {
+        throw new QueryError("공지 전문을 읽으려면 courseId도 함께 지정하세요.");
+      }
+      await this.#refresh(input.fresh);
+      return this.#m().announcements({ ...input, fresh: false });
+    });
+  }
   async changes(since: number, limit: number) { return this.#m().changes(since, limit); }
   async get(courseId: string, ref: string) { return this.#m().get(courseId, ref); }
   async status() { return { ...this.#m().status(), drive: this.#d().status(), materials: this.#mat().summary() }; }
@@ -231,6 +264,10 @@ const apiHandler = {
     const m = monitor(env);
     const api: ToolApi = {
       overview: () => m.overview(),
+      briefing: async (input) => unwrap(await m.briefing(input)),
+      courses: async (input) => unwrap(await m.courses(input)),
+      learningStatus: async (input) => unwrap(await m.learningStatus(input)),
+      announcements: async (input) => unwrap(await m.announcements(input)),
       changes: (since, limit) => m.changes(since, limit),
       get: (courseId, ref) => m.get(courseId, ref),
       collectNow: async () => {
@@ -249,7 +286,11 @@ const apiHandler = {
       rules: () => m.rules(),
       setRules: async (input) => unwrap(await m.setRules(input)),
     };
-    return handleMcp(request, api);
+    const response = await handleMcp(request, api);
+    const headers = new Headers(response.headers);
+    headers.set("Cache-Control", "no-store");
+    headers.set("X-Content-Type-Options", "nosniff");
+    return new Response(response.body, { status: response.status, headers });
   },
 };
 
@@ -276,10 +317,12 @@ function provider(origin: string): OAuthProvider<Env> {
       authorizeEndpoint: "/authorize",
       tokenEndpoint: "/token",
       clientRegistrationEndpoint: "/register",
-      scopesSupported: ["mcp:read"],
+      clientIdMetadataDocumentEnabled: true,
+      scopesSupported: ["mcp:read", "offline_access"],
       requiredScopes: ["mcp:read"],
-      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin] },
+      resourceMetadata: { resource: `${origin}/mcp`, authorization_servers: [origin], resource_name: "YOLO UNIV LMS" },
       accessTokenTTL: 3600,
+      refreshTokenTTL: 30 * 24 * 60 * 60,
     });
     providers.set(origin, p);
   }

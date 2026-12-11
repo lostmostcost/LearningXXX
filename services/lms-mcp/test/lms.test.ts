@@ -61,3 +61,25 @@ test("the viewed report is the viewer's: an empty POST with the session cookies 
   assert.match(seen[0]!.cookie ?? "", /xn_api_token=/);
   assert.equal(seen[0]!.body, undefined);
 });
+
+test("attendanceItem reads one LearningX attendance item with the sign-in bearer token", async () => {
+  const now = Date.parse("2026-12-11T03:00:00Z");
+  const school = fakeSchool({ now: () => now });
+  let seenPath = "";
+  let seenAuth = "";
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.includes("/attendance_items/")) {
+      seenPath = url.pathname;
+      seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+      return Response.json({ attendance_data: { progress: 420 } });
+    }
+    return school.fetch(input, init);
+  };
+  const session = new LmsSession(new CookieJar({ fetch, now: () => now }), { now: () => now });
+  assert.equal(await session.ensureSignedIn(GOOD), "signed_in");
+  const detail = await session.attendanceItem("777", "9001") as { attendance_data: { progress: number } };
+  assert.equal(seenPath, "/learningx/api/v1/courses/777/attendance_items/9001");
+  assert.match(seenAuth, /^Bearer /);
+  assert.equal(detail.attendance_data.progress, 420);
+});

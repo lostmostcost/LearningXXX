@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { LmsSources } from "../src/lms.ts";
 import { Monitor } from "../src/monitor.ts";
+import { QueryError } from "../src/queries.ts";
 import { GOOD, fakeSchool } from "./fake-school.ts";
 import { MemoryStore } from "./memory-store.ts";
 
@@ -12,7 +13,7 @@ function lms() {
     announcements: [{ id: 1, title: "첫 공지", message: "<p>안녕하세요&nbsp;여러분</p>", posted_at: "2026-12-01T00:00:00Z" }] as Record<string, unknown>[],
     assignments: [{ id: 10, name: "과제 1", due_at: "2026-12-15T14:59:00Z", description: "<p>보고서</p>", points_possible: 10, submission: { workflow_state: "unsubmitted", score: null } }] as Record<string, unknown>[],
     total: 80,
-    modules: [{ title: "14주차", module_items: [{ module_item_id: 501, title: "14주차 강의", content_type: "attendance_item", completed: false, attendance_status: "none", content_data: { use_attendance: true, lecture_period_status: "open", due_at: "2026-12-13T14:59:00Z", item_content_data: { content_type: "movie", content_id: "abc", duration: 3000 } } }] }] as unknown[],
+    modules: [{ title: "14주차", module_items: [{ module_item_id: 501, content_id: 9001, title: "14주차 강의", content_type: "attendance_item", completed: false, attendance_status: "none", content_data: { use_attendance: true, lecture_period_status: "open", due_at: "2026-12-13T14:59:00Z", item_content_data: { content_type: "movie", content_id: "abc", duration: 3000 } } }] }] as unknown[],
     failAnnouncements: false,
   };
   const sources: LmsSources = {
@@ -26,13 +27,13 @@ function lms() {
   return { state, sources };
 }
 
-function setup() {
+function setup(extra?: { attendanceItem?: (courseId: string, contentId: string) => Promise<unknown> }) {
   let now = NOW;
   const school = fakeSchool({ now: () => now });
   const store = new MemoryStore();
   const { state, sources } = lms();
   let credentials = { ...GOOD };
-  const monitor = new Monitor({ store, credentials: () => credentials, fetch: school.fetch, now: () => new Date(now), sources: () => sources });
+  const monitor = new Monitor({ store, credentials: () => credentials, fetch: school.fetch, now: () => new Date(now), sources: () => sources, ...extra });
   return { monitor, store, state, school, setPassword: (p: string) => { credentials = { ...credentials, password: p }; }, tick: (ms: number) => { now += ms; } };
 }
 
@@ -104,4 +105,64 @@ test("runs never overlap", async () => {
   const [a, b] = await Promise.all([monitor.run("a"), monitor.run("b")]);
   assert.equal(a, b);
   assert.equal(school.calls.filter((c) => c.startsWith("POST")).length, 1);
+});
+
+test("unified queries: briefing, courses, learningStatus with live progress, announcements and fresh refresh", async () => {
+  const seenProgress: string[] = [];
+  const { monitor, store, state, setPassword, tick } = setup({
+    attendanceItem: async (cid, id) => {
+      seenProgress.push(`${cid}:${id}`);
+      return { attendance_data: { progress: 1234 } };
+    },
+  });
+  state.announcements = [
+    { id: 1, title: "첫 공지", message: '<p>자료: <a href="https://example.com/a">링크</a></p>', posted_at: "2026-12-10T00:00:00Z", user_name: "이교수", read_state: "unread", attachments: [{ display_name: "안내.pdf" }] },
+  ];
+  await monitor.run("1");
+
+  const courses = await monitor.courses();
+  assert.equal(courses.courses.length, 1);
+  assert.equal(courses.courses[0]!.url, "https://khcanvas.khu.ac.kr/courses/777");
+
+  const briefing = await monitor.briefing({ from: "2026-12-11", to: "2026-12-17" });
+  assert.equal(briefing.status, "available");
+  if (briefing.status === "available") {
+    assert.deepEqual(briefing.upcoming.map((u) => u.title), ["14주차 강의", "과제 1"]);
+  }
+
+  const status = await monitor.learningStatus({ courseId: "777", includeProgress: true });
+  assert.deepEqual(seenProgress, ["777:9001"]);
+  const firstCourse = status.courses[0]!;
+  assert.ok("items" in firstCourse);
+  const video = firstCourse.items.find((i) => i.kind === "video") as { progressSec?: number };
+  assert.equal(video.progressSec, 1234);
+
+  // New announcement added on LMS: cached call misses it, fresh=true picks it up
+  state.announcements.unshift({ id: 2, title: "긴급 공지", message: "<p>방금 올라옴</p>", posted_at: "2026-12-11T02:00:00Z", read_state: "unread" });
+  const cachedNotices = await monitor.announcements({ unreadOnly: true });
+  assert.equal("announcements" in cachedNotices && cachedNotices.count, 1);
+  const freshNotices = await monitor.announcements({ unreadOnly: true, fresh: true });
+  assert.equal("announcements" in freshNotices && freshNotices.count, 2);
+  if ("announcements" in freshNotices) {
+    assert.equal(freshNotices.announcements[0]!.title, "긴급 공지");
+    assert.match(freshNotices.announcements[1]!.text, /링크 \(https:\/\/example\.com\/a\)/);
+  }
+
+  // Legacy snapshot without videoDetailIds advises refreshing once before reading progress
+  const legacyCourses = store.courses().map(({ videoDetailIds: _v, ...rest }) => rest);
+  store.saveCourses(legacyCourses);
+  const legacyStatus = await monitor.learningStatus({ courseId: "777", includeProgress: true });
+  assert.equal(legacyStatus.courses[0]!.errors[0]!.part, "영상 시청 시간");
+  assert.match(legacyStatus.courses[0]!.errors[0]!.message, /fresh=true/);
+
+  // Blocked login fails fresh=true cleanly and surfaces progress error on includeProgress without dropping items
+  await monitor.run("restore");
+  setPassword("wrong");
+  tick(3 * 3600_000);
+  await monitor.run("block");
+  await assert.rejects(() => monitor.briefing({ fresh: true }), QueryError);
+  const blockedStatus = await monitor.learningStatus({ courseId: "777", includeProgress: true });
+  const blockedCourse = blockedStatus.courses[0]!;
+  assert.ok("items" in blockedCourse && blockedCourse.items.length > 0);
+  assert.equal(blockedCourse.errors[0]!.part, "영상 시청 시간");
 });

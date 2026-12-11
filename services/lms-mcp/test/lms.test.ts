@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CookieJar } from "../src/cookie-jar.ts";
-import { LmsSession } from "../src/lms.ts";
+import { AuthExpiredError, CanvasTokenError, LmsSession } from "../src/lms.ts";
 import { GOOD, fakeSchool } from "./fake-school.ts";
 
 async function signedIn(canvasToken?: string) {
@@ -82,4 +82,21 @@ test("attendanceItem reads one LearningX attendance item with the sign-in bearer
   assert.equal(seenPath, "/learningx/api/v1/courses/777/attendance_items/9001");
   assert.match(seenAuth, /^Bearer /);
   assert.equal(detail.attendance_data.progress, 420);
+});
+
+test("Canvas 401 throws CanvasTokenError when CANVAS_TOKEN is set, else AuthExpiredError", async () => {
+  const now = Date.parse("2026-12-11T03:00:00Z");
+  const school = fakeSchool({ now: () => now });
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.startsWith("/api/v1/")) return new Response("unauthorized", { status: 401 });
+    return school.fetch(input, init);
+  };
+  const withPat = new LmsSession(new CookieJar({ fetch, now: () => now }), { now: () => now, canvasToken: "bad-pat" });
+  assert.equal(await withPat.ensureSignedIn(GOOD), "signed_in");
+  await assert.rejects(() => withPat.sources().courses(), CanvasTokenError);
+
+  const withoutPat = new LmsSession(new CookieJar({ fetch, now: () => now }), { now: () => now });
+  assert.equal(await withoutPat.ensureSignedIn(GOOD), "signed_in");
+  await assert.rejects(() => withoutPat.sources().courses(), AuthExpiredError);
 });

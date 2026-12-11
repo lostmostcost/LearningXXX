@@ -67,3 +67,12 @@ test("only the owner's verified account with the Drive permission is saved, and 
     assert.equal(await handleDriveAuth(cb(), env, { kv: store.kv, fetch: g.fetchFn, connect: async () => undefined }), undefined, "the state is used up");
   }
 });
+
+test("cross-origin POST to /drive/connect is rejected with 403", async () => {
+  const store = kv();
+  const badOrigin = await handleDriveAuth(new Request("https://w.example/drive/connect", { method: "POST", headers: { Origin: "https://evil.example" } }), env, { kv: store.kv, connect: async () => undefined });
+  assert.equal(badOrigin!.status, 403);
+  const crossSite = await handleDriveAuth(new Request("https://w.example/drive/connect", { method: "POST", headers: { "Sec-Fetch-Site": "cross-site" } }), env, { kv: store.kv, connect: async () => undefined });
+  assert.equal(crossSite!.status, 403);
+  assert.equal(store.m.size, 0);
+});

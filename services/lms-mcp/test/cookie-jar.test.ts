@@ -53,3 +53,27 @@ test("expired and deleted cookies are dropped; the jar survives a save and load"
   now += 61_000;
   assert.equal(again.header(url), "b=2");
 });
+
+test("strips Authorization across origins, rejects non-school cookie domains, and sets a default timeout signal", async () => {
+  const seenAuth: Record<string, string | null> = {};
+  let hadSignal = false;
+  const jar = new CookieJar({
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      seenAuth[url.host] = new Headers(init?.headers).get("authorization");
+      if (init?.signal) hadSignal = true;
+      if (url.host === "a.khu.ac.kr") {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://b.khu.ac.kr/next", "Set-Cookie": "bad=1; Domain=ac.kr; Path=/" },
+        });
+      }
+      return new Response("ok");
+    },
+  });
+  await jar.fetch("https://a.khu.ac.kr/start", { headers: { Authorization: "Bearer secret" } });
+  assert.equal(seenAuth["a.khu.ac.kr"], "Bearer secret");
+  assert.equal(seenAuth["b.khu.ac.kr"], null, "Authorization is stripped on cross-host redirect");
+  assert.equal(jar.get("https://b.khu.ac.kr/", "bad"), undefined, "non-school domain cookie is ignored");
+  assert.equal(hadSignal, true, "default timeout signal is attached");
+});

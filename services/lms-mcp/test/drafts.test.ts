@@ -118,6 +118,19 @@ test("what the LMS does not accept is refused before anything is sent; a failure
   assert.equal(broken.drafts.list()[0]?.submitted, undefined, "a failed draft can be tried again");
 });
 
+test("concurrent submits of the same draft with resubmit=true only submit once", async () => {
+  const { monitor, drafts, sent } = setup({ attempt: 1 });
+  await monitor.run("test");
+  const d = await drafts.save({ courseId: "777", assignmentId: "10", text: "재제출 초안" });
+  const results = await Promise.allSettled([
+    drafts.submit(d.id, { resubmit: true }),
+    drafts.submit(d.id, { resubmit: true }),
+  ]);
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.equal(results.filter((r) => r.status === "rejected").length, 1);
+  assert.equal(sent.filter((s) => s.url.endsWith("/submissions")).length, 1, "only one submission POST went to Canvas");
+});
+
 test("a refused school login stops submissions too, without trying again", async () => {
   const { monitor, drafts, store, school } = setup();
   await monitor.run("test");

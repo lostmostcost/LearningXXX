@@ -72,6 +72,12 @@ export class SqlStore implements MonitorStore {
       .map((r) => ({ ...(JSON.parse(String(r.json)) as Change), seq: Number(r.seq), at: String(r.at) }));
   }
 
+  latestChanges(limit: number): StoredChange[] {
+    return this.#sql.exec("SELECT seq, at, json FROM changes ORDER BY seq DESC LIMIT ?", limit).toArray()
+      .reverse()
+      .map((r) => ({ ...(JSON.parse(String(r.json)) as Change), seq: Number(r.seq), at: String(r.at) }));
+  }
+
   lastSeq(): number {
     return Number(this.#sql.exec("SELECT COALESCE(MAX(seq), 0) AS seq FROM changes").toArray()[0]?.seq ?? 0);
   }

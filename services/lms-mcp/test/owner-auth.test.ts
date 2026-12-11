@@ -30,6 +30,9 @@ const google = (email: string, verified = true): typeof globalThis.fetch => asyn
 
 test("the consent page escapes the client's name and shows where access goes", async () => {
   const res = await handleOwnerAuth(new Request("https://w.example/authorize?x"), env, helpers().oauth);
+  assert.equal(res!.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(res!.headers.get("Referrer-Policy"), "no-referrer");
+  assert.match(res!.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
   const html = await res!.text();
   assert.ok(!html.includes("<script>Claude"));
   assert.match(html, /claude\.ai/);

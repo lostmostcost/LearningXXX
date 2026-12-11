@@ -2,7 +2,7 @@ import { KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
 import { gradeOf, mapLearningX, mergeCanvas, utc } from "@learningxxx/collector/learning-map";
 import { LEARNINGX_FILE_TYPES } from "@learningxxx/collector/learningx";
 import type { LearningItem } from "@learningxxx/contracts";
-import { AuthExpiredError, type LmsSources } from "./lms.ts";
+import { AuthExpiredError, CanvasTokenError, type LmsSources } from "./lms.ts";
 
 /**
  * One reading of the LMS, per course, and what changed since the last one.
@@ -196,21 +196,23 @@ export function activeCourses(raw: readonly unknown[]): ListedCourse[] {
  */
 export async function readCourse(sources: LmsSources, course: ListedCourse, previous: CourseSnapshot | undefined, now: Date): Promise<CourseSnapshot> {
   const errors: string[] = [];
-  const part = async <T>(label: string, read: () => Promise<T>): Promise<T | undefined> => {
+  const part = async <T>(label: string, read: () => Promise<T>, optional = false): Promise<T | undefined> => {
     try {
       return await read();
     } catch (error) {
-      if (error instanceof AuthExpiredError) throw error;
-      errors.push(label);
+      if (error instanceof AuthExpiredError || error instanceof CanvasTokenError) throw error;
+      if (!optional) errors.push(label);
       return undefined;
     }
   };
-  const modules = await part("주차학습", () => sources.modules(course.id));
-  const assignments = await part("과제", () => sources.assignments(course.id));
-  const quizzes = (await part("퀴즈", () => sources.quizzes(course.id))) ?? []; // some courses turn quizzes off
-  if (errors.includes("퀴즈")) errors.splice(errors.indexOf("퀴즈"), 1);
-  const enrollments = await part("성적", () => sources.enrollments(course.id));
-  const announcements = await part("공지", () => sources.announcements(course.id));
+  const [modules, assignments, rawQuizzes, enrollments, announcements] = await Promise.all([
+    part("주차학습", () => sources.modules(course.id)),
+    part("과제", () => sources.assignments(course.id)),
+    part("퀴즈", () => sources.quizzes(course.id), true), // some courses turn quizzes off
+    part("성적", () => sources.enrollments(course.id)),
+    part("공지", () => sources.announcements(course.id)),
+  ]);
+  const quizzes = rawQuizzes ?? [];
 
   const details: Record<string, Detail> = { ...(previous?.details ?? {}) };
   const mapped = modules !== undefined ? mapLearningX(modules) : undefined;

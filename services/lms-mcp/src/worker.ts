@@ -175,36 +175,45 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     console.log(JSON.stringify({ run: result.reason, outcome: result.outcome, courses: result.courses, changes: result.changes, trace: result.trace }));
     // Drive gets its own invocation (an alarm), so the LMS reads and the Drive writes each stay inside the per-invocation request limit.
     // Rules and Drive run in the alarm, each in its own invocation.
-    if (this.#d().status().connected || this.#ru().list().length || await this.#mat().pending()) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (this.#d().status().connected || this.#ru().list().length || await this.#mat().pending()) {
+      this.#sql().setValue("alarmFull", true);
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+    }
     return result;
   }
 
   /**
-   * After a check: first at most one rule submission (its own invocation, for
-   * the request limit), then, in the next alarm, the Drive write.
+   * After a check (`alarmFull=true`): first app signals, then at most one rule
+   * submission, then lecture files (2 per invocation), then the Drive write.
+   * After saveDraft/setRules/submit (`alarmFull` unset): Drive write only, so
+   * saving a draft never triggers an immediate auto-submission 1 second later.
    */
   async alarm(): Promise<void> {
-    // The app's requests (pause, resume, remove a rule) come first, so a paused rule never fires.
-    if (this.#d().status().connected && !this.#signalsRead) {
-      this.#signalsRead = true;
-      const applied = this.#ru().applySignals(await this.#d().read(SIGNAL_FILE));
-      if (applied.length) console.log(JSON.stringify({ signals: applied }));
+    const full = this.#sql().getValue<boolean>("alarmFull") === true;
+    if (full) {
+      // The app's requests (pause, resume, remove a rule) come first, so a paused rule never fires.
+      if (this.#d().status().connected && !this.#signalsRead) {
+        this.#signalsRead = true;
+        const applied = this.#ru().applySignals(await this.#d().read(SIGNAL_FILE));
+        if (applied.length) console.log(JSON.stringify({ signals: applied }));
+      }
+      const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
+      if (ruled) {
+        console.log(JSON.stringify({ rule: ruled }));
+        await this.ctx.storage.setAlarm(Date.now() + 1000);
+        return;
+      }
+      // Lecture files, a few per invocation, until none is left; then the Drive write.
+      const files = await this.#mat().runSome().catch((error: unknown) => ({ tried: 0, more: false, error: error instanceof Error ? error.message : "강의 자료 처리 실패" }));
+      if ("error" in files) console.log(JSON.stringify({ materials: files }));
+      if (files.tried) {
+        console.log(JSON.stringify({ materials: files }));
+        await this.ctx.storage.setAlarm(Date.now() + 1000);
+        return;
+      }
+      this.#sql().deleteValue("alarmFull");
+      this.#signalsRead = false;
     }
-    const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
-    if (ruled) {
-      console.log(JSON.stringify({ rule: ruled }));
-      await this.ctx.storage.setAlarm(Date.now() + 1000);
-      return;
-    }
-    // Lecture files, a few per invocation, until none is left; then the Drive write.
-    const files = await this.#mat().runSome().catch((error: unknown) => ({ tried: 0, more: false, error: error instanceof Error ? error.message : "강의 자료 처리 실패" }));
-    if ("error" in files) console.log(JSON.stringify({ materials: files }));
-    if (files.tried) {
-      console.log(JSON.stringify({ materials: files }));
-      await this.ctx.storage.setAlarm(Date.now() + 1000);
-      return;
-    }
-    this.#signalsRead = false;
     console.log(JSON.stringify({ drive: await this.#pushDrive() }));
   }
 
@@ -212,7 +221,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const m = this.#m();
     const s = m.status();
     const state: ServerState = { ...s, lastRun: s.lastRun ? (({ trace: _t, ...rest }) => rest)(s.lastRun) : undefined };
-    return this.#d().push([...serverFiles({ overview: m.overview() as unknown as Overview, changes: m.changes(0, LOG_LIMIT, LOG_LIMIT).changes, state }), ...draftFiles(this.#dr()), rulesFile(this.#ru())]);
+    return this.#d().push([...serverFiles({ overview: m.overview() as unknown as Overview, changes: m.latestChanges(LOG_LIMIT), state }), ...draftFiles(this.#dr()), rulesFile(this.#ru())]);
   }
 
   async connectDrive(refreshToken: string, email: string): Promise<string> {

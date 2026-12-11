@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { mapLearningX } from "@learningxxx/collector/learning-map";
+import { AuthExpiredError } from "../src/lms.ts";
 import { appKeys, Materials, stableId, termLabel, type MaterialSession } from "../src/materials.ts";
 import { lectureMaterials, type Change, type CourseSnapshot } from "../src/snapshot.ts";
 import { MemoryStore } from "./memory-store.ts";
@@ -154,4 +155,36 @@ test("a run that cannot sign in is shown in the summary", async () => {
   });
   await assert.rejects(materials.runSome(), /학교 로그인/);
   assert.deepEqual(materials.summary().lastCheck, { at: "2026-12-11T03:00:00.000Z", error: "학교 로그인을 끝내지 못했습니다." });
+});
+
+test("tries is persisted before download starts and rolled back on AuthExpiredError", async () => {
+  const store = new MemoryStore();
+  let triesDuringDownload = 0;
+  let throwAuth = false;
+  const materials = new Materials({
+    store,
+    courses: () => [course()],
+    record: () => undefined,
+    now: () => new Date("2026-12-11T03:00:00Z"),
+    withSession: async (work) => work({
+      profile: async () => ({ id: "42", login: "2026000000" }),
+      materials: () => ({
+        download: async (contentId) => {
+          triesDuringDownload = store.getValue<Record<string, { tries?: number }>>("materialState")?.[contentId]?.tries ?? 0;
+          if (throwAuth) throw new AuthExpiredError();
+          return { bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]), extension: "pdf" };
+        },
+      }),
+      reportViewed: async () => 200,
+    }),
+    drive: { usable: () => false, taggedKeys: async () => new Set(), addFile: async () => "x" },
+  });
+  throwAuth = true;
+  await assert.rejects(materials.runSome(1), AuthExpiredError);
+  assert.equal(triesDuringDownload, 1, "try is already recorded before download completes");
+  assert.equal(materials.state()["abc123"]?.tries, 0, "AuthExpiredError rolls back tries");
+  throwAuth = false;
+  await materials.runSome(1);
+  assert.equal(triesDuringDownload, 1);
+  assert.equal(materials.state()["abc123"]?.tries, 0, "success resets tries to 0");
 });

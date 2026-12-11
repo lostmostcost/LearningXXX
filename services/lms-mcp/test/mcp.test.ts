@@ -101,4 +101,16 @@ test("unified lms-info tools pass arguments, include structuredContent and mark 
   assert.equal(notices.structuredContent?.days, 14);
   assert.equal(notices.structuredContent?.unreadOnly, true);
   assert.deepEqual(JSON.parse(notices.content[0]!.text), notices.structuredContent);
+
+  // Numeric IDs and course:/announcement: prefixes are coerced instead of dropped
+  const numStatus = await invoke("lms_learning_status", { courseId: 777 });
+  assert.deepEqual(numStatus.structuredContent, { status: { courseId: "777" } });
+  const prefixedNotice = await invoke("lms_announcements", { courseId: "course:777", announcementId: 42 });
+  assert.equal(prefixedNotice.structuredContent?.courseId, "777");
+  assert.equal(prefixedNotice.structuredContent?.announcementId, "42");
+
+  // Missing draft gives a draft-specific hint
+  const missingDraft = await invoke("assignment_drafts", { draftId: "nope" });
+  assert.equal(missingDraft.isError, true);
+  assert.match(missingDraft.content[0]!.text, /draftId/);
 });

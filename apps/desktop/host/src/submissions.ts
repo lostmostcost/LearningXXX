@@ -40,6 +40,8 @@ export interface SubmissionOptions {
   now?: () => Date;
   /** Told after an automatic submission, so the screens read the LMS state again. */
   onAuto?: (rule: { courseId: string; title: string; ok: boolean; message?: string }) => void;
+  /** Called immediately after a confirmed/scheduled submission succeeds so the assignment directory archives it. */
+  onSubmitted?: (input: { courseId: string; resourceId: string; fileName: string; contentType: string; bytes: Uint8Array; attempt: number | null; submittedAt: string | null }) => Promise<void> | void;
 }
 
 export class Submissions {
@@ -127,18 +129,23 @@ export class Submissions {
     return this.#exclusive(() => this.#prepare(courseId, resourceId, path, trace));
   }
 
-  async #prepare(courseId: string, resourceId: string, path: string, trace?: SubmitTrace): Promise<IpcResponse<"submit.choose">> {
+  /** Prepares a submission plan from a file stored inside the assignment directory, preserving its real display file name. */
+  async prepareVaultFile(courseId: string, resourceId: string, file: { path: string; fileName: string; contentType?: string | undefined }): Promise<IpcResponse<"submit.choose">> {
+    return this.#exclusive(() => this.#prepare(courseId, resourceId, file.path, undefined, file.fileName, file.contentType));
+  }
+
+  async #prepare(courseId: string, resourceId: string, path: string, trace?: SubmitTrace, overrideFileName?: string, overrideContentType?: string): Promise<IpcResponse<"submit.choose">> {
     const { key } = this.#dir();
     const target = await this.#target(courseId, resourceId, key);
     const stat = await lstat(path).catch(() => undefined);
-    const fileName = basename(path).normalize("NFC").slice(0, 200), ext = extensionOf(fileName);
+    const fileName = basename(overrideFileName ?? path).normalize("NFC").slice(0, 200), ext = extensionOf(fileName);
     if (!stat?.isFile()) fail("INVALID_REQUEST", "일반 파일을 골라 주세요.");
     if (stat.size === 0 || stat.size > MAX_BYTES) fail("INVALID_REQUEST", "비어 있거나 500MB보다 큰 파일은 제출할 수 없습니다.");
     const check = await readAssignment(this.#http(key), target.sourceCourseId, target.assignmentId, trace);
     const bytes = new Uint8Array(await readFile(path));
     this.#assertAccount(key);
     if (bytes.byteLength !== stat.size) fail("INVALID_REQUEST", "파일을 읽는 사이에 바뀌었습니다. 다시 골라 주세요.");
-    this.#plan = { id: randomUUID(), accountKey: key, courseId, resourceId, ...target, fileName, contentType: TYPES[ext] ?? "application/octet-stream", bytes, check };
+    this.#plan = { id: randomUUID(), accountKey: key, courseId, resourceId, ...target, fileName, contentType: overrideContentType || TYPES[ext] || "application/octet-stream", bytes, check };
     const problem = cannotSubmit(check, fileName, this.#now());
     const late = lateNote(check, this.#now());
     return {
@@ -164,6 +171,7 @@ export class Submissions {
     try {
       const result = await submitFile(this.#http(plan.accountKey), { courseId: plan.sourceCourseId, assignmentId: plan.assignmentId, file: { name: plan.fileName, bytes: plan.bytes, contentType: plan.contentType }, before: plan.check, now: this.#now(), ...(trace ? { trace } : {}) });
       this.#plan = undefined;
+      await Promise.resolve(this.#o.onSubmitted?.({ courseId: plan.courseId, resourceId: plan.resourceId, fileName: plan.fileName, contentType: plan.contentType, bytes: plan.bytes, attempt: result.attempt, submittedAt: result.submittedAt })).catch(() => undefined);
       return result;
     } finally { this.#busy = false; }
   }
@@ -230,8 +238,9 @@ export class Submissions {
           else if (check.dueAt && Date.parse(check.dueAt) <= now.getTime()) { message = "앱이 꺼져 있어 마감 전에 제출하지 못했습니다. 지각 제출은 직접 하세요."; }
           else {
             const bytes = new Uint8Array(await readFile(join(dir, "files", rule.stored)));
-            await submitFile(http, { courseId: rule.sourceCourseId, assignmentId: rule.assignmentId, file: { name: rule.fileName, bytes, contentType: rule.contentType }, before: { ...check, submission: { ...check.submission, attempt: rule.beforeAttempt } }, now });
+            const submitted = await submitFile(http, { courseId: rule.sourceCourseId, assignmentId: rule.assignmentId, file: { name: rule.fileName, bytes, contentType: rule.contentType }, before: { ...check, submission: { ...check.submission, attempt: rule.beforeAttempt } }, now });
             state = "done";
+            await Promise.resolve(this.#o.onSubmitted?.({ courseId: rule.courseId, resourceId: rule.resourceId, fileName: rule.fileName, contentType: rule.contentType, bytes, attempt: submitted.attempt, submittedAt: submitted.submittedAt })).catch(() => undefined);
           }
         } catch (error) {
           message = (error as { appError?: { message: string } }).appError?.message ?? "자동 제출에 실패했습니다. LMS에서 확인하세요.";

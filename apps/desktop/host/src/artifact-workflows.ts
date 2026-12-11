@@ -21,6 +21,8 @@ interface Options {
   engine(): ArtifactEngine;
   beforeExport(kind: ArtifactScope['kind'], signal: AbortSignal): Promise<void>;
   show(path: string, how: 'open' | 'reveal'): Promise<void>;
+  /** Called after slides export succeeds so the assignment directory mirrors the generated PPTX/PDF. */
+  onExported?(input: { courseId: string; assignmentId: string; jobId: string; title: string; files: Array<{ kind: 'pdf' | 'pptx'; path: string }> }): Promise<void> | void;
 }
 const RecordSchema = ArtifactJob.extend({ account: z.string(), directory: z.string().optional(), engineId: z.string().uuid().optional(), paths: z.record(z.string(), z.object({ relative: z.string(), sha256: z.string().regex(/^[a-f0-9]{64}$/) })) });
 type Record = z.infer<typeof RecordSchema>;
@@ -189,6 +191,13 @@ export class ArtifactWorkflows {
         if (result.files.length !== expected.length || !expected.every(file => result.files.some(path => relative(result.directory, path) === file))) fail('필수 출력 파일이 일치하지 않습니다.');
         for (const file of expected) { const info = await this.#file(r, file, signal); const kind = file.split('.').at(-1) as FileKind; r.paths[kind] = { relative: file, sha256: info.sha256 }; }
         this.#assert(r.account, signal); r.files = expected.map(file => file.split('.').at(-1) as FileKind); r.phase = 'completed'; this.#save(r);
+        if (r.scope.kind === 'slides' && r.scope.assignmentId) {
+          const dir = this.#directory(r);
+          const exported = (['pptx', 'pdf'] as const)
+            .filter((k) => r.paths[k])
+            .map((k) => ({ kind: k, path: join(dir, r.paths[k]!.relative) }));
+          await Promise.resolve(this.#o.onExported?.({ courseId, assignmentId: r.scope.assignmentId, jobId: r.id, title: r.plan?.title ?? '발표 초안', files: exported })).catch(() => undefined);
+        }
       } catch (e) { r.phase = signal.aborted ? 'cancelled' : started ? 'failed' : 'needs_review'; r.error = signal.aborted ? '출력을 취소했습니다. 이미 발생한 API 비용은 취소되지 않을 수 있습니다.' : explanation(e); this.#save(r); }
     });
     return this.#public(r);

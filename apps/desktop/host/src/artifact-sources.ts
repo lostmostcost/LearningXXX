@@ -1,12 +1,13 @@
 import type { ArtifactScope, CollectionManifest } from '@learningxxx/contracts';
 import type { WeekNote } from './week-notes.ts';
-import { assignmentSources } from './assignment-sources.ts';
+import { assignmentSources, type AssignmentVaultSource } from './assignment-sources.ts';
 
-/** A week's originals plus course-wide material; slides retain the cumulative course scope. */
+/** A week's originals plus course-wide material; slides retain the cumulative course scope and assignment vault files. */
 export async function artifactSources(scope: ArtifactScope, manifest: CollectionManifest, options: {
   asset(id: string): Promise<Uint8Array>; pdf(bytes: Uint8Array): Promise<string[]>; notes: WeekNote[]; summary?: string | undefined;
+  assignmentFiles?: readonly AssignmentVaultSource[] | undefined;
 }) {
-  if (scope.kind === 'slides') return assignmentSources(manifest, options);
+  if (scope.kind === 'slides') return assignmentSources(manifest, { ...options, currentAssignmentId: scope.assignmentId });
   const weekId = scope.weekId; if (!weekId) throw new Error('Video week required');
   const filtered = { ...manifest, items: manifest.items.filter(i => !i.resource.weekId || i.resource.weekId === weekId) };
   const sources = await assignmentSources(filtered, { ...options, notes: options.notes.filter(n => !n.weekId || n.weekId === weekId) });

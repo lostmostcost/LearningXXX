@@ -547,3 +547,43 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .drive-rules{padding-left:18px;margin:4px 0;}.drive-rules li{margin:3px 0;}
 .drive-removed{list-style:none;padding:0;margin:4px 0;}.drive-removed li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:13px;}.drive-removed small{display:block;font-size:11px;opacity:.75;}
 .drive-notices{padding-left:18px;margin:4px 0;max-height:180px;overflow:auto;}
+
+/* Per-course assignment directory & vault */
+.vault-sidebar{margin:0 0 12px;padding:0 0 10px;border-bottom:1px solid var(--line);}
+.vault-sidebar-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.vault-all-btn{font-weight:600;}
+.vault-new-folder{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;}
+.vault-new-folder input{flex:1 1 130px;min-width:0;}
+.vault-custom-list{margin-top:8px;}
+.vault-custom-list ul{list-style:none;padding:0;margin:4px 0 0;}
+.assignment-vault{display:flex;flex-direction:column;gap:14px;}
+.vault-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px;}
+.vault-head h2{margin:0 0 4px;}
+.vault-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.vault-rename-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.vault-role-filter{display:flex;flex-wrap:wrap;gap:6px;}
+.vault-role-filter button[aria-pressed="true"]{border-color:var(--text);font-weight:600;}
+.vault-role-group{border-top:1px solid var(--line);padding-top:10px;}
+.vault-role-group h3{margin:0 0 8px;font-size:14px;}
+.vault-file-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;}
+.vault-file-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);}
+.vault-file-row.is-archived{opacity:.78;}
+.vault-file-info{min-width:180px;flex:1 1 220px;}
+.vault-file-info strong{display:block;font-size:13px;word-break:break-word;}
+.vault-file-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+.vault-file-manage{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;}
+.vault-file-manage label{display:flex;align-items:center;gap:6px;font-size:12px;}
+.vault-import-box{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);display:flex;flex-direction:column;gap:10px;}
+.vault-import-box h3{margin:0;font-size:14px;}
+.vault-batch-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;}
+.vault-batch-bar label{display:flex;align-items:center;gap:6px;}
+.vault-import-list{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;}
+.vault-import-list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);}
+.vault-import-list li:first-child{border-top:0;}
+.vault-import-controls{display:flex;flex-wrap:wrap;gap:6px;}
+.vault-preview{flex:1 0 100%;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--bg);}
+.vault-preview-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;}
+.vault-preview pre{margin:0;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;}
+.submit-vault-picker{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);}
+.submit-vault-picker ul{list-style:none;padding:0;margin:6px 0 0;display:flex;flex-wrap:wrap;gap:6px;}
+

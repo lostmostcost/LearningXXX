@@ -12,6 +12,7 @@ import { Dashboard, Icon, entriesOf } from "./StudyUI.tsx";
 import brandLogo from "../../../../assets/branding/yolo-univ-logo.png";
 import { RichChatPanel } from "./RichChatPanel.tsx";
 import { AssignmentPanel, useAssignment } from "./AssignmentPanel.tsx";
+import { AssignmentVaultPanel, AssignmentVaultSidebar, useAssignmentVault } from "./AssignmentVault.tsx";
 import { ArtifactPanel } from './ArtifactPanel.tsx';
 import { CourseKnowledge } from "./CourseKnowledge.tsx";
 import { SyllabusInfo } from "./SyllabusInfo.tsx";
@@ -112,6 +113,10 @@ export function App() {
   const [library, setLibrary] = useState<Library | undefined>(FIXTURE_MODE ? buildLibrary(FIXTURE_MANIFEST) : undefined);
   const libraryRef = useRef(library); libraryRef.current = library;
   const [selected, setSelected] = useState<Entry>();
+  /** Per-course assignment directory view in the 과제 section (all course assignment files, or a custom folder). */
+  const [taskVaultView, setTaskVaultView] = useState<{ kind: "all" } | { kind: "custom"; folderId: string }>();
+  const [assignmentTab, setAssignmentTab] = useState<'instructions' | 'files' | 'draft' | 'submit'>();
+  const [preselectSubmitFileId, setPreselectSubmitFileId] = useState<string>();
   /** A downloaded online lecture playing in the viewer instead of a document. */
   const [playing, setPlaying] = useState<MediaAsset>();
   const [courses, setCourses] = useState<Course[]>(FIXTURE_MODE ? [FIXTURE_MANIFEST.course] : []);
@@ -134,7 +139,7 @@ export function App() {
   const [mediaAssetId, setMediaAssetId] = useState<string>();
   const { refresh: refreshMedia } = lectures;
   const recordingsChanged = useCallback(() => void refreshMedia(), [refreshMedia]);
-  const selectEntry=(entry:Entry, sourceLibrary=library)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection(s=>s==='tasks'&&entry.resource.kind==='assignment'||s==='notice'&&entry.resource.kind==='notice'?s:'book');setSelected(entry);const index=sourceLibrary?.weeks.findIndex(w=>w.week.id===entry.resource.weekId)??-1;setWeekIndex(index);};
+  const selectEntry=(entry:Entry, sourceLibrary=library)=>{setTaskVaultView(undefined);setAssignmentTab(undefined);setPreselectSubmitFileId(undefined);setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection(s=>s==='tasks'&&entry.resource.kind==='assignment'||s==='notice'&&entry.resource.kind==='notice'?s:'book');setSelected(entry);const index=sourceLibrary?.weeks.findIndex(w=>w.week.id===entry.resource.weekId)??-1;setWeekIndex(index);};
   const now = new Date();
   const refs = useRef<Partial<Record<Panel, HTMLElement | null>>>({});
   // LMS completion/attendance/submission badges; read again after each collection (WBS-055).
@@ -178,6 +183,7 @@ export function App() {
   const showingResource = section !== 'book' || !explanationOpen && !knowledgeOpen && !playing;
   const assignmentScope = (IN_APP || FIXTURE_MODE) && !!visibleEntry && showingResource && library && visibleEntry.resource.kind === 'assignment' && selectedItem?.kind !== 'quiz' ? { courseId: library.course.id, assignmentId: visibleEntry.resource.id } : undefined;
   const assignment = useAssignment(assignmentScope);
+  const vault = useAssignmentVault((IN_APP || FIXTURE_MODE) ? library?.course.id : undefined);
   useEffect(() => { if (!library?.weeks[weekIndex]) setExplanationOpen(false); }, [library?.course.id, weekIndex]);
   // WBS-056: an LMS PDF whose page is actually drawn in the viewer is a view the LMS records
   // (once per item; retry on failure). A PDF that cannot be opened is not.
@@ -260,6 +266,9 @@ export function App() {
     courseRef.current = courseId;
     setSelectionRequest(undefined);setShownPage(undefined);setLocation(undefined);snapshot.current=undefined;setWeekIndex(0);setMediaAssetId(undefined);
     setSelected(undefined);
+    setTaskVaultView(undefined);
+    setAssignmentTab(undefined);
+    setPreselectSubmitFileId(undefined);
     setPlaying(undefined);
     setKnowledgeOpen(false);
     setExplanationOpen(false);
@@ -467,6 +476,9 @@ export function App() {
           autoWeek.current = { courseId: id, index, withStatus: true };
           setWeekIndex(index);
           setSelected(undefined);
+    setTaskVaultView(undefined);
+    setAssignmentTab(undefined);
+    setPreselectSubmitFileId(undefined);
           setTray(true);
         }
         if (!entry) return;
@@ -515,7 +527,16 @@ export function App() {
               <nav className="syllabus-jumps" aria-label="강의 정보 바로가기">{[['syllabus-facts','교수·수업 정보'],['syllabus-grading','평가 비율'],['syllabus-weeks','주차별 계획'],['syllabus-books','교재'],['syllabus-all','전체 내용']].map(([id,label])=><button key={id} className="entry" onClick={()=>{const el=document.getElementById(id!);if(el instanceof HTMLDetailsElement)el.open=true;el?.scrollIntoView({behavior:'smooth',block:'start'});}}>{label}</button>)}</nav>
               <p className="meta">학교 강의계획서를 앱이 직접 받아 정리했습니다. 내용이 바뀌었으면 다시 받기를 누르세요.</p></>:section==='tasks'||section==='notice'?<><h2>{section==='tasks'?'과제':'공지'}</h2>{section==='tasks'
                 // WBS-075: by week, closed by default; to-do and submitted apart.
-                ?<TaskSidebar library={library} status={learning.status} currentWeekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} selectedId={selected?.resource.id} onSelect={selectEntry} onOpenQuiz={(item)=>void openQuiz(item)}/>
+                ?<>{(IN_APP || FIXTURE_MODE) ? <AssignmentVaultSidebar
+                    courseId={library.course.id}
+                    folders={vault.folders}
+                    totalFiles={vault.files.length}
+                    activeView={taskVaultView}
+                    onSelectAll={() => { setSelected(undefined); setTaskVaultView({ kind: "all" }); }}
+                    onSelectFolder={(folderId) => { setSelected(undefined); setTaskVaultView({ kind: "custom", folderId }); }}
+                    onCreated={(folderId) => { vault.reload(); setSelected(undefined); setTaskVaultView({ kind: "custom", folderId }); }}
+                  /> : null}
+                  <TaskSidebar library={library} status={learning.status} currentWeekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} selectedId={selected?.resource.id} onSelect={selectEntry} onOpenQuiz={(item)=>void openQuiz(item)}/></>
                 :entriesOf(library).filter(e=>e.resource.kind==='notice').map(e=><button className="entry" key={e.resource.id} onClick={()=>selectEntry(e)}>{e.resource.title}</button>)}
               {section==='tasks'?<MentionList mentions={mentions.filter(m=>m.courseId===library.course.id)} sourceTitle={(id)=>lectures.media?.assets.find(a=>a.id===id)?.title??'녹음'}
                 onOpen={(m)=>{setMediaMode('review');setMediaAssetId(m.assetId);setSection('media');}}
@@ -533,7 +554,50 @@ export function App() {
         {panel("viewer", "자료 뷰어", (
           section === 'info' && library ? <SyllabusInfo key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weekLabel={weekIndex >= 0 ? library.weeks[weekIndex]?.week.label : undefined}
             onOpenFile={(resourceId) => { const entry = entriesOf(library).find((e) => e.resource.id === resourceId); if (entry) selectEntry(entry); }} />
-          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : assignmentScope ? <AssignmentPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} workspace={assignment} instructions={materialViewer} submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit courseId={assignmentScope.courseId} resourceId={assignmentScope.assignmentId} courseTitle={activeCourseTitle ?? "과목"}/>} presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />} /> : materialViewer
+          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : section === 'tasks' && taskVaultView && library ? <AssignmentVaultPanel
+              key={`${library.course.id}/${taskVaultView.kind === 'custom' ? taskVaultView.folderId : 'all'}`}
+              courseId={library.course.id}
+              folderId={taskVaultView.kind === 'custom' ? taskVaultView.folderId : undefined}
+              folders={vault.folders}
+              files={vault.files}
+              loading={vault.loading}
+              error={vault.error}
+              onReload={vault.reload}
+              onSelectFolder={(folderId) => {
+                const entry = entriesOf(library).find((e) => e.resource.id === folderId);
+                if (entry) { selectEntry(entry); setAssignmentTab('files'); }
+                else setTaskVaultView({ kind: 'custom', folderId });
+              }}
+              onFolderDeleted={() => setTaskVaultView({ kind: 'all' })}
+            /> : assignmentScope ? <AssignmentPanel
+              key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`}
+              workspace={assignment}
+              instructions={materialViewer}
+              tabOverride={assignmentTab}
+              onTabChange={setAssignmentTab}
+              vaultCount={vault.files.filter((f) => f.folderId === assignmentScope.assignmentId).length}
+              vault={<AssignmentVaultPanel
+                courseId={assignmentScope.courseId}
+                folderId={assignmentScope.assignmentId}
+                folders={vault.folders}
+                files={vault.files}
+                loading={vault.loading}
+                error={vault.error}
+                onReload={vault.reload}
+                onChanged={() => assignment.refresh()}
+                onSubmitFile={visibleEntry?.resource.source === "lms" && visibleEntry.assignment ? (file) => { setPreselectSubmitFileId(file.id); setAssignmentTab('submit'); } : undefined}
+              />}
+              submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit
+                courseId={assignmentScope.courseId}
+                resourceId={assignmentScope.assignmentId}
+                courseTitle={activeCourseTitle ?? "과목"}
+                vaultFiles={vault.files.filter((f) => f.folderId === assignmentScope.assignmentId)}
+                preselectedFileId={preselectSubmitFileId}
+                onConsumedPreselect={() => setPreselectSubmitFileId(undefined)}
+                onSubmitted={vault.reload}
+              />}
+              presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />}
+            /> : materialViewer
         ))}
       </main>
         {panel('media', '녹음·전사', <>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { qualifiedCourseTitle, type IpcResponse } from '@learningxxx/contracts';
+import { qualifiedCourseTitle, type AssignmentFileView, type IpcResponse } from '@learningxxx/contracts';
 import { invoke, onHostPush } from './host-api.ts';
 import { formatSeoul } from './library.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -18,7 +18,15 @@ const sizeText = (b: number) => (b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1
  * (the AI chat included) can press it. Resubmitting is a new attempt at the
  * LMS, which keeps the earlier ones.
  */
-export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { courseId: string; resourceId: string; courseTitle: string }) {
+export function AssignmentSubmit({ courseId, resourceId, courseTitle, vaultFiles, preselectedFileId, onConsumedPreselect, onSubmitted }: {
+  courseId: string;
+  resourceId: string;
+  courseTitle: string;
+  vaultFiles?: readonly AssignmentFileView[] | undefined;
+  preselectedFileId?: string | undefined;
+  onConsumedPreselect?: (() => void) | undefined;
+  onSubmitted?: (() => void) | undefined;
+}) {
   const [plan, setPlan] = useState<Plan>();
   const [rules, setRules] = useState<Rule[]>([]);
   const [busy, setBusy] = useState(false);
@@ -28,7 +36,7 @@ export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { course
   const loadRules = useCallback(async () => { const r = await invoke('submit.rules', {}); if (r.ok) setRules(r.data.rules.filter((x) => x.resourceId === resourceId)); }, [resourceId]);
   useEffect(() => { setPlan(undefined); setNotice(''); setAsking(undefined); void loadRules(); }, [loadRules]);
   // An automatic submission ran while this screen was open.
-  useEffect(() => onHostPush((push) => { if (push.kind === 'submit.auto' && push.courseId === courseId) void loadRules(); }), [courseId, loadRules]);
+  useEffect(() => onHostPush((push) => { if (push.kind === 'submit.auto' && push.courseId === courseId) { void loadRules(); onSubmitted?.(); } }), [courseId, loadRules, onSubmitted]);
 
   const choose = async () => {
     setBusy(true); setNotice('');
@@ -37,6 +45,18 @@ export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { course
     if (!r.ok) return setNotice(r.error.message);
     if (r.data.planId) setPlan(r.data);
   };
+  const chooseVaultFile = useCallback(async (fileId: string) => {
+    setBusy(true); setNotice('');
+    const r = await invoke('submit.prepareVaultFile', { courseId, resourceId, fileId });
+    setBusy(false);
+    if (!r.ok) return setNotice(r.error.message);
+    if (r.data.planId) setPlan(r.data);
+  }, [courseId, resourceId]);
+  useEffect(() => {
+    if (!preselectedFileId) return;
+    onConsumedPreselect?.();
+    void chooseVaultFile(preselectedFileId);
+  }, [preselectedFileId, onConsumedPreselect, chooseVaultFile]);
   const submitNow = async () => {
     if (!plan?.planId) return;
     setBusy(true);
@@ -45,6 +65,7 @@ export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { course
     if (!r.ok) return setNotice(`${r.error.message} 다시 제출하기 전에 LMS에서 제출 상태를 확인하세요.`);
     setPlan(undefined);
     setNotice(`제출했습니다 · ${r.data.attempt ?? '?'}번째 제출 · ${r.data.submittedAt ? formatSeoul(r.data.submittedAt) : ''} · ${r.data.files.join(', ')}`);
+    onSubmitted?.();
   };
   const schedule = async () => {
     if (!plan?.planId) return;
@@ -59,11 +80,24 @@ export function AssignmentSubmit({ courseId, resourceId, courseTitle }: { course
   const target = qualifiedCourseTitle(courseTitle);
   const a = plan?.assignment;
   const label = BEFORE.find(([m]) => m === before)?.[1];
+  const pickableVault = (vaultFiles ?? []).filter((f) => f.role !== 'submission');
   return <section className="assignment-submit">
     <h3>앱에서 제출</h3>
     <p className="meta">제출 대상 과목 · {target}</p>
-    {!plan && <p className="subtle">파일을 고르면 제출 조건을 확인하고 지금 제출하거나 마감 전으로 예약할 수 있습니다.</p>}
-    {!plan ? <button className="primary-action" disabled={busy} onClick={() => void choose()}>{busy ? '확인하는 중…' : '제출할 파일 고르기'}</button> : null}
+    {!plan && <p className="subtle">과제 파일함의 파일이나 Mac의 파일을 고르면 제출 조건을 확인하고 지금 제출하거나 마감 전으로 예약할 수 있습니다.</p>}
+    {!plan ? <>
+      <button className="primary-action" disabled={busy} onClick={() => void choose()}>{busy ? '확인하는 중…' : '제출할 파일 고르기'}</button>
+      {pickableVault.length ? <div className="submit-vault-picker">
+        <p className="meta">이 과제의 파일함에서 바로 선택</p>
+        <ul>{pickableVault.map((f) => (
+          <li key={f.id}>
+            <button type="button" disabled={busy} onClick={() => void chooseVaultFile(f.id)}>
+              [{f.role === 'draft' ? 'AI 초안' : '참고·자료'}] {f.title} ({sizeText(f.bytes)})
+            </button>
+          </li>
+        ))}</ul>
+      </div> : null}
+    </> : null}
     {plan && a ? <div className="submit-plan">
       <p><strong>{a.name}</strong> · 파일 {plan.fileName} ({sizeText(plan.bytes ?? 0)})</p>
       <p className="meta">마감 {a.dueAt ? formatSeoul(a.dueAt) : '없음'}{a.lockAt ? ` · 제출 마감 ${formatSeoul(a.lockAt)}` : ''} · 허용 형식 {a.extensions.length ? a.extensions.join(', ') : '제한 없음'} · 제출 {a.attempt ?? 0}회{a.allowedAttempts ? ` / 최대 ${a.allowedAttempts}회` : ''}{a.files.length ? ` · 지금 제출된 파일: ${a.files.join(', ')}` : ''}</p>

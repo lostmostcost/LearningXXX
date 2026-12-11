@@ -3,6 +3,13 @@ import type { CourseDoc } from "./course-docs.ts";
 import { extname } from "node:path";
 import type { CollectionManifest, MediaAsset } from "@learningxxx/contracts";
 import { qualifiedCourseTitle } from "@learningxxx/contracts";
+import {
+  ARCHIVED_SUBMISSION_FOLDER,
+  ASSIGNMENT_FILE_TYPES,
+  ASSIGNMENT_ROOT_FOLDER,
+  ROLE_FOLDER_NAME,
+  type StoredAssignmentFile,
+} from "../assignment-directory.ts";
 import { NO_WEEK_FOLDER, fileComponent, materialLayout, weekFolders } from "../course-materials.ts";
 import type { ExternalEntry } from "../external-materials.ts";
 import { notePrefix, type WeekNote } from "../week-notes.ts";
@@ -10,23 +17,28 @@ import type { Content } from "./drive-api.ts";
 
 /**
  * Google Drive sync: what one course looks like in Drive. Folders people and
- * a cloud AI can read — `YOLO UNIV/2026-2학기/<과목>/<NN 주차>/<파일>` —
+ * a cloud AI can read — `YOLO UNIV/2026-2학기/<과목>/<NN 주차>/<파일>` and
+ * `YOLO UNIV/2026-2학기/<과목>/과제/<과제명>/{참고·자료, AI 초안, 제출물}/<파일>` —
  * built from the same sources as the course chat's folder. Each file has a
  * stable key, so a rename or a week move moves the Drive file instead of
  * making a second one.
  */
 
 export const ROOT_FOLDER = "YOLO UNIV";
+export const ASSIGNMENTS_FOLDER = ASSIGNMENT_ROOT_FOLDER;
 export const OUTPUTS_FOLDER = "과제 결과물";
 
 /** How a Drive edit of the file comes back into the app. */
 export type EditBack =
   | { type: "memo"; weekId?: string | undefined }
   | { type: "external"; resourceId: string }
+  | { type: "assignment_ref"; fileId: string; folderId: string }
+  | { type: "assignment_draft"; fileId?: string | undefined; assignmentId?: string | undefined; folderTitle: string; htmlDraft?: boolean | undefined }
+  | { type: "assignment_submission"; fileId: string; folderId: string; folderTitle: string }
   /** Read-only in the app (LMS files, transcripts, generated notes): the edited file comes in as the student's own copy. */
   | { type: "copy" };
 
-export type Category = "material" | "note" | "memo" | "external" | "course" | "media" | "output";
+export type Category = "material" | "note" | "memo" | "external" | "course" | "media" | "output" | "assignment";
 
 export interface LocalEntry {
   key: string;
@@ -67,6 +79,8 @@ export interface CourseSources {
   originals?: readonly { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] | undefined;
   drafts?: readonly { assignmentId: string; createdAt: string; html: { path: string; sha256: string }; pdf?: { path: string; fingerprint: string } | undefined }[] | undefined;
   artifacts?: readonly { id: string; kind: "video" | "slides"; weekId?: string | undefined; assignmentId?: string | undefined; title: string; files: readonly { kind: "pdf" | "pptx" | "mp4"; path: string; sha256: string }[] }[] | undefined;
+  /** Per-course assignment directory (reference / AI draft / submission) files. */
+  assignmentFiles?: readonly { file: StoredAssignmentFile; folderTitle: string }[] | undefined;
   termLabel: string;
   /** Where a library storage key lies on this Mac. */
   storagePath: (storageKey: string) => string;
@@ -74,11 +88,7 @@ export interface CourseSources {
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const TYPES: Record<string, string> = {
-  pdf: "application/pdf", md: "text/markdown", txt: "text/plain", html: "text/html", csv: "text/csv", zip: "application/zip",
-  ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  hwp: "application/x-hwp", hwpx: "application/hwp+zip", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
+  ...ASSIGNMENT_FILE_TYPES,
   mp4: "video/mp4", m4a: "audio/mp4", mp3: "audio/mpeg", wav: "audio/wav", aac: "audio/aac", flac: "audio/flac", ogg: "audio/ogg", opus: "audio/opus", caf: "audio/x-caf", aif: "audio/aiff", aiff: "audio/aiff",
 };
 export const mimeOf = (name: string, fallback = "application/octet-stream") => TYPES[extname(name).slice(1).toLowerCase()] ?? fallback;
@@ -173,18 +183,82 @@ export function projectCourse(s: CourseSources): CourseProjection {
   }
 
   const assignmentTitle = (id: string | undefined) => s.manifest.items.find((i) => i.resource.id === id)?.resource.title ?? "과제";
+  const coveredKeys = new Set<string>();
+  for (const { file, folderTitle } of s.assignmentFiles ?? []) {
+    const rolePath = file.role === "submission" && file.archived
+      ? [ROLE_FOLDER_NAME.submission, ARCHIVED_SUBMISSION_FOLDER]
+      : [ROLE_FOLDER_NAME[file.role]];
+    const folder = [...course, ASSIGNMENTS_FOLDER, fileComponent(folderTitle), ...rolePath];
+    const ext = extname(file.name);
+    const base = fileComponent(ext ? file.name.slice(0, -ext.length) : file.name);
+    const name = place(folder, base, ext);
+    const stableKey = file.sourceKey && (file.sourceKey.startsWith("draft:") || file.sourceKey.startsWith("artifact:"))
+      ? file.sourceKey
+      : `assignment:${file.id}`;
+    coveredKeys.add(stableKey);
+    const mimeType = file.mediaType || mimeOf(name);
+    const edit: EditBack = file.role === "reference"
+      ? { type: "assignment_ref", fileId: file.id, folderId: file.folderId }
+      : file.role === "submission"
+        ? { type: "assignment_submission", fileId: file.id, folderId: file.folderId, folderTitle }
+        : {
+          type: "assignment_draft",
+          fileId: file.id,
+          assignmentId: file.sourceKey?.startsWith("draft:") ? file.folderId : undefined,
+          folderTitle,
+          htmlDraft: file.sourceKey?.endsWith(":html") || ext.toLowerCase() === ".html",
+        };
+    entries.push({
+      key: stableKey,
+      courseId,
+      category: "assignment",
+      folder,
+      name,
+      title: `${folderTitle} — ${file.title}`,
+      fingerprint: file.sha256,
+      modifiedAt: file.updatedAt,
+      mimeType,
+      content: () => ({ kind: "file", path: s.storagePath(file.storageKey), mimeType }),
+      edit,
+    });
+  }
+
   for (const draft of s.drafts ?? []) {
-    const folder = [...course, OUTPUTS_FOLDER, fileComponent(assignmentTitle(draft.assignmentId))];
-    entries.push({ key: `draft:${draft.assignmentId}:html`, courseId, category: "output", folder, name: place(folder, "과제 초안", ".html"), title: `${assignmentTitle(draft.assignmentId)} — 과제 초안`, fingerprint: draft.html.sha256, modifiedAt: draft.createdAt, mimeType: "text/html", content: () => ({ kind: "file", path: draft.html.path, mimeType: "text/html" }), edit: { type: "copy" } });
+    const title = assignmentTitle(draft.assignmentId);
+    const folder = [...course, ASSIGNMENTS_FOLDER, fileComponent(title), ROLE_FOLDER_NAME.draft];
+    const htmlKey = `draft:${draft.assignmentId}:html`;
+    if (!coveredKeys.has(htmlKey)) {
+      entries.push({
+        key: htmlKey, courseId, category: "output", folder, name: place(folder, "과제 초안", ".html"),
+        title: `${title} — 과제 초안`, fingerprint: draft.html.sha256, modifiedAt: draft.createdAt, mimeType: "text/html",
+        content: () => ({ kind: "file", path: draft.html.path, mimeType: "text/html" }),
+        edit: { type: "assignment_draft", assignmentId: draft.assignmentId, folderTitle: title, htmlDraft: true },
+      });
+    }
     const pdf = draft.pdf;
-    if (pdf) entries.push({ key: `draft:${draft.assignmentId}:pdf`, courseId, category: "output", folder, name: place(folder, "과제 초안", ".pdf"), title: `${assignmentTitle(draft.assignmentId)} — 과제 초안 PDF`, fingerprint: pdf.fingerprint, modifiedAt: draft.createdAt, mimeType: "application/pdf", content: () => ({ kind: "file", path: pdf.path, mimeType: "application/pdf" }), edit: { type: "copy" } });
+    const pdfKey = `draft:${draft.assignmentId}:pdf`;
+    if (pdf && !coveredKeys.has(pdfKey)) {
+      entries.push({
+        key: pdfKey, courseId, category: "output", folder, name: place(folder, "과제 초안", ".pdf"),
+        title: `${title} — 과제 초안 PDF`, fingerprint: pdf.fingerprint, modifiedAt: draft.createdAt, mimeType: "application/pdf",
+        content: () => ({ kind: "file", path: pdf.path, mimeType: "application/pdf" }),
+        edit: { type: "assignment_draft", assignmentId: draft.assignmentId, folderTitle: title },
+      });
+    }
   }
   for (const job of s.artifacts ?? []) {
-    const folder = job.kind === "video" ? [...course, weekDir(job.weekId)] : [...course, OUTPUTS_FOLDER, fileComponent(assignmentTitle(job.assignmentId))];
+    const title = assignmentTitle(job.assignmentId);
+    const folder = job.kind === "video" ? [...course, weekDir(job.weekId)] : [...course, ASSIGNMENTS_FOLDER, fileComponent(title), ROLE_FOLDER_NAME.draft];
     for (const file of job.files) {
+      const key = `artifact:${job.id}:${file.kind}`;
+      if (coveredKeys.has(key)) continue;
       const label = file.kind === "mp4" ? "설명 영상" : "발표 초안";
       const name = place(folder, fileComponent(`[${label}] ${job.title}`), `.${file.kind}`);
-      entries.push({ key: `artifact:${job.id}:${file.kind}`, courseId, weekId: job.weekId, category: "output", folder, name, title: `[${label}] ${job.title}`, fingerprint: file.sha256, mimeType: mimeOf(name), content: () => ({ kind: "file", path: file.path, mimeType: mimeOf(name) }), edit: { type: "copy" } });
+      entries.push({
+        key, courseId, weekId: job.weekId, category: "output", folder, name, title: `[${label}] ${job.title}`,
+        fingerprint: file.sha256, mimeType: mimeOf(name), content: () => ({ kind: "file", path: file.path, mimeType: mimeOf(name) }),
+        edit: job.kind === "slides" ? { type: "assignment_draft", assignmentId: job.assignmentId, folderTitle: title } : { type: "copy" },
+      });
     }
   }
   return { courseId, folder: course, weeks: new Map([...folders].map(([id, name]) => [name, id])), entries };

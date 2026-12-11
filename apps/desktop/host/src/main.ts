@@ -506,6 +506,9 @@ app.whenReady().then(async () => {
       await media.register(asset);
       return asset;
     },
+    // Recordings sent through Drive's 받은 녹음 folder (the owner's LMS server experiment).
+    inbox: () => driveSync?.inbox() ?? [],
+    onInboxImported: (driveId) => driveSync?.inboxImported(driveId),
   });
   // Recordings cut off by a quit or crash are confirmed from what reached the disk.
   await recordings.recover().catch(() => undefined);
@@ -982,6 +985,10 @@ app.whenReady().then(async () => {
     accountKey: () => library.accountKey(),
     openExternal: (url) => shell.openExternal(url),
     onStatus: (status) => { for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "drive.status", status }); },
+    server: {
+      courses: async () => (await timetable.get()).courses.map((c) => ({ courseId: c.courseId, title: c.title, meetings: c.meetings })),
+      notify: (alert) => { if (!agent && preferences.get().automation.alerts) showAlert(alert); },
+    },
     inbound: {
       saveMemo: async (courseId, weekId, text) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, text, current.updatedAt); },
       clearMemo: async (courseId, weekId) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, "", current.updatedAt); return current.text; },

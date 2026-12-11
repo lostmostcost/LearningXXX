@@ -1,4 +1,4 @@
-import type { HostPush, IpcChannel, IpcResponse, Run, RunEvent, Session } from "@learningxxx/contracts";
+import type { DriveSyncStatus, HostPush, IpcChannel, IpcResponse, Run, RunEvent, Session } from "@learningxxx/contracts";
 import { SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, SAMPLE_JOBS, SAMPLE_RECORDINGS } from "./transcript-fixtures.ts";
 import type { Recording } from "@learningxxx/contracts";
 import { syntheticAudio } from "./TranscriptDemo.tsx";
@@ -122,10 +122,10 @@ export function installFakeHost(courseTitle: string): void {
   };
   // Google Drive sync: synthetic account and history only; nothing leaves the page.
   const driveStart = new URLSearchParams(window.location.search).get('drive');
-  let fakeDrive = {
+  let fakeDrive: DriveSyncStatus = {
     configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
     paused: false, uploadRecordings: false, uploadVideos: false, files: driveStart === 'connected' ? 128 : 0, ignored: driveStart === 'connected' ? 1 : 0,
-    ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 } } : {}),
+    ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, server: { checkedAt: now(), lastGoodRun: now(), outcome: 'ok', message: '과목 6개 확인, 변화 0건.', loginBlocked: false }, inbox: 1 } : {}),
     notices: driveStart === 'connected' ? [
       { at: now(), text: "드라이브에 새로 넣은 'AI 요약.md'을 합성 과목의 직접 추가한 자료로 가져왔습니다." },
       { at: now(), text: "드라이브에서 고친 'OT.pdf'을 직접 추가한 자료 'OT (Drive에서 고침)'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다." },
@@ -317,7 +317,9 @@ export function installFakeHost(courseTitle: string): void {
     "recording.chunk": (p) => { if (fakeRec) fakeRec.bytes += (p.pcm as Uint8Array).byteLength; return ok({ savedMs: Math.floor((fakeRec?.bytes ?? 0) / 32) }); },
     "recording.stop": () => { const r = fakeRec; fakeRec = undefined; const done = fakeRecordings.find((x) => x.id === r?.id); fakeRecordings = fakeRecordings.filter((x) => x.id !== r?.id); return ok({ recording: { ...(done ?? { schemaVersion: 1, id: r?.id ?? crypto.randomUUID(), courseId: r?.courseId ?? FIXTURE_MANIFEST.course.id, title: "합성 녹음", startedAt: now() }), status: "failed", errorCode: "RECORDING_INTERRUPTED" } }); },
     // WBS-077: a synthetic file choice (one good file, one unsupported).
-    "media.chooseAudio": () => ok({ planId: "11111111-1111-4111-8111-0000000000aa", files: [
+    "media.chooseAudio": (p) => p.source === "drive_inbox" ? ok({ planId: "11111111-1111-4111-8111-0000000000ab", files: [
+      { id: "11111111-1111-4111-8111-0000000000a3", name: "음성 메모 20260915 0905.m4a", bytes: 1000, durationMs: 4_500_000, startedAt: "2026-09-15T00:05:00Z", suggested: true },
+    ] }) : ok({ planId: "11111111-1111-4111-8111-0000000000aa", files: [
       { id: "11111111-1111-4111-8111-0000000000a1", name: "음성 메모 20260908 0900.m4a", bytes: 1000, durationMs: 3_600_000, startedAt: "2026-09-08T00:00:00Z" },
       { id: "11111111-1111-4111-8111-0000000000a2", name: "notes.docx", bytes: 10, startedAt: "2026-09-08T00:00:00Z", problem: "지원하지 않는 형식입니다(mp3·m4a·wav·aac·flac·ogg·opus 등)" },
     ] }),
@@ -333,7 +335,7 @@ export function installFakeHost(courseTitle: string): void {
     "credentials.status": () => new URLSearchParams(location.search).has('statusFailure') ? fail('INTERNAL', '합성 연결 조회 실패') : ok({ ...fakeCredentials }),
     "credentials.clear": p => { fakeCredentials = { ...fakeCredentials, ...(p.which === 'school' ? { school: false } : { canvasToken: false }) }; return ok({ ...fakeCredentials }); },
     "drive.status": async () => driveStatus(),
-    "drive.connect": async () => { if (!fakeDrive.configured) return fail('NOT_FOUND', '이 앱에는 아직 구글 연결 설정이 없습니다(개발자 설정 필요).'); fakeDrive = { ...fakeDrive, connected: true, needsReconnect: false, email: 'student@example.com', lastSyncAt: now(), files: 128, storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, notices: [{ at: now(), text: '구글 드라이브(student@example.com)를 연결했습니다. 내 드라이브의 \'YOLO UNIV\' 폴더에 올립니다. · 합성 예시' }, ...fakeDrive.notices] }; return driveStatus(); },
+    "drive.connect": async () => { if (!fakeDrive.configured) return fail('NOT_FOUND', '이 앱에는 아직 구글 연결 설정이 없습니다(개발자 설정 필요).'); fakeDrive = { ...fakeDrive, connected: true, needsReconnect: false, email: 'student@example.com', lastSyncAt: now(), files: 128, storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, server: { checkedAt: now(), lastGoodRun: now(), outcome: 'ok', message: '과목 6개 확인, 변화 0건.', loginBlocked: false }, inbox: 1, notices: [{ at: now(), text: '구글 드라이브(student@example.com)를 연결했습니다. 내 드라이브의 \'YOLO UNIV\' 폴더에 올립니다. · 합성 예시' }, ...fakeDrive.notices] }; return driveStatus(); },
     "drive.cancelConnect": async () => driveStatus(),
     "drive.disconnect": async () => { const { email: _e, lastSyncAt: _l, storage: _s, ...rest } = fakeDrive as typeof fakeDrive & { email?: string; lastSyncAt?: string; storage?: unknown }; fakeDrive = { ...rest, connected: false, files: 0, removed: [], notices: [{ at: now(), text: '구글 드라이브 연결을 끊었습니다. 드라이브에 올린 파일과 앱의 자료는 그대로입니다.' }, ...fakeDrive.notices] } as typeof fakeDrive; return driveStatus(); },
     "drive.syncNow": async () => { fakeDrive = { ...fakeDrive, lastSyncAt: now() } as typeof fakeDrive; return driveStatus(); },

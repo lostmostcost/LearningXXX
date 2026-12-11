@@ -40,7 +40,10 @@ export function dateInName(name: string): string | undefined {
   return Number.isNaN(t) || +mo! < 1 || +mo! > 12 || +d! < 1 || +d! > 31 || +h > 23 || +mi > 59 || date.getUTCFullYear() !== +y! ? undefined : date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-interface Chosen { path: string; name: string; bytes: number; type: AudioImportType; durationMs?: number; startedAt: string }
+interface Chosen { path: string; name: string; bytes: number; type: AudioImportType; durationMs?: number; startedAt: string; driveId?: string }
+
+/** A recording that came through Drive's 받은 녹음 folder (drive/server-bridge.ts), already on this Mac. */
+export interface InboxRecording { driveId: string; name: string; path: string; startedAt: string; courseId?: string | undefined }
 
 export interface AudioImporterOptions {
   /** The file picker; undefined or [] when the user cancels. */
@@ -49,6 +52,10 @@ export interface AudioImporterOptions {
   /** Copies one file as a finished recording and hands it to transcription. */
   store: (input: { courseId: string; weekId?: string | undefined; lectureSourceId?: string | undefined; title: string; startedAt: string; durationMs: number; importedFrom: string; bytes: Uint8Array; type: AudioImportType }) => Promise<MediaAsset>;
   newId?: () => string;
+  /** Recordings waiting in Drive's 받은 녹음 folder. */
+  inbox?: () => InboxRecording[];
+  /** One of them was imported: its Mac copy can go and the Drive file moves on. */
+  onInboxImported?: (driveId: string) => void;
 }
 
 export class AudioImporter {
@@ -60,24 +67,28 @@ export class AudioImporter {
 
   status(): { running: boolean; done: number; total: number } { return { ...this.#status }; }
 
-  async choose(): Promise<IpcResponse<"media.chooseAudio">> {
+  async choose(request: IpcRequest<"media.chooseAudio"> = {}): Promise<IpcResponse<"media.chooseAudio">> {
     if (this.#status.running) fail("RUN_ALREADY_ACTIVE", "가져오는 중입니다. 끝난 뒤 다시 고르세요.");
-    const picked = await this.#o.chooseFiles();
+    const fromDrive = request.source === "drive_inbox";
+    const inbox = fromDrive ? (this.#o.inbox?.() ?? []) : [];
+    const picked = fromDrive ? inbox.map((r) => r.path) : await this.#o.chooseFiles();
     if (!picked?.length) return { files: [] };
     const files = new Map<string, Chosen>();
     const out: IpcResponse<"media.chooseAudio">["files"] = [];
-    for (const path of picked.slice(0, 200)) {
+    for (const [index, path] of picked.slice(0, 200).entries()) {
       const id = (this.#o.newId ?? randomUUID)();
-      const name = basename(path).slice(0, 200);
+      const received = fromDrive ? inbox[index] : undefined;
+      const name = (received?.name ?? basename(path)).slice(0, 200);
       const ext = extname(path).slice(1).toLowerCase();
       const type = (AUDIO_IMPORT_TYPES as readonly string[]).includes(ext) ? (ext as AudioImportType) : undefined;
       const stat = await lstat(path).catch(() => undefined);
       const problem = !stat?.isFile() ? "일반 파일이 아닙니다" : !type ? "지원하지 않는 형식입니다(mp3·m4a·wav·aac·flac·ogg·opus 등)" : stat.size === 0 ? "빈 파일입니다" : stat.size > MAX_AUDIO_BYTES ? "2GB보다 큰 파일입니다" : undefined;
       const seconds = problem ? undefined : await (this.#o.probe ?? probeDuration)(path);
       const reason = problem ?? (seconds === undefined ? "이 Mac에서 읽을 수 없는 오디오입니다" : undefined);
-      const startedAt = dateInName(name) ?? (stat ? stat.mtime.toISOString().replace(/\.\d{3}Z$/, "Z") : new Date().toISOString().replace(/\.\d{3}Z$/, "Z"));
-      out.push({ id, name, bytes: stat?.size ?? 0, startedAt, ...(seconds ? { durationMs: Math.round(seconds * 1000) } : {}), ...(reason ? { problem: reason } : {}) });
-      if (!reason && type && stat) files.set(id, { path: await realpath(path), name, bytes: stat.size, type, durationMs: Math.round(seconds! * 1000), startedAt });
+      const startedAt = received ? new Date(received.startedAt).toISOString().replace(/\.\d{3}Z$/, "Z") : dateInName(name) ?? (stat ? stat.mtime.toISOString().replace(/\.\d{3}Z$/, "Z") : new Date().toISOString().replace(/\.\d{3}Z$/, "Z"));
+      const suggested = received && request.courseId ? received.courseId === request.courseId : undefined;
+      out.push({ id, name, bytes: stat?.size ?? 0, startedAt, ...(seconds ? { durationMs: Math.round(seconds * 1000) } : {}), ...(reason ? { problem: reason } : {}), ...(suggested !== undefined ? { suggested } : {}) });
+      if (!reason && type && stat) files.set(id, { path: await realpath(path), name, bytes: stat.size, type, durationMs: Math.round(seconds! * 1000), startedAt, ...(received ? { driveId: received.driveId } : {}) });
     }
     this.#plan = { id: (this.#o.newId ?? randomUUID)(), files };
     return { planId: this.#plan.id, files: out };
@@ -101,6 +112,7 @@ export class AudioImporter {
           await this.#o.store({ courseId, weekId: choice.weekId, lectureSourceId: choice.lectureSourceId, title: choice.title, startedAt: file.startedAt, durationMs: file.durationMs ?? 1, importedFrom: `${file.name} · ${file.bytes}`, bytes, type: file.type });
           imported++;
           plan.files.delete(choice.id);
+          if (file.driveId) this.#o.onInboxImported?.(file.driveId);
         } catch (error) {
           failed.push({ id: choice.id, message: (error as { appError?: { message: string } }).appError?.message ?? "읽거나 저장하지 못했습니다. 원래 파일은 그대로입니다." });
         } finally { this.#status.done++; }

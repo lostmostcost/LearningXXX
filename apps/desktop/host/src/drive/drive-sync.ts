@@ -6,6 +6,7 @@ import type { DriveSyncStatus } from "@learningxxx/contracts";
 import type { SecretCipher } from "../credential-store.ts";
 import { DriveError, GoogleDrive, type DriveClient } from "./drive-api.ts";
 import { DriveAuthError, authorize, refreshAccess, revoke, type FetchLike, type OAuthClient } from "./google-auth.ts";
+import { ServerBridge, type InboxEntry, type ServerBridgeOptions } from "./server-bridge.ts";
 import { SyncEngine, emptyState, type Inbound, type LocalView, type SyncState } from "./sync-engine.ts";
 
 /**
@@ -41,6 +42,8 @@ export interface DriveSyncOptions {
   now?: () => Date;
   onStatus?: (status: DriveSyncStatus) => void;
   intervalMs?: number;
+  /** The owner's LMS server in Drive (server-bridge.ts): its courses' class times and how to alert. */
+  server?: Pick<ServerBridgeOptions, "courses" | "notify">;
 }
 
 const MAX_NOTICES = 30;
@@ -64,6 +67,7 @@ export class DriveSync {
   #abort: AbortController | undefined;
   #timer: NodeJS.Timeout | undefined;
   #state: { account: string; value: SyncState } | undefined;
+  #bridge: { account: string; value: ServerBridge } | undefined;
 
   constructor(options: DriveSyncOptions) {
     this.#o = options;
@@ -76,6 +80,30 @@ export class DriveSync {
   get #settingsFile() { return join(this.#o.root, "settings.json"); }
   get #secretFile() { return join(this.#o.root, "google.bin"); }
   #stateFile(account: string) { return join(this.#o.root, `state-${createHash("sha256").update(account).digest("hex").slice(0, 24)}.json`); }
+  /** One per school account, like the sync state. */
+  #server(account: string): ServerBridge | undefined {
+    if (!this.#o.server) return undefined;
+    if (this.#bridge?.account !== account) {
+      const root = join(this.#o.root, `server-${createHash("sha256").update(account).digest("hex").slice(0, 24)}`);
+      this.#bridge = { account, value: new ServerBridge({ root, ...this.#o.server, now: () => this.#now() }) };
+    }
+    return this.#bridge.value;
+  }
+
+  /** Recordings that came through Drive's 받은 녹음 folder and wait on this Mac. */
+  inbox(): InboxEntry[] {
+    const account = this.#o.accountKey();
+    return account ? this.#server(account)?.inbox() ?? [] : [];
+  }
+
+  /** One of them was imported: it leaves the waiting list, and its Drive file moves to 가져옴/. */
+  inboxImported(driveId: string): void {
+    const account = this.#o.accountKey();
+    if (!account) return;
+    this.#server(account)?.imported(driveId);
+    this.#emit();
+    void this.trigger();
+  }
   #now() { return (this.#o.now ?? (() => new Date()))(); }
 
   #saveSettings() { writeAtomic(this.#settingsFile, JSON.stringify(this.#settings)); }
@@ -109,6 +137,7 @@ export class DriveSync {
   status(): DriveSyncStatus {
     const secret = this.#secret(), account = this.#o.accountKey();
     const state = secret && account ? this.#loadState(account, secret.email) : undefined;
+    const bridge = secret && account ? this.#server(account) : undefined;
     return {
       configured: !!this.#o.client(), available: this.#o.cipher.available(), connected: !!secret, ...(secret?.email ? { email: secret.email } : {}),
       needsReconnect: !!secret?.needsReconnect, phase: this.#phase, ...(this.#progress ? { progress: this.#progress } : {}),
@@ -117,6 +146,7 @@ export class DriveSync {
       files: state ? Object.keys(state.files).length : 0, notices: this.#settings.notices.slice(0, 10),
       removed: (state?.removed ?? []).slice(0, 50).map(({ key, title, course, at, reason }) => ({ key, title, course, at, reason })),
       ignored: state ? Object.keys(state.ignored).length : 0, ...(this.#storage ? { storage: this.#storage } : {}),
+      ...(bridge?.status() ? { server: bridge.status() } : {}), ...(bridge && bridge.inbox().length ? { inbox: bridge.inbox().length } : {}),
     };
   }
 
@@ -251,6 +281,8 @@ export class DriveSync {
       state.terms = { ...view.terms, ...state.terms };
       const engine = new SyncEngine({ drive, inbound: this.#o.inbound, tmpDir: join(this.#o.root, "tmp"), now: () => this.#now(), notice: (t) => this.#notice(t), progress: (p) => { this.#progress = p; this.#emit(); } });
       await engine.run(state, view, save, abort.signal);
+      // The owner's LMS server: its news and the recordings sent through Drive. Never fails the sync.
+      if (state.rootId) await this.#server(account)?.run(drive, state.rootId, abort.signal).catch(() => { abort.signal.throwIfAborted(); });
       this.#lastError = undefined;
     } catch (error) {
       if (abort.signal.aborted) this.#lastError = undefined;

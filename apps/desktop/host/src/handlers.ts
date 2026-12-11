@@ -142,7 +142,7 @@ export function createHandlers(sessions: SessionService, library: LibraryService
     "media.original": ({ courseId, assetId }) => libraryMedia().asset(courseId, assetId),
     "media.open": ({ courseId, assetId }) => libraryMedia().open(courseId, assetId),
     // WBS-077: audio files the student picks, copied as recordings and transcribed.
-    "media.chooseAudio": () => importing().choose(),
+    "media.chooseAudio": (request) => importing().choose(request),
     "media.importAudio": async (request) => { await libraryMedia().authorize(request.courseId); return importing().run(request); },
     "media.importedDoc": ({ courseId, assetId, doc }) => libraryMedia().importedDoc(courseId, assetId, doc),
     "media.saveCorrection": ({ courseId, assetId, basedOnTranscriptId, texts }) => libraryMedia().saveCorrection(courseId, assetId, basedOnTranscriptId, texts),

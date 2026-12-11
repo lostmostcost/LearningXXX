@@ -40,8 +40,9 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 | `lms_changes(since)` | 그 뒤 생긴 공지·과제·자료·성적 변화 | 아니요 |
 | `lms_get(item)` | 공지 본문·과제 안내·자료 텍스트 | 아니요 |
 | `lms_collect_now(course?)` | 지금 다시 수집 | 아니요 |
-| `assignment_save_draft(assignment, files)` | 초안을 드라이브 과제 폴더에 저장 | 아니요 |
-| `assignment_submit(assignment, draft)` | 확인한 초안 제출 | **예** |
+| `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 1MB까지 파일). 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
+| `assignment_drafts(courseId?, draftId?)` | 맡긴 초안 목록·본문 | 아니요 |
+| `assignment_submit(draftId, resubmit?)` | 확인한 초안 제출. 같은 초안은 한 번만, LMS에 제출이 있으면 resubmit 없이 거절. 결과는 `서버/제출 기록.md`와 변화 기록(`submitted`)에 남음 | **예** |
 | `rules_list` / `rules_set` | 자동 제출 규칙 보기·고치기 | 아니요 |
 | `lecture_queue(add/list/cancel)` | 강의 재생 대기열 | **예**(출석) |
 | `drive_inbox_add(audio)` | 받은 음성을 `받은 녹음/`에 넣기 | 아니요 |

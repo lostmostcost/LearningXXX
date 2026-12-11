@@ -8,6 +8,7 @@ import { CollectionManifest } from "@learningxxx/contracts";
 import { FOLDER, GOOGLE_DOC, type Content, type DriveClient, type RemoteChange, type RemoteFile } from "../src/drive/drive-api.ts";
 import { projectCourse, termLabel, type CourseProjection, type EditBack, type LocalEntry } from "../src/drive/projection.ts";
 import { SyncEngine, emptyState, type Inbound, type SyncState } from "../src/drive/sync-engine.ts";
+import type { StoredAssignmentFile } from "../src/assignment-directory.ts";
 import type { ExternalEntry } from "../src/external-materials.ts";
 
 /** Drive in memory: every change is logged for the changes feed, as Google does. */
@@ -279,4 +280,149 @@ test("notices pick the Korean particle from the name's last sound", async () => 
   assert.equal(josa("1주차 실습 안내.pdf", "을", "를"), "를");
   assert.equal(josa("0001_푸드트랜드_202601.pdf", "을", "를"), "을");
   assert.equal(josa("내 메모.md", "이", "가"), "가");
+});
+
+test("assignment directory projects 참고·자료 / AI 초안 / 제출물 / 이전 제출 and syncs two-way with submission protection", async () => {
+  const T = "2026-12-01T00:00:00Z";
+  const A1 = "66666666-6666-4666-8666-000000000001";
+  const F_REF = "77777777-7777-4777-8777-000000000001";
+  const F_DRAFT = "77777777-7777-4777-8777-000000000002";
+  const F_SUB = "77777777-7777-4777-8777-000000000003";
+  const F_OLD = "77777777-7777-4777-8777-000000000004";
+  const manifest = CollectionManifest.parse({
+    schemaVersion: 1, course: { id: C, accountKey: "acct_synthetic01", termId: "122", sourceCourseId: "1", title: "합성개론" },
+    weeks: [{ id: W1, courseId: C, sourceWeekId: "1", label: "1주차", order: 1 }], revision: 1, syncRunId: "44444444-4444-4444-8444-000000000001", generatedAt: T, tombstones: [],
+    items: [],
+  });
+  const stored: Array<StoredAssignmentFile & { text: string; folderTitle: string }> = [
+    { id: F_REF, folderId: A1, folderTitle: "ERD 과제", role: "reference", name: "자료.md", title: "자료.md", mediaType: "text/markdown", bytes: 4, sha256: sha("ref1"), storageKey: "k1", origin: "student", createdAt: T, updatedAt: T, text: "ref1" },
+    { id: F_DRAFT, folderId: A1, folderTitle: "ERD 과제", role: "draft", name: "과제 초안.html", title: "과제 초안 (HTML)", mediaType: "text/html", bytes: 6, sha256: sha("draft1"), storageKey: "k2", origin: "ai_draft", sourceKey: `draft:${A1}:html`, createdAt: T, updatedAt: T, text: "draft1" },
+    { id: F_SUB, folderId: A1, folderTitle: "ERD 과제", role: "submission", name: "최종제출.pdf", title: "최종제출.pdf", mediaType: "application/pdf", bytes: 4, sha256: sha("sub2"), storageKey: "k3", origin: "lms_submission", attempt: 2, archived: false, createdAt: T, updatedAt: T, text: "sub2" },
+    { id: F_OLD, folderId: A1, folderTitle: "ERD 과제", role: "submission", name: "1차제출.pdf", title: "1차제출.pdf", mediaType: "application/pdf", bytes: 4, sha256: sha("sub1"), storageKey: "k4", origin: "lms_submission", attempt: 1, archived: true, createdAt: T, updatedAt: T, text: "sub1" },
+  ];
+
+  // Projection maps each role to its dedicated subfolder and preserves stable draft key.
+  const proj = projectCourse({
+    manifest, externals: [], notes: [], termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}`,
+    assignmentFiles: stored.map((f) => ({ file: f, folderTitle: f.folderTitle })),
+  });
+  assert.deepEqual(
+    proj.entries.map((e) => `${e.folder.slice(2).join("/")}|${e.name}|${e.key}|${e.edit.type}`),
+    [
+      `과제/ERD 과제/참고·자료|자료.md|assignment:${F_REF}|assignment_ref`,
+      `과제/ERD 과제/AI 초안|과제 초안.html|draft:${A1}:html|assignment_draft`,
+      `과제/ERD 과제/제출물|최종제출.pdf|assignment:${F_SUB}|assignment_submission`,
+      `과제/ERD 과제/제출물/이전 제출|1차제출.pdf|assignment:${F_OLD}|assignment_submission`,
+    ],
+  );
+
+  // Two-way sync with Drive: reference edits in place, draft edits in place, submission edit creates protected reference copy, new Drive file in 과제/<custom> imports!
+  const drive = new FakeDrive();
+  const state: SyncState = emptyState("student@example.com", "tag-assign");
+  const notices: string[] = [];
+  const draftUpdates: string[] = [];
+  let vault = stored.map((x) => ({ ...x }));
+  const inbound: Inbound = {
+    async saveMemo() {},
+    async clearMemo() { return ""; },
+    async replaceExternal() { throw new Error("unused"); },
+    async importExternal() { throw new Error("unused"); },
+    async removeExternal() { return undefined; },
+    async reinstateExternal() {},
+    supported: (name) => /\.(pdf|md|txt)$/i.test(name),
+    supportedAssignment: (name) => /\.(pdf|md|txt|html|py|sql)$/i.test(name),
+    async importAssignmentFile(input) {
+      const text = readFileSync(input.path, "utf8");
+      const entry: StoredAssignmentFile & { text: string; folderTitle: string } = {
+        id: randomUUID(), folderId: A1, folderTitle: input.folderTitle, role: input.role,
+        name: input.name, title: input.title ?? input.name, mediaType: "text/plain", bytes: text.length,
+        sha256: sha(text), storageKey: "k-new", origin: input.origin ?? "drive_import", createdAt: T, updatedAt: T, text,
+      };
+      vault.push(entry);
+      return entry;
+    },
+    async replaceAssignmentFile(_c, fileId, path, meta) {
+      const text = readFileSync(path, "utf8");
+      if (meta?.htmlDraft) draftUpdates.push(text);
+      const i = vault.findIndex((x) => x.id === fileId);
+      vault[i] = { ...vault[i]!, text, sha256: sha(text), bytes: text.length };
+      return vault[i]!;
+    },
+    async copyProtectedAssignmentEdit(_c, fileId, path, title) {
+      const orig = vault.find((x) => x.id === fileId)!;
+      const text = readFileSync(path, "utf8");
+      const copy: StoredAssignmentFile & { text: string; folderTitle: string } = {
+        id: randomUUID(), folderId: orig.folderId, folderTitle: orig.folderTitle, role: "reference",
+        name: `${title}.pdf`, title, mediaType: orig.mediaType, bytes: text.length,
+        sha256: sha(text), storageKey: "k-copy", origin: "drive_edit", createdAt: T, updatedAt: T, text,
+      };
+      vault.push(copy);
+      return copy;
+    },
+    async removeAssignmentFile(_c, fileId) {
+      const found = vault.find((x) => x.id === fileId);
+      vault = vault.filter((x) => x.id !== fileId);
+      return found;
+    },
+    async reinstateAssignmentFile(_c, entry) {
+      vault.push({ ...entry, text: "ref-restored", folderTitle: "ERD 과제" });
+    },
+  };
+  const engine = new SyncEngine({ drive, inbound, tmpDir: mkdtempSync(join(tmpdir(), "drive-assign-")), now: () => new Date(drive.clock), notice: (m) => notices.push(m) });
+  const buildView = () => {
+    const p = projectCourse({
+      manifest, externals: [], notes: [], termLabel: "2026-2학기", storagePath: () => "",
+      assignmentFiles: vault.map((f) => ({ file: f, folderTitle: f.folderTitle })),
+    });
+    // Replace file content readers with in-memory bytes for FakeDrive.
+    for (const e of p.entries) {
+      const match = vault.find((f) => e.key === `assignment:${f.id}` || e.key === f.sourceKey)!;
+      const data = Buffer.from(match.text, "utf8");
+      e.content = () => ({ kind: "bytes", data, mimeType: e.mimeType });
+    }
+    return { courses: [p], certain: new Set([C]), keepRemote: new Set(["media" as const]) };
+  };
+
+  await engine.run(state, buildView(), async () => undefined);
+  assert.equal(drive.folderOf(drive.byName("자료.md")[0]!.id), "참고·자료");
+  assert.equal(drive.folderOf(drive.byName("과제 초안.html")[0]!.id), "AI 초안");
+  assert.equal(drive.folderOf(drive.byName("최종제출.pdf")[0]!.id), "제출물");
+  assert.equal(drive.folderOf(drive.byName("1차제출.pdf")[0]!.id), "이전 제출");
+
+  // 1. Edit reference in Drive → updates in place.
+  drive.userEdit(drive.byName("자료.md")[0]!.id, "ref2");
+  // 2. Edit AI draft in Drive → updates in place and notifies htmlDraft hook.
+  drive.userEdit(drive.byName("과제 초안.html")[0]!.id, "draft2");
+  // 3. Edit submission in Drive → protects original in 제출물/ and creates reference copy!
+  drive.userEdit(drive.byName("최종제출.pdf")[0]!.id, "sub2-edited");
+  // 4. Add a new Python script inside `과제/팀 프로젝트/참고·자료/` in Drive → imports into custom folder!
+  const assignRoot = drive.byName("과제")[0]!.id;
+  const teamDir = (await drive.createFolder("팀 프로젝트", assignRoot)).id;
+  const teamRefDir = (await drive.createFolder("참고·자료", teamDir)).id;
+  drive.userCreate("analyze.py", teamRefDir, "print('ok')", "text/x-python");
+
+  await engine.run(state, buildView(), async () => undefined);
+  assert.equal(vault.find((f) => f.id === F_REF)?.text, "ref2");
+  assert.equal(vault.find((f) => f.id === F_DRAFT)?.text, "draft2");
+  assert.deepEqual(draftUpdates, ["draft2"]);
+  // Original submission is untouched!
+  assert.equal(vault.find((f) => f.id === F_SUB)?.text, "sub2");
+  // Protected copy landed in 참고·자료!
+  assert.ok(vault.some((f) => f.role === "reference" && f.origin === "drive_edit" && f.text === "sub2-edited"));
+  // New .py file landed in custom folder "팀 프로젝트" under 참고·자료!
+  assert.ok(vault.some((f) => f.folderTitle === "팀 프로젝트" && f.name === "analyze.py" && f.role === "reference"));
+
+  // Next sync places the protected copy into 참고·자료 and re-uploads untouched original submission to 제출물!
+  await engine.run(state, buildView(), async () => undefined);
+  assert.equal(drive.folderOf(drive.byName("최종제출.pdf")[0]!.id), "제출물");
+  assert.equal(drive.files.get(drive.byName("최종제출.pdf")[0]!.id)!.data.toString("utf8"), "sub2");
+
+  // 5. Deleting submission in Drive preserves app submission original; deleting reference removes & restores cleanly.
+  drive.userTrash(drive.byName("최종제출.pdf")[0]!.id);
+  drive.userTrash(drive.byName("자료.md")[0]!.id);
+  await engine.run(state, buildView(), async () => undefined);
+  assert.ok(vault.some((f) => f.id === F_SUB), "LMS submission original must stay in app after Drive delete");
+  assert.ok(!vault.some((f) => f.id === F_REF), "Reference file removed from app after Drive delete");
+  assert.equal(await engine.restore(state, `assignment:${F_REF}`), true);
+  assert.ok(vault.some((f) => f.id === F_REF), "Reference file restored via settings");
 });

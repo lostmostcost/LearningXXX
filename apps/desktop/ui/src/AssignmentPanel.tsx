@@ -54,9 +54,20 @@ export function useAssignment(scope: Scope | undefined) {
     cancel: async () => { if (scope) { try { const r = await invoke('assignment.cancel', scope); if (!r.ok && current.current === key) setFailure({ key, text: r.error.message }); } catch { if (current.current === key) setFailure({ key, text: '취소 요청을 전달하지 못했습니다.' }); } } } };
 }
 
-export function AssignmentPanel({ workspace, instructions, submission, presentation }: { workspace: ReturnType<typeof useAssignment>; instructions: ReactNode; submission: ReactNode; presentation?: ReactNode }) {
+export function AssignmentPanel({ workspace, instructions, vault, vaultCount, submission, presentation, tabOverride, onTabChange }: {
+  workspace: ReturnType<typeof useAssignment>;
+  instructions: ReactNode;
+  vault?: ReactNode;
+  vaultCount?: number | undefined;
+  submission: ReactNode;
+  presentation?: ReactNode;
+  tabOverride?: 'instructions' | 'files' | 'draft' | 'submit' | undefined;
+  onTabChange?: ((tab: 'instructions' | 'files' | 'draft' | 'submit') => void) | undefined;
+}) {
   const { state, error, opening, pending, action, refresh, cancel } = workspace;
-  const [tab, setTab] = useState<'instructions' | 'draft' | 'submit'>('instructions');
+  const [localTab, setLocalTab] = useState<'instructions' | 'files' | 'draft' | 'submit'>('instructions');
+  const tab = tabOverride ?? localTab;
+  const setTab = (next: 'instructions' | 'files' | 'draft' | 'submit') => { setLocalTab(next); onTabChange?.(next); };
   const [included, setIncluded] = useState<string[] | undefined>();
   const [search, setSearch] = useState('');
   const [selectedVersion, setSelectedVersion] = useState('');
@@ -93,10 +104,12 @@ export function AssignmentPanel({ workspace, instructions, submission, presentat
   return <section className="assignment-workspace" aria-label="과제 작업공간">
     <div className="assignment-tabs" role="tablist" aria-label="과제 화면">
       <button role="tab" aria-selected={tab === 'instructions'} onClick={() => setTab('instructions')}>과제 안내</button>
+      {vault ? <button role="tab" aria-selected={tab === 'files'} onClick={() => setTab('files')}>과제 파일함{vaultCount ? ` (${vaultCount})` : ''}</button> : null}
       <button role="tab" aria-selected={tab === 'draft'} onClick={() => setTab('draft')}>작성·미리보기</button>
       {submission && <button role="tab" aria-selected={tab === 'submit'} onClick={() => setTab('submit')}>제출·예약</button>}
     </div>
-    {tab !== 'instructions' && state?.title && <h2>{state.title}</h2>}
+    {tab !== 'instructions' && tab !== 'files' && state?.title && <h2>{state.title}</h2>}
+    {vault ? <div hidden={tab !== 'files'} role="tabpanel">{vault}</div> : null}
     <div hidden={tab !== 'submit'} role="tabpanel">{submission}</div>
     <div hidden={tab !== 'instructions'} className="assignment-instructions" role="tabpanel">{instructions}<button className="primary-action assignment-next" onClick={() => setTab('draft')}>초안 준비하기 <span aria-hidden="true">→</span></button></div>
     <div hidden={tab !== 'draft'} className="assignment-draft" role="tabpanel">

@@ -8,7 +8,7 @@ import { CourseWorkspaceService } from "./course-workspace.ts";
 import { weekNotes } from "./week-notes.ts";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { courseLabel, duplicateCourseNames, qualifiedCourseTitle } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
@@ -70,6 +70,7 @@ import { runFilesSmoke, runUiSmoke } from "./ui-smoke.ts";
 import { allowsRendererPermission, WEB_PREFERENCES, WINDOW_SIZE } from "./window-options.ts";
 import { agentFixture, agentFlow, agentMode, attachAgent, startFixtureAgent } from './agent-runtime.ts';
 import { assertAgentProfile } from './agent-profile.ts';
+import { AssignmentDirectory, ASSIGNMENT_FILE_TYPES, isSupportedAssignmentFile } from "./assignment-directory.ts";
 import { AssignmentWorkspaces } from "./assignment-workspaces.ts";
 import { assignmentSources } from "./assignment-sources.ts";
 import { ASSIGNMENT_CSP, printAssignment } from "./assignment-printer.ts";
@@ -240,6 +241,8 @@ app.whenReady().then(async () => {
   let watchQueue: WatchQueueService | undefined;
   // WBS-088: the student's own files, added to the served course material (declared before the library uses it).
   let externals: ExternalMaterials | undefined;
+  // Per-course assignment directory (reference / AI draft / LMS & app submissions).
+  let assignmentDir: AssignmentDirectory | undefined;
   // Google Drive sync (declared before the library, which starts a sync after each collection).
   let driveSync: DriveSync | undefined;
   // Alerts: deadlines and new LMS items (declared before the library reports runs).
@@ -261,7 +264,10 @@ app.whenReady().then(async () => {
     },
     onFinished: ({ courses, failed, signIn }) => {
       const at = seoulTime(new Date().toISOString());
-      if (!signIn) void driveSync?.trigger();
+      if (!signIn) {
+        void (assignmentDir ? assignmentDir.syncSubmissions().catch(() => undefined) : Promise.resolve())
+          .finally(() => void driveSync?.trigger());
+      }
       syncNote = signIn ? `${at} 수집 멈춤 · 학교 로그인이 필요합니다` : failed === 0 ? `${at} 수집 완료` : failed < courses ? `${at} 수집 일부 완료 (${courses - failed}/${courses}과목)` : `${at} 수집 실패`;
       void refreshMenuBar?.();
     },
@@ -280,6 +286,30 @@ app.whenReady().then(async () => {
       const picked = await dialog.showOpenDialog({ title: "추가할 자료 선택", properties: ["openFile", "multiSelections"], filters: [{ name: "학습 자료", extensions: Object.keys(EXTERNAL_TYPES) }] });
       return picked.canceled ? undefined : picked.filePaths;
     },
+  });
+  assignmentDir = new AssignmentDirectory({
+    root: join(dataRoot, "assignment-files"),
+    libraryRoot: join(dataRoot, "library"),
+    accountKey: () => library.accountKey(),
+    store: createDirectoryStore(join(dataRoot, "library")),
+    manifest: (courseId) => library.manifest(courseId),
+    courses: () => library.courses(),
+    canvasClient: () => createLmsClient(() => credentials.canvasToken()),
+    choosePaths: async (mode) => {
+      if (agent) nativeRequired();
+      const picked = await dialog.showOpenDialog({
+        title: mode === "folder" ? "가져올 과제 폴더 선택" : "과제 파일 선택",
+        properties: mode === "folder" ? ["openDirectory", "multiSelections"] : ["openFile", "multiSelections"],
+        ...(mode === "files" ? { filters: [{ name: "과제·학습 파일", extensions: Object.keys(ASSIGNMENT_FILE_TYPES) }] } : {}),
+      });
+      return picked.canceled ? undefined : picked.filePaths;
+    },
+    show: async (path, how) => {
+      if (agent) nativeRequired();
+      if (how === "reveal") shell.showItemInFolder(path);
+      else { const error = await shell.openPath(path); if (error) throw new Error("과제 파일을 열지 못했습니다."); }
+    },
+    onChanged: () => { void driveSync?.trigger(); },
   });
   // WBS-056 check: the sign-in session before and after one sign-in with the saved details.
   // Writes cookie names and HTTP statuses only.
@@ -563,6 +593,17 @@ app.whenReady().then(async () => {
     http: () => createCanvasHttp(() => credentials.canvasToken()),
     chooseFile: async () => { const picked = await dialog.showOpenDialog({ title: '제출할 파일 선택', properties: ['openFile'] }); return picked.canceled ? undefined : picked.filePaths[0]; },
     onAuto: (r) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(PUSH_CHANNEL, { kind: 'submit.auto', ...r }); },
+    onSubmitted: async (info) => {
+      await assignmentDir?.recordAppSubmission({
+        courseId: info.courseId,
+        assignmentResourceId: info.resourceId,
+        fileName: info.fileName,
+        mediaType: info.contentType,
+        bytes: info.bytes,
+        attempt: info.attempt,
+        submittedAt: info.submittedAt,
+      }).catch(() => undefined);
+    },
   });
   const submitTimer = setInterval(() => { void submissions.tick().catch(() => undefined); }, 60_000);
   // WBS-085: class times (the student's own, else from course.md).
@@ -610,7 +651,16 @@ app.whenReady().then(async () => {
   });
   const previewTimer = setInterval(() => { void automation?.tick().catch(() => undefined); }, 10 * 60_000);
   setTimeout(() => { void automation?.tick().catch(() => undefined); }, 60_000).unref();
-  const courseWorkspaces = new CourseWorkspaceService({ root: join(dataRoot, 'course-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), source: library, getSession: id => sessions.get(id), notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId), ...await study.weekNotes(courseId)], knowledge: (courseId) => knowledge.markdown(courseId) });
+  const courseWorkspaces = new CourseWorkspaceService({
+    root: join(dataRoot, 'course-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), source: library, getSession: id => sessions.get(id),
+    notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId), ...await study.weekNotes(courseId)],
+    knowledge: (courseId) => knowledge.markdown(courseId),
+    assignmentFiles: async (courseId) => (await assignmentDir!.workspaceEntries(courseId)).map((e) => ({
+      relativePath: e.relativePath, folderTitle: e.folderTitle, role: e.role, archived: e.archived, title: e.title, mediaType: e.mediaType,
+      path: join(dataRoot, 'library', e.storageKey), sha256: e.sha256,
+    })),
+    pdfText: pdfPageTexts,
+  });
   let assignments: AssignmentWorkspaces;
   const prepareCourse = async (id: string, cwd: string) => {
     const binding = await courseWorkspaces.prepare(id, cwd), extra = await assignments?.context(id);
@@ -627,13 +677,39 @@ app.whenReady().then(async () => {
     const sourceId = manifest.items.find(i => i.resource.id === scope.assignmentId)?.resource.sourceId;
     return /^quiz:/.test(sourceId ?? '') || ((await learning.status(scope.courseId))?.items.some(i => i.kind === 'quiz' && i.sourceRef === `assignment:${sourceId}`) ?? false);
   };
+  const vaultSourcesFor = async (courseId: string) => {
+    const raw = await assignmentDir!.raw(courseId).catch(() => undefined);
+    if (!raw) return [];
+    return raw.files.map((f) => ({
+      id: f.id,
+      folderId: f.folderId,
+      folderTitle: raw.folders.get(f.folderId)?.title ?? '과제',
+      role: f.role,
+      archived: f.archived,
+      name: f.name,
+      title: f.title,
+      mediaType: f.mediaType,
+      bytes: async () => (await assignmentDir!.readFileBytes(courseId, f.id)).bytes,
+    }));
+  };
   assignments = new AssignmentWorkspaces({
     root: join(dataRoot, 'assignment-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), accountKey: () => library.accountKey(),
     manifest: id => library.manifest(id), getSession: id => sessions.get(id), createSession: courseId => sessions.create({ mode: 'course', engine: 'chat', courseId }), busy: id => conversations.busy(id),
     isQuiz: isAssignmentQuiz,
+    onDraftSaved: async ({ courseId, assignmentId, kind, path, createdAt }) => {
+      await assignmentDir?.upsertGenerated({
+        courseId, folderId: assignmentId, sourceKey: `draft:${assignmentId}:${kind}`,
+        name: kind === 'pdf' ? '과제 초안.pdf' : '과제 초안.html',
+        title: kind === 'pdf' ? '과제 초안 (PDF)' : '과제 초안 (HTML)',
+        mediaType: kind === 'pdf' ? 'application/pdf' : 'text/html',
+        origin: 'ai_draft', path, createdAt,
+      }).catch(() => undefined);
+    },
     sources: async (scope, manifest) => assignmentSources(manifest, {
       asset: async id => (await library.asset({ courseId: scope.courseId, assetId: id })).bytes, pdf: pdfPageTexts,
       notes: [...await notesFor(scope.courseId), ...await memos.notes(scope.courseId), ...await study.weekNotes(scope.courseId)], summary: await knowledge.markdown(scope.courseId),
+      assignmentFiles: await vaultSourcesFor(scope.courseId),
+      currentAssignmentId: scope.assignmentId,
     }),
     generate: async (input, signal, assertCurrent) => {
       // WBS-091 is a dependency-free engine; keep its source beside the local app, not in a global cache.
@@ -667,6 +743,7 @@ app.whenReady().then(async () => {
     sources: async (scope, manifest) => artifactSources(scope, manifest, {
       asset: async id => (await library.asset({ courseId: scope.courseId, assetId: id })).bytes, pdf: pdfPageTexts,
       notes: [...await notesFor(scope.courseId), ...await memos.notes(scope.courseId), ...await study.weekNotes(scope.courseId)], summary: await knowledge.markdown(scope.courseId),
+      ...(scope.kind === 'slides' ? { assignmentFiles: await vaultSourcesFor(scope.courseId) } : {}),
     }),
     engine: () => {
       let fixedVoice: { key: string; voiceId: string } | undefined;
@@ -712,6 +789,17 @@ app.whenReady().then(async () => {
       signal.throwIfAborted();
     },
     show: async (path, how) => { if (how === 'reveal') shell.showItemInFolder(path); else { const error = await shell.openPath(path); if (error) throw new Error('출력 파일을 열지 못했습니다.'); } },
+    onExported: async ({ courseId, assignmentId, jobId, title, files }) => {
+      for (const file of files) {
+        await assignmentDir?.upsertGenerated({
+          courseId, folderId: assignmentId, sourceKey: `artifact:${jobId}:${file.kind}`,
+          name: `[발표 초안] ${title}.${file.kind}`,
+          title: `[발표 초안] ${title} (${file.kind.toUpperCase()})`,
+          mediaType: file.kind === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          origin: 'ai_slides', path: file.path,
+        }).catch(() => undefined);
+      }
+    },
   });
   protocol.handle('assignment-preview', async request => {
     try {
@@ -906,6 +994,19 @@ app.whenReady().then(async () => {
       },
       reinstateExternal: (courseId, entry) => externals!.reinstate(courseId, entry),
       supported: (name) => (name.split(".").pop()?.toLowerCase() ?? "") in EXTERNAL_TYPES,
+      supportedAssignment: (name) => isSupportedAssignmentFile(name),
+      importAssignmentFile: (input) => assignmentDir!.importFromDrive(input),
+      replaceAssignmentFile: async (courseId, fileId, path, meta) => {
+        const updated = await assignmentDir!.replaceFromDrive(courseId, fileId, path);
+        if (meta?.htmlDraft && meta.assignmentId) {
+          const html = await readFile(path, "utf8").catch(() => "");
+          if (html) await assignments.importExternalDraft(courseId, meta.assignmentId, html).catch(() => undefined);
+        }
+        return updated;
+      },
+      copyProtectedAssignmentEdit: (courseId, fileId, path, title) => assignmentDir!.copyProtectedEditFromDrive(courseId, fileId, path, title),
+      removeAssignmentFile: (courseId, fileId) => assignmentDir!.removeFromDrive(courseId, fileId),
+      reinstateAssignmentFile: (courseId, entry) => assignmentDir!.reinstateFromDrive(courseId, entry),
     },
     project: async ({ terms, recordings: withRecordings, videos }) => {
       const courses: CourseProjection[] = [], certain = new Set<string>(), next = { ...terms };
@@ -928,11 +1029,13 @@ app.whenReady().then(async () => {
           return { ...d, pdf };
         }), []);
         const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
+        const rawVault = await read(() => assignmentDir!.raw(course.id), { folders: new Map<string, { id: string; kind: "lms" | "custom"; title: string }>(), files: [] });
+        const assignmentFiles = rawVault.files.map((file) => ({ file, folderTitle: rawVault.folders.get(file.folderId)?.title ?? "과제" }));
         courses.push(projectCourse({
           manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
           syllabus: syllabusDoc(qualifiedCourseTitle(manifest.course.title), await read(() => syllabus.get(course.id), undefined), await read(() => timetable.meetings(course.id), [])),
           learning: learningDoc(qualifiedCourseTitle(manifest.course.title), await read(() => learning.status(course.id), undefined)),
-          originals, drafts, artifacts: outputs, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
+          originals, drafts, artifacts: outputs, assignmentFiles, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
         }));
         if (sure) certain.add(course.id);
       }
@@ -966,6 +1069,34 @@ app.whenReady().then(async () => {
     'assignment.open': request => assignments.open(request), 'assignment.state': request => assignments.state(request),
     'assignment.generate': request => assignments.generate(request), 'assignment.cancel': request => assignments.cancel(request),
     'assignment.export': request => assignments.export(request), 'assignment.showPdf': request => assignments.showPdf(request),
+    'assignment.files': async ({ courseId }) => {
+      // Idempotently backfill existing drafts and slide outputs into AI 초안/ so older work appears right away.
+      for (const d of assignments.driveFiles(courseId)) {
+        await assignmentDir!.upsertGenerated({ courseId, folderId: d.assignmentId, sourceKey: `draft:${d.assignmentId}:html`, name: '과제 초안.html', title: '과제 초안 (HTML)', mediaType: 'text/html', origin: 'ai_draft', path: d.html.path, createdAt: d.createdAt }).catch(() => undefined);
+        if (d.pdf) await assignmentDir!.upsertGenerated({ courseId, folderId: d.assignmentId, sourceKey: `draft:${d.assignmentId}:pdf`, name: '과제 초안.pdf', title: '과제 초안 (PDF)', mediaType: 'application/pdf', origin: 'ai_draft', path: d.pdf.path, createdAt: d.createdAt }).catch(() => undefined);
+      }
+      for (const j of artifacts.driveFiles(courseId)) {
+        if (j.scope.kind !== 'slides' || !j.scope.assignmentId) continue;
+        for (const f of j.files) {
+          await assignmentDir!.upsertGenerated({
+            courseId, folderId: j.scope.assignmentId, sourceKey: `artifact:${j.id}:${f.kind}`,
+            name: `[발표 초안] ${j.title}.${f.kind}`, title: `[발표 초안] ${j.title} (${f.kind.toUpperCase()})`,
+            mediaType: f.kind === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+            origin: 'ai_slides', path: f.path,
+          }).catch(() => undefined);
+        }
+      }
+      return assignmentDir!.list(courseId);
+    },
+    'assignment.createFolder': ({ courseId, title }) => assignmentDir!.createFolder(courseId, title),
+    'assignment.renameFolder': ({ courseId, folderId, title }) => assignmentDir!.renameFolder(courseId, folderId, title),
+    'assignment.deleteFolder': ({ courseId, folderId }) => assignmentDir!.deleteFolder(courseId, folderId),
+    'assignment.chooseFiles': ({ mode }) => assignmentDir!.choose(mode),
+    'assignment.importFiles': (request) => assignmentDir!.importChosen(request),
+    'assignment.changeFile': (request) => assignmentDir!.changeFile(request),
+    'assignment.openFile': ({ courseId, fileId, how }) => assignmentDir!.openFile(courseId, fileId, how),
+    'assignment.readFile': ({ courseId, fileId }) => assignmentDir!.readFileBytes(courseId, fileId),
+    'assignment.syncSubmissions': ({ courseId }) => assignmentDir!.syncSubmissions(courseId),
     // WBS-080: opens the macOS Settings pane for a permission the app needs; fixed addresses only.
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
@@ -982,6 +1113,10 @@ app.whenReady().then(async () => {
     "materials.change": (request) => externals!.change(request),
     // WBS-058: assignment submission after the student's confirmation (now, or by a confirmed rule).
     "submit.choose": ({ courseId, resourceId }) => submissions.choose(courseId, resourceId),
+    "submit.prepareVaultFile": async ({ courseId, resourceId, fileId }) => {
+      const { entry, path } = await assignmentDir!.resolveStoredFile(courseId, fileId);
+      return submissions.prepareVaultFile(courseId, resourceId, { path, fileName: entry.name, contentType: entry.mediaType });
+    },
     "submit.confirm": ({ planId }) => submissions.confirm(planId),
     "submit.schedule": ({ planId, minutesBefore }) => submissions.schedule(planId, minutesBefore),
     "submit.rules": () => submissions.rules(),

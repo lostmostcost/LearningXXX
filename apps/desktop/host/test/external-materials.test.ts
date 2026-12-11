@@ -79,4 +79,26 @@ describe("external materials", () => {
       assert.equal(await readFile(join(t.user, "논문.pdf"), "utf8"), "%PDF-1.4 synthetic");
     } finally { await t.done(); }
   });
+
+  it("Drive sync: takes in a file from Drive, replaces its content, and puts a removed one back", async () => {
+    const t = await setup();
+    try {
+      await writeFile(join(t.user, "drive.md"), "# AI 요약");
+      const added = await t.ext.importFile({ courseId: COURSE, weekId: W1, path: join(t.user, "drive.md"), name: "AI 요약.md" });
+      assert.equal(added.weekId, W1);
+      assert.equal(added.mediaType, "text/markdown");
+      await assert.rejects(t.ext.importFile({ courseId: COURSE, path: join(t.user, "run.command"), name: "run.command" }), /지원하지 않는/);
+      const unknownWeek = await t.ext.importFile({ courseId: COURSE, weekId: "22222222-2222-4222-8222-999999999999", path: join(t.user, "drive.md"), name: "b.md" });
+      assert.equal(unknownWeek.weekId, undefined);
+      await writeFile(join(t.user, "edited.md"), "# 고친 요약");
+      const replaced = await t.ext.replaceFile(COURSE, added.resourceId, join(t.user, "edited.md"));
+      assert.equal(replaced.resourceId, added.resourceId);
+      assert.notEqual(replaced.sha256, added.sha256);
+      assert.equal((await t.ext.merge(manifest)).items.find((i) => i.resource.id === added.resourceId)?.assets[0]?.sha256, replaced.sha256);
+      await t.ext.change({ courseId: COURSE, resourceId: added.resourceId, remove: true });
+      assert.equal((await t.ext.entries(COURSE)).length, 1);
+      await t.ext.reinstate(COURSE, replaced);
+      assert.equal((await t.ext.entries(COURSE)).length, 2);
+    } finally { await t.done(); }
+  });
 });

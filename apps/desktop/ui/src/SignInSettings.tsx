@@ -1,4 +1,5 @@
 import { StoragePanel } from './StoragePanel.tsx';
+import { DriveSettings } from './DriveSettings.tsx';
 import { useEffect, useRef, useState } from "react";
 import { LANGUAGE_NAMES, PreferredLanguage, type CredentialStatus } from "@learningxxx/contracts";
 import { AutomationSettings } from "./AutomationSettings.tsx";
@@ -17,8 +18,9 @@ import { OPEN_SETTINGS_EVENT, REOPEN_EVENT, writeDismissed } from "./getting-sta
  * the host only ever answers whether something is saved.
  */
 export function SignInSettings({ onChange }: { onChange?: (status: CredentialStatus) => void }) {
-  const [category, setCategory] = useState<'account'|'automation'|'display'|'storage'>('account');
+  const [category, setCategory] = useState<'account'|'automation'|'display'|'drive'|'storage'>('account');
   const [storageVisited, setStorageVisited] = useState(false);
+  const [driveVisited, setDriveVisited] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<CredentialStatus>();
   const [message, setMessage] = useState("");
@@ -64,7 +66,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
       <button type="button" aria-label="설정" title={`설정 · ${signInSummary(status)}`} onClick={() => { setMessage(""); setReload(v => v + 1); dialog.current?.showModal(); }}><Icon name="account" /></button>
       <dialog ref={dialog} className="signin" aria-label="설정">
         <h2>설정</h2>
-        <nav className="settings-categories" aria-label="설정 항목">{([['account','계정 연결'],['automation','자동화'],['display','화면·언어'],['storage','저장공간']] as const).map(([id,label]) => <button key={id} aria-pressed={category === id} onClick={() => { setCategory(id); if (id === "storage") setStorageVisited(true); }}>{label}</button>)}</nav>
+        <nav className="settings-categories" aria-label="설정 항목">{([['account','계정 연결'],['automation','자동화'],['display','화면·언어'],['drive','구글 드라이브'],['storage','저장공간']] as const).map(([id,label]) => <button key={id} aria-pressed={category === id} onClick={() => { setCategory(id); if (id === "storage") setStorageVisited(true); if (id === "drive") setDriveVisited(true); }}>{label}</button>)}</nav>
         <div hidden={category !== 'account'}>
         <p className="settings-status">{status ? signInSummary(status) : '연결 상태 확인 중…'}</p>
         {status && !status.available ? <p role="alert">이 Mac에서는 안전한 저장소를 쓸 수 없어 저장할 수 없습니다.</p> : null}
@@ -97,6 +99,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <div hidden={category !== 'automation'}><AutomationSettings />
         <HeygenSettings status={status} onStatus={apply} />
         </div>
+        {driveVisited && <div hidden={category !== 'drive'}><DriveSettings/></div>}
         {storageVisited && <div hidden={category !== 'storage'}><StoragePanel/></div>}
         <button type="button" onClick={() => { writeDismissed(window.localStorage, false); window.dispatchEvent(new Event(REOPEN_EVENT)); dialog.current?.close(); }}>시작하기 안내 다시 보기</button>
         <button type="button" onClick={() => dialog.current?.close()}>닫기</button>

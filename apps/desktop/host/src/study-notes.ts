@@ -129,7 +129,7 @@ export class StudyNotes {
 
   /** The notes as week notes, for the course chat. */
   async weekNotes(courseId: string): Promise<WeekNote[]> {
-    return (await this.list(courseId)).map((n) => ({ weekId: n.weekId, kind: "note" as const, title: studyLabel(n.kind), text: n.markdown }));
+    return (await this.list(courseId)).map((n) => ({ weekId: n.weekId, kind: "note" as const, key: `study:${n.weekId}:${n.kind}`, modifiedAt: n.generatedAt, title: studyLabel(n.kind), text: n.markdown }));
   }
 
   async exams(courseId: string): Promise<ExamPack[]> {

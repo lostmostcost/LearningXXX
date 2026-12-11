@@ -17,3 +17,6 @@ build/
 coverage/
 *.log
 
+
+# Google OAuth client for Drive sync (owner-provided, never committed)
+google-oauth-client.json

@@ -502,6 +502,19 @@ export class MediaService {
     return { transcriptionPaused: p.queue.paused, items };
   }
 
+  /**
+   * Google Drive sync (opt-in): the course's originals — recordings and
+   * downloaded online lectures — with where each lies on this Mac. The path
+   * is checked against the allowed storage layout; the bytes are not re-hashed
+   * here (the upload records its own checksum).
+   */
+  async originals(courseId: string): Promise<{ asset: MediaAsset; path: string }[]> {
+    const { p } = await this.#course(courseId);
+    return p.catalog.assets.filter((a) => a.courseId === courseId && a.role === "original").flatMap((asset) => {
+      try { return [{ asset, path: this.#path(p, asset) }]; } catch { return []; }
+    });
+  }
+
   async list(courseId: string) {
     const { p } = await this.#course(courseId);
     const assets = p.catalog.assets.filter((a) => a.courseId === courseId);

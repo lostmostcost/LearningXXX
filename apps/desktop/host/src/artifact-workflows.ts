@@ -64,6 +64,18 @@ export class ArtifactWorkflows {
     }
   }
   get outputRoot() { return join(this.#o.root, 'outputs'); }
+  /** Google Drive sync: finished explanation videos and slide drafts of the course (current account), with their checked hashes. */
+  driveFiles(courseId: string): { id: string; scope: ArtifactScope; title: string; files: { kind: FileKind; path: string; sha256: string }[] }[] {
+    const account = this.#o.accountKey(); if (!account) return [];
+    const out: ReturnType<ArtifactWorkflows['driveFiles']> = [];
+    for (const r of this.#records.values()) {
+      if (r.account !== account || r.scope.courseId !== courseId || r.phase !== 'completed') continue;
+      let root: string; try { root = this.#directory(r); } catch { continue; }
+      const files = r.files.flatMap(kind => { const saved = r.paths[kind]; if (!saved) return []; const path = join(root, saved.relative); return inside(root, path) && existsSync(path) && !lstatSync(path).isSymbolicLink() ? [{ kind, path, sha256: saved.sha256 }] : []; });
+      if (files.length) out.push({ id: r.id, scope: r.scope, title: r.plan?.title || (r.scope.kind === 'video' ? '설명 영상' : '발표 초안'), files });
+    }
+    return out;
+  }
   #save(r: Record) {
     const root = this.#o.root, folder = join(root, 'index');
     if (lstatSync(root).isSymbolicLink() || lstatSync(folder).isSymbolicLink()) fail('생성 기록 폴더 경계가 바뀌었습니다.');

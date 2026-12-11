@@ -11,6 +11,10 @@ export interface WeekNote {
   kind: "transcript" | "note" | "assignment" | "notice" | "mentions" | "memo";
   title: string;
   text: string;
+  /** Stable identity of what the note was made from (Drive sync keeps one file per key). */
+  key?: string | undefined;
+  /** When its content last changed, when known (Drive sync: the later edit wins). */
+  modifiedAt?: string | undefined;
 }
 
 const PREFIX: Record<WeekNote["kind"], string> = { transcript: "녹음 전사", note: "정리본", assignment: "과제", notice: "공지", mentions: "강의에서 언급된 과제·시험", memo: "내 메모" };
@@ -39,6 +43,14 @@ export interface WeekNoteSources {
   formatTime: (utc: string) => string;
 }
 
+/** The week a recording was filed under, or the LMS week of a downloaded online lecture. */
+export function mediaWeek(asset: MediaAsset, s: Pick<WeekNoteSources, "manifest" | "media" | "learning">): string | undefined {
+  const weeks = new Set(s.manifest.weeks.map((w) => w.id));
+  if (asset.source.type === "recording") { const id = asset.source.recordingId; const w = s.media?.recordings.find((r) => r.id === id)?.weekId; return w && weeks.has(w) ? w : undefined; }
+  if (asset.source.type === "lms_video") { const ref = `commons:${asset.source.sourceId}`; const label = s.learning?.items.find((i) => i.sourceRef === ref)?.weekLabel; return label ? s.manifest.weeks.find((w) => w.label === label)?.id : undefined; }
+  return undefined;
+}
+
 /**
  * The notes of a course, each in the week it belongs to: a recording by the
  * week it was filed under, a downloaded online lecture by its LMS week, an
@@ -48,29 +60,24 @@ export interface WeekNoteSources {
 export async function weekNotes(s: WeekNoteSources): Promise<WeekNote[]> {
   const notes: WeekNote[] = [];
   const weeks = new Map(s.manifest.weeks.map((w) => [w.id, w]));
-  const weekByLabel = new Map(s.manifest.weeks.map((w) => [w.label, w.id]));
-  const weekOf = (asset: MediaAsset): string | undefined => {
-    if (asset.source.type === "recording") { const id = asset.source.recordingId; const w = s.media?.recordings.find((r) => r.id === id)?.weekId; return w && weeks.has(w) ? w : undefined; }
-    if (asset.source.type === "lms_video") { const ref = `commons:${asset.source.sourceId}`; const label = s.learning?.items.find((i) => i.sourceRef === ref)?.weekLabel; return label ? weekByLabel.get(label) : undefined; }
-    return undefined;
-  };
+  const weekOf = (asset: MediaAsset): string | undefined => mediaWeek(asset, s);
   for (const asset of s.media?.assets ?? []) {
     if (asset.role !== "original") continue;
     const weekId = weekOf(asset);
     const newest = (s.media?.transcripts ?? []).filter((t) => t.sourceAssetId === asset.id).toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
     if (newest?.segments.some((x) => x.text.trim())) {
-      notes.push({ weekId, kind: "transcript", title: asset.title, text: [`# ${asset.title} — 강의 전사`, `(${asset.source.type === "recording" ? "녹음" : "온라인 강의"} · 각 줄 앞은 녹음 시각)`, "", ...newest.segments.filter((x) => x.text.trim()).map((x) => `[${clock(x.startMs)}] ${x.text.trim()}`)].join("\n") });
+      notes.push({ weekId, kind: "transcript", key: `transcript:${asset.id}`, modifiedAt: newest.createdAt, title: asset.title, text: [`# ${asset.title} — 강의 전사`, `(${asset.source.type === "recording" ? "녹음" : "온라인 강의"} · 각 줄 앞은 녹음 시각)`, "", ...newest.segments.filter((x) => x.text.trim()).map((x) => `[${clock(x.startMs)}] ${x.text.trim()}`)].join("\n") });
     }
     for (const kind of ["readable_app", "readable"] as const) {
       if (!s.media?.importedDocs?.[asset.id]?.includes(kind) || !s.doc) continue;
       const text = await s.doc(asset.id, kind);
-      if (text?.trim()) notes.push({ weekId, kind: "note", title: `${asset.title}${kind === "readable_app" ? "" : " (가져온 정리본)"}`, text: text.trim() });
+      if (text?.trim()) notes.push({ weekId, kind: "note", key: `doc:${asset.id}:${kind}`, title: `${asset.title}${kind === "readable_app" ? "" : " (가져온 정리본)"}`, text: text.trim() });
     }
   }
   for (const { resource, assignment, body } of s.manifest.items) {
     if (resource.kind !== "assignment" && resource.kind !== "notice") continue;
     const head = resource.kind === "assignment" ? `마감: ${assignment?.dueAt ? s.formatTime(assignment.dueAt) : "정보 없음"}` : `게시: ${s.formatTime(resource.updatedAt)}`;
-    notes.push({ weekId: resource.weekId && weeks.has(resource.weekId) ? resource.weekId : undefined, kind: resource.kind, title: resource.title, text: [`# ${resource.title}`, head, "", body ? htmlToText(body) : "(본문 없음 · LMS에서 확인)"].join("\n") });
+    notes.push({ weekId: resource.weekId && weeks.has(resource.weekId) ? resource.weekId : undefined, kind: resource.kind, key: `resource:${resource.id}`, modifiedAt: resource.updatedAt, title: resource.title, text: [`# ${resource.title}`, head, "", body ? htmlToText(body) : "(본문 없음 · LMS에서 확인)"].join("\n") });
   }
   const byWeek = new Map<string | undefined, LectureMention[]>();
   for (const m of s.mentions ?? []) {
@@ -79,7 +86,7 @@ export async function weekNotes(s: WeekNoteSources): Promise<WeekNote[]> {
     byWeek.set(weekId, [...(byWeek.get(weekId) ?? []), m]);
   }
   for (const [weekId, list] of byWeek) {
-    notes.push({ weekId, kind: "mentions", title: "강의에서 언급된 과제·시험", text: list.map((m) => `- ${m.title}${m.due ? ` (말한 마감: ${m.due})` : ""}: ${m.detail} — 근거 ${clock(m.startMs)} "${m.quote}"`).join("\n") });
+    notes.push({ weekId, kind: "mentions", key: `mentions:${weekId ?? `none:${s.manifest.course.id}`}`, title: "강의에서 언급된 과제·시험", text: list.map((m) => `- ${m.title}${m.due ? ` (말한 마감: ${m.due})` : ""}: ${m.detail} — 근거 ${clock(m.startMs)} "${m.quote}"`).join("\n") });
   }
   return notes;
 }

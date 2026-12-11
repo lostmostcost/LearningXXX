@@ -370,3 +370,25 @@ test("assignment directory feeds AssignmentSources, CourseWorkspace snapshots, a
   assert.equal(plan.fileName, "schema.sql");
   assert.equal(plan.problem, undefined);
 });
+
+test("moveFromDrive files a Drive move under the assignment folder of that name (or a new one), keeps submissions put", async () => {
+  const { dir } = setupDir();
+  const srcDir = mkdtempSync(join(tmpdir(), "khu-move-"));
+  writeFileSync(join(srcDir, "팀플.pdf"), "%PDF-1.4 team");
+  writeFileSync(join(srcDir, "조사.pdf"), "%PDF-1.4 research");
+  const etc = await dir.importFromDrive({ courseId: COURSE_ID, folderTitle: "기타 과제", role: "reference", path: join(srcDir, "팀플.pdf"), name: "팀플.pdf" });
+  const other = await dir.importFromDrive({ courseId: COURSE_ID, folderTitle: "기타 과제", role: "reference", path: join(srcDir, "조사.pdf"), name: "조사.pdf" });
+
+  await dir.moveFromDrive(COURSE_ID, etc.id, "ERD 실습 과제", "reference");
+  await dir.moveFromDrive(COURSE_ID, other.id, "중간 발표", "draft");
+  const listed = await dir.list(COURSE_ID);
+  const custom = listed.folders.find((f) => f.title === "중간 발표");
+  assert.equal(custom?.kind, "custom");
+  const files = await dir.workspaceEntries(COURSE_ID);
+  const at = (id: string) => { const f = files.find((x) => x.id === id)!; return `${f.folderTitle}/${f.role}`; };
+  assert.equal(at(etc.id), "ERD 실습 과제/reference");
+  assert.equal(at(other.id), "중간 발표/draft");
+
+  await assert.rejects(() => dir.moveFromDrive(COURSE_ID, etc.id, "ERD 실습 과제", "submission"), /제출물/);
+  await assert.rejects(() => dir.moveFromDrive(COURSE_ID, randomUUID(), "ERD 실습 과제", "reference"), /찾지 못했습니다/);
+});

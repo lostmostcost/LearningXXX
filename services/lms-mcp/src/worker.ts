@@ -187,6 +187,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     }
     // Lecture files, a few per invocation, until none is left; then the Drive write.
     const files = await this.#mat().runSome().catch((error: unknown) => ({ tried: 0, more: false, error: error instanceof Error ? error.message : "강의 자료 처리 실패" }));
+    if ("error" in files) console.log(JSON.stringify({ materials: files }));
     if (files.tried) {
       console.log(JSON.stringify({ materials: files }));
       await this.ctx.storage.setAlarm(Date.now() + 1000);

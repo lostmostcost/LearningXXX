@@ -13,6 +13,8 @@ import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type Co
  * - App → Drive: every projected file is created, updated, moved or renamed
  *   to match the app; a file the app no longer has goes to Drive's trash.
  * - Drive → app: an edit to a memo or to the student's own file updates it;
+ *   a student's assignment file moved to another assignment folder of the same
+ *   course (참고·자료 or AI 초안) is filed there in the app too;
  *   an edit to a read-only file (LMS file, transcript, generated note) comes
  *   in as the student's own copy "(Drive에서 고침)"; a new file in a course
  *   folder becomes the student's own file in that week; a deletion takes the
@@ -90,6 +92,8 @@ export interface Inbound {
   replaceAssignmentFile?(courseId: string, fileId: string, path: string, meta?: { htmlDraft?: boolean | undefined; assignmentId?: string | undefined }): Promise<StoredAssignmentFile>;
   copyProtectedAssignmentEdit?(courseId: string, fileId: string, path: string, title: string): Promise<StoredAssignmentFile>;
   removeAssignmentFile?(courseId: string, fileId: string): Promise<StoredAssignmentFile | undefined>;
+  /** Files an assignment file under another assignment folder (found by title, or made) with the given role. */
+  moveAssignmentFile?(courseId: string, fileId: string, folderTitle: string, role: AssignmentFileRole): Promise<void>;
   reinstateAssignmentFile?(courseId: string, entry: StoredAssignmentFile): Promise<void>;
 }
 
@@ -157,6 +161,8 @@ export class SyncEngine {
     const known = () => { const m = new Map<string, string>(Object.entries(state.folders).map(([p, id]) => [id, p])); for (const [id, p] of Object.entries(state.userFolders)) if (!m.has(id)) m.set(id, p); return m; };
     const byId = new Map(Object.entries(state.files).map(([key, f]) => [f.id, key]));
     const deleted = new Set<string>(), edited = new Map<string, RemoteFile>(), fresh: RemoteFile[] = [];
+    /** Known files the student moved to another folder inside YOLO UNIV. */
+    const moved = new Set<string>();
     let nextToken = firstToken;
     if (!firstToken) {
       // A file can be reported more than once; only its latest state counts.
@@ -225,7 +231,9 @@ export class SyncEngine {
           if (f.trashed) { deleted.add(key); continue; }
           if (!inside) { detached.add(key); continue; }
           if (s.native ? f.modifiedTime !== s.modified : f.md5 !== undefined && f.md5 !== s.md5) edited.set(key, f);
-          s.parent = f.parents.find((p) => map.has(p))!; s.name = f.name;
+          const parent = f.parents.find((p) => map.has(p))!;
+          if (parent !== s.parent) moved.add(key);
+          s.parent = parent; s.name = f.name;
           continue;
         }
         if (f.trashed || !inside) continue;
@@ -268,6 +276,10 @@ export class SyncEngine {
       }
       const remote = edited.get(key);
       const localChanged = entry.fingerprint !== s.fp;
+      // Moved in Drive: an assignment file the app may move is filed in its new folder; anything else goes back below.
+      // A change in the app since the last sync wins over the move.
+      const relocated = moved.has(key) && !localChanged && await this.#relocate(state, entry, local);
+      if (moved.has(key) && !relocated && !localChanged && entry.category === "assignment") this.#notice(`드라이브에서 옮긴 '${entry.name}'${josa(entry.name, "은", "는")} 그 자리로 옮길 수 없어 앱의 과제 폴더로 되돌렸습니다. 같은 과목의 다른 과제 폴더(참고·자료나 AI 초안) 안으로는 옮길 수 있습니다.`);
       if (remote && localChanged) {
         const localAt = entry.modifiedAt ? Date.parse(entry.modifiedAt) : this.#now().getTime();
         if (Date.parse(remote.modifiedTime) > localAt) { this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 드라이브 판을 남겼습니다.`); await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue; }
@@ -279,6 +291,7 @@ export class SyncEngine {
         if (s.native) s.fp = entry.fingerprint; else await this.#upload(state, key, s, entry);
         await step(entry.name);
       }
+      if (relocated) { await save(); continue; } // The app follows the move; the next sync's projection already matches.
       await this.#place(state, key, entry);
     }
 
@@ -393,6 +406,33 @@ export class SyncEngine {
     if (parent === s.parent && name === s.name) return;
     const f = await this.#drive.update(s.id, { ...(name !== s.name ? { name } : {}), ...(parent !== s.parent ? { addParent: parent, removeParent: s.parent } : {}) });
     s.parent = parent; s.name = name; s.modified = f.modifiedTime;
+  }
+
+  /**
+   * A student's own assignment file (참고·자료 or AI 초안) moved in Drive to
+   * `과제/<과제명>/` or `과제/<과제명>/{참고·자료, AI 초안}/` of the same course.
+   * Submissions, AI drafts kept by the app, other courses and other places are not followed.
+   */
+  async #relocate(state: SyncState, entry: LocalEntry, local: LocalView): Promise<boolean> {
+    const s = state.files[entry.key];
+    const edit = entry.edit;
+    if (!s || !this.#inbound.moveAssignmentFile || !entry.key.startsWith("assignment:")) return false;
+    if (edit.type !== "assignment_ref" && edit.type !== "assignment_draft") return false;
+    const fileId = edit.fileId;
+    const course = local.courses.find((c) => c.courseId === entry.courseId)?.folder;
+    const path = Object.entries(state.folders).find(([, id]) => id === s.parent)?.[0] ?? state.userFolders[s.parent];
+    if (!fileId || !course || path === undefined) return false;
+    const segments = path ? path.split("/") : [];
+    const n = course.length;
+    if (segments.length < n + 2 || segments.length > n + 3 || !course.every((x, i) => segments[i] === x) || segments[n] !== ASSIGNMENTS_FOLDER) return false;
+    const folderTitle = segments[n + 1]!;
+    const roleSeg = segments[n + 2];
+    const role: AssignmentFileRole | undefined = roleSeg === undefined || roleSeg === ROLE_FOLDER_NAME.reference ? "reference" : roleSeg === ROLE_FOLDER_NAME.draft ? "draft" : undefined;
+    if (!role) return false;
+    try { await this.#inbound.moveAssignmentFile(entry.courseId, fileId, folderTitle, role); }
+    catch { return false; }
+    this.#notice(`드라이브에서 옮긴 '${entry.name}'${josa(entry.name, "을", "를")} 앱에서도 ${course.at(-1)} › ${folderTitle} (${ROLE_FOLDER_NAME[role]})로 옮겼습니다.`);
+    return true;
   }
 
   async #download<T>(f: RemoteFile, use: (path: string) => Promise<T>): Promise<T> {

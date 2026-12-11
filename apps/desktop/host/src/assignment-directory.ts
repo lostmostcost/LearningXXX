@@ -1059,6 +1059,18 @@ export class AssignmentDirectory {
     return entry;
   }
 
+  /** A file the student moved in Drive to another assignment folder: files it there with the role of its new subfolder. Submissions stay where they are. */
+  async moveFromDrive(courseId: string, fileId: string, folderTitle: string, role: AssignmentFileRole): Promise<void> {
+    await this.#requireManifest(courseId);
+    const current = await this.#read(this.#file(courseId).file);
+    const target = current.files.find((f) => f.id === fileId);
+    if (!target) fail("NOT_FOUND", "과제 파일을 찾지 못했습니다.");
+    if (target.role === "submission" || role === "submission") fail("INVALID_REQUEST", "제출물은 드라이브에서 옮겨도 앱에서 옮기지 않습니다.");
+    const folderId = await this.ensureFolderForDrive(courseId, folderTitle);
+    if (folderId === target.folderId && role === target.role) return;
+    await this.changeFile({ courseId, fileId, folderId, role });
+  }
+
   async replaceFromDrive(courseId: string, fileId: string, path: string): Promise<StoredAssignmentFile> {
     const { key } = await this.#requireManifest(courseId);
     const st = await lstat(path);

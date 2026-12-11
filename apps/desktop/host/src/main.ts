@@ -1006,6 +1006,7 @@ app.whenReady().then(async () => {
       },
       copyProtectedAssignmentEdit: (courseId, fileId, path, title) => assignmentDir!.copyProtectedEditFromDrive(courseId, fileId, path, title),
       removeAssignmentFile: (courseId, fileId) => assignmentDir!.removeFromDrive(courseId, fileId),
+      moveAssignmentFile: (courseId, fileId, folderTitle, role) => assignmentDir!.moveFromDrive(courseId, fileId, folderTitle, role),
       reinstateAssignmentFile: (courseId, entry) => assignmentDir!.reinstateFromDrive(courseId, entry),
     },
     project: async ({ terms, recordings: withRecordings, videos }) => {

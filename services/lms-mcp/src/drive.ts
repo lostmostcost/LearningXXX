@@ -182,6 +182,23 @@ export class DriveSync {
     }
   }
 
+  /**
+   * Any file in the owner's Drive by id, for a file draft too large for a tool call.
+   * Google Docs/Sheets/Slides have no file to send, so they are refused.
+   */
+  async download(id: string, maxBytes: number): Promise<{ name: string; mimeType: string; bytes: Uint8Array }> {
+    const link = this.#store.getValue<DriveLink>(LINK_KEY);
+    if (!link) throw new DriveFailure("서버에 구글 드라이브가 연결되어 있지 않습니다. 서버 주소 뒤에 /drive/connect로 연결하세요.");
+    if (link.expired) throw new DriveFailure("구글 드라이브 연결이 만료됐습니다. 서버 주소 뒤에 /drive/connect를 열어 다시 연결하세요.", true);
+    const meta = await (await this.#call(link, `${API}/files/${encodeURIComponent(id)}?fields=id,name,mimeType,size,trashed`)).json() as { name?: string; mimeType?: string; size?: string; trashed?: boolean };
+    if (meta.trashed) throw new DriveFailure("휴지통에 있는 드라이브 파일입니다.");
+    if (meta.mimeType?.startsWith("application/vnd.google-apps.")) throw new DriveFailure("구글 문서·시트·슬라이드는 파일이 아닙니다. PDF나 docx로 내보내 드라이브에 저장한 뒤 그 파일을 주세요.");
+    if (meta.size === undefined || Number(meta.size) > maxBytes) throw new DriveFailure(`드라이브 파일이 ${Math.round(maxBytes / 1_000_000)}MB보다 큽니다.`);
+    const bytes = new Uint8Array(await (await this.#call(link, `${API}/files/${encodeURIComponent(id)}?alt=media`)).arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new DriveFailure(`드라이브 파일이 ${Math.round(maxBytes / 1_000_000)}MB보다 큽니다.`);
+    return { name: meta.name ?? "", mimeType: meta.mimeType ?? "application/octet-stream", bytes };
+  }
+
   async #access(link: DriveLink, force = false): Promise<string> {
     const cached = this.#store.getValue<{ token: string; expiresAt: number }>(ACCESS_KEY);
     if (!force && cached && cached.expiresAt - 60_000 > this.#now().getTime()) return cached.token;

@@ -40,7 +40,7 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 | `lms_changes(since)` | 그 뒤 생긴 공지·과제·자료·성적 변화 | 아니요 |
 | `lms_get(item)` | 공지 본문·과제 안내·자료 텍스트 | 아니요 |
 | `lms_collect_now(course?)` | 지금 다시 수집 | 아니요 |
-| `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 1MB까지 파일). 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
+| `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 또는 20MB까지 파일: 드라이브 파일 ID·링크를 주면 서버가 직접 받고, 작은 파일은 base64). 파일은 1MB 조각으로 저장. 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
 | `assignment_drafts(courseId?, draftId?)` | 맡긴 초안 목록·본문 | 아니요 |
 | `assignment_submit(draftId, resubmit?)` | 확인한 초안 제출. 같은 초안은 한 번만, LMS에 제출이 있으면 resubmit 없이 거절. 결과는 `서버/제출 기록.md`와 변화 기록(`submitted`)에 남음 | **예** |
 | `rules_list` / `rules_set(add 또는 remove)` | 자동 제출 규칙 보기·추가·삭제. 승인 없는 제출을 켜는 일이라 `rules_set`도 destructive로 표시해 Duet이 승인을 묻는다 | 아니요(제출은 크론이 함) |

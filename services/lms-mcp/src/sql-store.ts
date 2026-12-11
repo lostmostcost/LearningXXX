@@ -7,6 +7,8 @@ export interface SqlLike {
   exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
 }
 
+const BLOB_PART = 1_000_000;
+
 export class SqlStore implements MonitorStore {
   readonly #sql: SqlLike;
 
@@ -14,6 +16,7 @@ export class SqlStore implements MonitorStore {
     this.#sql = sql;
     sql.exec("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
     sql.exec("CREATE TABLE IF NOT EXISTS courses (id TEXT PRIMARY KEY, json TEXT NOT NULL)");
+    sql.exec("CREATE TABLE IF NOT EXISTS blobs (key TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (key, part))");
     sql.exec("CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, json TEXT NOT NULL)");
   }
 
@@ -28,6 +31,27 @@ export class SqlStore implements MonitorStore {
 
   deleteValue(key: string): void {
     this.#sql.exec("DELETE FROM kv WHERE key = ?", key);
+  }
+
+  /** Raw bytes in parts of BLOB_PART, under the 2 MB a row may hold. */
+  putBytes(key: string, bytes: Uint8Array): void {
+    this.deleteBytes(key);
+    for (let i = 0, part = 0; i < bytes.byteLength; i += BLOB_PART, part += 1) {
+      this.#sql.exec("INSERT INTO blobs (key, part, data) VALUES (?, ?, ?)", key, part, bytes.slice(i, i + BLOB_PART).buffer);
+    }
+  }
+
+  getBytes(key: string): Uint8Array | undefined {
+    const parts = this.#sql.exec("SELECT data FROM blobs WHERE key = ? ORDER BY part", key).toArray().map((r) => new Uint8Array(r.data as ArrayBuffer));
+    if (!parts.length) return undefined;
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.byteLength; }
+    return out;
+  }
+
+  deleteBytes(key: string): void {
+    this.#sql.exec("DELETE FROM blobs WHERE key = ?", key);
   }
 
   courses(): CourseSnapshot[] {

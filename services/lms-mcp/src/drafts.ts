@@ -19,8 +19,11 @@ import { seoulTime } from "./server-files.ts";
 export const DRAFTS_FILE = "과제 초안.md";
 export const SUBMISSIONS_FILE = "제출 기록.md";
 
-/** Durable Object SQLite keeps a value up to 2 MB; base64 makes a file a third larger. */
-export const MAX_FILE_BYTES = 1_000_000;
+/**
+ * A file draft is kept as raw bytes in 1 MB parts (a Durable Object SQLite row holds up to 2 MB).
+ * 20 MB keeps a base64 tool call under the 32 MiB Durable Object call limit.
+ */
+export const MAX_FILE_BYTES = 20_000_000;
 export const MAX_TEXT = 200_000;
 const MAX_DRAFTS = 50;
 const MAX_LOG = 200;
@@ -41,7 +44,11 @@ export interface DraftInfo {
   submitted?: { at: string; attempt: number | null } | undefined;
 }
 
+/** `base64` is how drafts saved before the bytes moved to parts kept their file. */
 interface DraftBody { text?: string; base64?: string; contentType?: string }
+
+/** A file in the owner's Google Drive, read by the server (DriveSync.download). */
+export interface DriveFileContent { name: string; mimeType: string; bytes: Uint8Array }
 
 export interface SubmissionEntry {
   at: string;
@@ -62,13 +69,22 @@ export interface DraftStore {
   getValue<T>(key: string): T | undefined;
   setValue(key: string, value: unknown): void;
   deleteValue(key: string): void;
+  putBytes(key: string, bytes: Uint8Array): void;
+  getBytes(key: string): Uint8Array | undefined;
+  deleteBytes(key: string): void;
 }
+
+export type DraftFileInput =
+  | { name: string; base64: string; contentType?: string | undefined }
+  | { driveFileId: string; name?: string | undefined };
 
 export interface DraftsOptions {
   store: DraftStore;
   courses: () => CourseSnapshot[];
   withLms: <T>(work: (http: CanvasHttp) => Promise<T>) => Promise<T>;
   record: (change: Change) => void;
+  /** Reads a Drive file up to maxBytes; throws with a message the owner can read. */
+  driveFile?: (id: string, maxBytes: number) => Promise<DriveFileContent>;
   now?: () => Date;
 }
 
@@ -83,6 +99,14 @@ function decodeBase64(text: string): Uint8Array {
   } catch {
     throw new DraftError("file.base64를 읽지 못했습니다(base64가 아닙니다).");
   }
+}
+
+/** A Drive file id, also from a pasted drive.google.com link. */
+function driveId(input: string): string {
+  const text = input.trim();
+  const id = text.match(/\/d\/([\w-]{10,})/)?.[1] ?? text.match(/[?&]id=([\w-]{10,})/)?.[1] ?? text;
+  if (!/^[\w-]{10,200}$/.test(id)) throw new DraftError("file.driveFileId에 드라이브 파일 ID나 drive.google.com 링크를 주세요.");
+  return id;
 }
 
 function safeName(name: string): string {
@@ -119,25 +143,43 @@ export class Drafts {
     this.#o.store.setValue("drafts", list);
   }
 
-  save(input: { courseId: string; assignmentId: string; text?: string | undefined; file?: { name: string; base64: string; contentType?: string | undefined } | undefined; note?: string | undefined }): DraftInfo {
+  async save(input: { courseId: string; assignmentId: string; text?: string | undefined; file?: DraftFileInput | undefined; note?: string | undefined }): Promise<DraftInfo> {
     const course = this.#o.courses().find((c) => c.id === input.courseId);
     const item = course?.items.find((i) => i.sourceRef === `assignment:${input.assignmentId}`);
     if (!course || !item) throw new DraftError("서버가 읽은 과제 중에 없습니다. lms_overview·lms_get의 courseId와 assignment:번호의 번호를 그대로 넣으세요(새 과제면 lms_collect_now 뒤에).");
     if ((input.text === undefined) === (input.file === undefined)) throw new DraftError("text와 file 중 하나만 주세요.");
     let body: DraftBody;
     let info: Pick<DraftInfo, "kind" | "fileName" | "bytes">;
+    let fileBytes: Uint8Array | undefined;
     if (input.text !== undefined) {
       if (!input.text.trim()) throw new DraftError("text가 비어 있습니다.");
       if (input.text.length > MAX_TEXT) throw new DraftError(`text는 ${MAX_TEXT.toLocaleString()}자까지입니다.`);
       body = { text: input.text };
       info = { kind: "text", bytes: new TextEncoder().encode(input.text).byteLength };
     } else {
-      const name = safeName(input.file!.name);
-      const bytes = decodeBase64(input.file!.base64);
+      const file = input.file!;
+      let name: string;
+      let bytes: Uint8Array;
+      let contentType: string | undefined;
+      if ("driveFileId" in file) {
+        if (!this.#o.driveFile) throw new DraftError("서버에 구글 드라이브가 연결되어 있지 않습니다. 서버 주소 뒤에 /drive/connect로 연결하세요.");
+        const id = driveId(file.driveFileId);
+        let got: DriveFileContent;
+        try { got = await this.#o.driveFile(id, MAX_FILE_BYTES); }
+        catch (error) { throw new DraftError(error instanceof Error && error.message ? error.message : "드라이브 파일을 읽지 못했습니다."); }
+        name = safeName(file.name?.trim() || got.name);
+        bytes = got.bytes;
+        contentType = got.mimeType;
+      } else {
+        name = safeName(file.name);
+        bytes = decodeBase64(file.base64);
+        contentType = file.contentType;
+      }
       if (!bytes.byteLength) throw new DraftError("파일이 비어 있습니다.");
-      if (bytes.byteLength > MAX_FILE_BYTES) throw new DraftError("서버에 둘 수 있는 초안 파일은 1MB까지입니다. 큰 파일은 Mac 앱에서 제출하세요.");
+      if (bytes.byteLength > MAX_FILE_BYTES) throw new DraftError(`서버에 둘 수 있는 초안 파일은 ${MAX_FILE_BYTES / 1_000_000}MB까지입니다. 더 큰 파일은 Mac 앱에서 제출하세요.`);
       const ext = name.split(".").pop()!.toLowerCase();
-      body = { base64: input.file!.base64.replace(/\s+/g, ""), contentType: input.file!.contentType?.slice(0, 100) || TYPES[ext] || "application/octet-stream" };
+      body = { contentType: contentType?.slice(0, 100) || TYPES[ext] || "application/octet-stream" };
+      fileBytes = bytes;
       info = { kind: "file", fileName: name, bytes: bytes.byteLength };
     }
     const draft: DraftInfo = {
@@ -157,7 +199,9 @@ export class Drafts {
       const drop = [...list].reverse().find((d) => d.submitted) ?? list.at(-1)!;
       list.splice(list.indexOf(drop), 1);
       this.#o.store.deleteValue(`draft:${drop.id}`);
+      this.#o.store.deleteBytes(`draft:${drop.id}`);
     }
+    if (fileBytes) this.#o.store.putBytes(`draft:${draft.id}`, fileBytes);
     this.#o.store.setValue(`draft:${draft.id}`, body);
     this.#saveList(list);
     return draft;
@@ -174,6 +218,12 @@ export class Drafts {
   /** A line in 제출 기록 that submit() did not write itself (a rule that skipped a draft). */
   note(entry: Omit<SubmissionEntry, "at">): void {
     this.#o.store.setValue("submissions", [{ at: this.#now().toISOString(), ...entry }, ...this.log()].slice(0, MAX_LOG));
+  }
+
+  #fileBytes(id: string, body: DraftBody): Uint8Array {
+    const bytes = body.base64 !== undefined ? decodeBase64(body.base64) : this.#o.store.getBytes(`draft:${id}`);
+    if (!bytes?.byteLength) throw new DraftError("초안 파일을 서버에서 찾지 못했습니다. 초안을 다시 맡기세요.");
+    return bytes;
   }
 
   async submit(id: string, options: { resubmit?: boolean; ruleId?: string } = {}): Promise<{ draft: DraftInfo; attempt: number | null; submittedAt: string | null; note?: string }> {
@@ -199,7 +249,7 @@ export class Drafts {
         const late = lateNote(before, now);
         const done = draft.kind === "text"
           ? await submitText(http, { courseId: draft.courseId, assignmentId: draft.assignmentId, text: body.text ?? "", before, now })
-          : await submitFile(http, { courseId: draft.courseId, assignmentId: draft.assignmentId, file: { name: draft.fileName!, bytes: decodeBase64(body.base64 ?? ""), contentType: body.contentType ?? "application/octet-stream" }, before, now });
+          : await submitFile(http, { courseId: draft.courseId, assignmentId: draft.assignmentId, file: { name: draft.fileName!, bytes: this.#fileBytes(id, body), contentType: body.contentType ?? "application/octet-stream" }, before, now });
         return { ...done, late };
       });
       const submitted = { at: result.submittedAt ?? this.#now().toISOString(), attempt: result.attempt };

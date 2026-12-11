@@ -52,7 +52,7 @@ export class FakeDrive {
     }
     if (url.pathname.startsWith("/drive/v3/files/") && method === "GET") {
       const f = this.files.get(id);
-      return f ? Response.json({ id: f.id, trashed: f.trashed, parents: f.parents }) : Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 });
+      return f ? Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.mimeType.startsWith("application/vnd.google-apps.") ? undefined : String(new TextEncoder().encode(f.text ?? "").byteLength), trashed: f.trashed, parents: f.parents }) : Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 });
     }
     if (url.pathname.startsWith("/upload/drive/v3/files")) {
       const body = String(init!.body);

@@ -30,7 +30,7 @@ test("a rule is checked when added, and can be removed", async () => {
 test("nothing is sent before the window, without a draft, or for a title the rule does not name", async () => {
   const { rules, drafts, sent, at } = await withRules();
   rules.add({ courseId: "777", titleContains: "퀴즈", hoursBefore: 6 });
-  drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
+  await drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
   at("2026-12-15T10:00:00Z");
   assert.equal(await rules.runOnce(), undefined, "title does not match");
   const wide = rules.add({ courseId: "777", hoursBefore: 6 });
@@ -45,8 +45,8 @@ test("nothing is sent before the window, without a draft, or for a title the rul
 test("inside the window the newest unsent draft goes in once; the day's limit holds", async () => {
   const { rules, drafts, sent, at, store } = await withRules();
   rules.add({ courseId: "777", titleContains: "과제", hoursBefore: 6 });
-  drafts.save({ courseId: "777", assignmentId: "10", text: "옛 초안" });
-  const newest = drafts.save({ courseId: "777", assignmentId: "10", text: "새 초안" });
+  await drafts.save({ courseId: "777", assignmentId: "10", text: "옛 초안" });
+  const newest = await drafts.save({ courseId: "777", assignmentId: "10", text: "새 초안" });
   at("2026-12-15T10:00:00Z");
   assert.match((await rules.runOnce())!, /규칙 제출: 논리회로 · 과제 1 \(1번째\)/);
   assert.equal(sent.length, 1);
@@ -63,7 +63,7 @@ test("inside the window the newest unsent draft goes in once; the day's limit ho
 test("an assignment the LMS already shows as submitted is skipped, noted, and not tried again", async () => {
   const { rules, drafts, sent, at, assignment, store } = await withRules();
   rules.add({ courseId: "777", hoursBefore: 6 });
-  drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
+  await drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
   // Handed in on the LMS web page after the last check.
   assignment.submission = { workflow_state: "submitted", attempt: 1, submitted_at: "2026-12-15T09:00:00Z" };
   at("2026-12-15T10:00:00Z");
@@ -79,13 +79,13 @@ test("an assignment the LMS already shows as submitted is skipped, noted, and no
 test("a failed rule submission waits for the owner and counts against the day", async () => {
   const { rules, drafts, sent, at, failSubmit } = await withRules();
   rules.add({ courseId: "777", hoursBefore: 6 });
-  const d = drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
+  const d = await drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
   failSubmit();
   at("2026-12-15T10:00:00Z");
   assert.match((await rules.runOnce())!, /못 함/);
   assert.equal(drafts.log()[0]?.outcome, "실패");
   assert.equal(rules.usedToday(), 1);
-  drafts.save({ courseId: "777", assignmentId: "10", text: "다시" });
+  await drafts.save({ courseId: "777", assignmentId: "10", text: "다시" });
   at("2026-12-16T01:00:00Z");
   assert.equal(await rules.runOnce(), undefined, "after the deadline nothing goes in by rule");
   assert.equal(drafts.list().find((x) => x.id === d.id)?.submitted, undefined);
@@ -96,7 +96,7 @@ test("paused rules send nothing; the app's requests apply once each, in order", 
   const { rules, drafts, sent, at } = await withRules();
   const a = rules.add({ courseId: "777", hoursBefore: 6 });
   const b = rules.add({ courseId: "777", titleContains: "실습", hoursBefore: 3 });
-  drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
+  await drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
   at("2026-12-15T10:00:00Z");
   const signal = (requests: unknown[]) => JSON.stringify({ format: 1, requests });
   assert.deepEqual(rules.applySignals(signal([

@@ -1,4 +1,4 @@
-import { Drafts } from "../src/drafts.ts";
+import { Drafts, type DraftsOptions } from "../src/drafts.ts";
 import type { LmsSources } from "../src/lms.ts";
 import { Monitor } from "../src/monitor.ts";
 import { GOOD, fakeSchool } from "./fake-school.ts";
@@ -7,7 +7,7 @@ import { MemoryStore } from "./memory-store.ts";
 export const NOW = Date.parse("2026-12-11T03:00:00Z");
 
 /** The school sign-in, plus the Canvas calls for handing in work and an upload host. */
-export function setup(options: { types?: string[]; attempt?: number; lockAt?: string } = {}) {
+export function setup(options: { types?: string[]; attempt?: number; lockAt?: string; driveFile?: DraftsOptions["driveFile"] } = {}) {
   let now = NOW;
   const school = fakeSchool({ now: () => now });
   const assignment = {
@@ -21,7 +21,8 @@ export function setup(options: { types?: string[]; attempt?: number; lockAt?: st
     const url = new URL(String(input));
     const auth = new Headers(init?.headers).get("authorization");
     if (url.host === "upload.example") {
-      sent.push({ url: url.pathname, auth, body: "" });
+      const file = (init?.body as FormData | undefined)?.get?.("file");
+      sent.push({ url: url.pathname, auth, body: file instanceof Blob ? `bytes:${file.size}` : "" });
       return Response.json({ id: 9001 }, { status: 201 });
     }
     if (url.pathname === "/api/v1/courses/777/assignments/10") return Response.json(assignment);
@@ -48,7 +49,7 @@ export function setup(options: { types?: string[]; attempt?: number; lockAt?: st
   };
   const store = new MemoryStore();
   const monitor = new Monitor({ store, credentials: () => ({ ...GOOD, canvasToken: "owner-canvas-token" }), fetch, now: () => new Date(now), sources: () => sources });
-  const drafts = new Drafts({ store, courses: () => store.courses(), withLms: (w) => monitor.withLms(w), record: (c) => monitor.record(c), now: () => new Date(now) });
+  const drafts = new Drafts({ store, courses: () => store.courses(), withLms: (w) => monitor.withLms(w), record: (c) => monitor.record(c), ...(options.driveFile ? { driveFile: options.driveFile } : {}), now: () => new Date(now) });
   return { monitor, drafts, store, sent, assignment, school, failSubmit: () => { failSubmit = true; }, at: (iso: string) => { now = Date.parse(iso); }, now: () => new Date(now) };
 }
 

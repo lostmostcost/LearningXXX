@@ -1,4 +1,5 @@
 import { CanvasClient, KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
+import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
 import { schoolLogin, type SchoolLoginResult } from "../../../apps/desktop/host/src/school-login.ts";
 import type { CookieJar } from "./cookie-jar.ts";
 
@@ -45,10 +46,12 @@ export class LmsSession {
   readonly #trace: (step: string) => void;
 
   readonly #canvasToken: string | undefined;
+  readonly #fetch: typeof globalThis.fetch;
 
-  /** `canvasToken`: the owner's own Canvas access token, if saved (Canvas 설정 → 승인된 통합). */
-  constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void; canvasToken?: string | undefined } = {}) {
+  /** `canvasToken`: the owner's own Canvas access token, if saved (Canvas 설정 → 승인된 통합). `fetch`: for the upload host only. */
+  constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void; canvasToken?: string | undefined; fetch?: typeof globalThis.fetch } = {}) {
     this.#jar = jar;
+    this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.#canvasToken = options.canvasToken || undefined;
     this.#now = options.now ?? (() => Date.now());
     this.#trace = options.trace ?? (() => undefined);
@@ -90,6 +93,26 @@ export class LmsSession {
       },
       fetch: this.#jar.fetch,
     });
+  }
+
+  /**
+   * Requests for handing in work (assignment-submit.ts): a path or a URL on the
+   * LMS goes out signed in; the upload host Canvas names gets the file and
+   * nothing of the sign-in. Redirects are left to the caller.
+   */
+  canvasHttp(): CanvasHttp {
+    const lms = new URL(KHU_CANVAS_BASE_URL).origin;
+    return {
+      request: async (url, init) => {
+        const target = new URL(url, KHU_CANVAS_BASE_URL);
+        if (target.origin !== lms) {
+          if (target.protocol !== "https:") throw new Error("업로드 주소가 https가 아닙니다.");
+          return this.#fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), redirect: "manual" });
+        }
+        const token = this.#canvasToken ?? this.token();
+        return this.#jar.fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: "manual" });
+      },
+    };
   }
 
   async #learningx(path: string): Promise<unknown> {

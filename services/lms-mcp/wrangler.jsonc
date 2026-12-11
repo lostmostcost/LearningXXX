@@ -1,0 +1,20 @@
+// The owner's remote LMS monitor (docs/specs/lms-remote-mcp.md).
+// Secrets are put with `wrangler secret put` and never written here:
+// KHU_ID, KHU_PASSWORD, OWNER_EMAIL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
+{
+  "name": "yolo-univ-lms",
+  // The owner's own "yolo-univ" account, apart from other Workers, so the workers.dev address is its own.
+  "account_id": "62a56100fdc65debb0130e06ace4429f",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "LMS_MONITOR", "class_name": "LmsMonitor" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LmsMonitor"] }],
+  // The owner's namespace (`wrangler kv namespace create OAUTH_KV`); an id, not a secret.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "517fd93ee08a46069ce62cf85f796359" }],
+  "observability": { "enabled": true }
+}

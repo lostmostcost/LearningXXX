@@ -1,0 +1,206 @@
+import { CookieJar, type StoredCookie } from "./cookie-jar.ts";
+import { AuthExpiredError, LmsSession, type LmsSources } from "./lms.ts";
+import { activeCourses, diffCourse, itemKey, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
+
+/**
+ * The 24-hour LMS watch: sign in with the saved school details, read every
+ * course, record what changed. Runs from the cron and from `lms_collect_now`,
+ * one at a time. Writes nothing to the LMS.
+ */
+
+export interface StoredChange extends Change {
+  seq: number;
+  at: string;
+}
+
+/** Durable Object SQLite in the Worker, a Map in tests. All calls are synchronous. */
+export interface MonitorStore {
+  getValue<T>(key: string): T | undefined;
+  setValue(key: string, value: unknown): void;
+  deleteValue(key: string): void;
+  courses(): CourseSnapshot[];
+  /** Replaces every course reading at once. */
+  saveCourses(courses: readonly CourseSnapshot[]): void;
+  addChanges(changes: readonly Change[], at: string): void;
+  changesSince(seq: number, limit: number): StoredChange[];
+  lastSeq(): number;
+  pruneChanges(before: string): void;
+}
+
+export interface Credentials {
+  schoolId: string;
+  password: string;
+  /** Optional Canvas access token (Canvas 설정 → 승인된 통합), used for Canvas instead of the cookies. */
+  canvasToken?: string | undefined;
+}
+
+export interface RunResult {
+  at: string;
+  reason: string;
+  outcome: "ok" | "partial" | "login_rejected" | "login_blocked" | "login_failed" | "no_credentials" | "failed";
+  /** Korean, for the owner; never an id, password, cookie or URL. */
+  message: string;
+  courses: number;
+  changes: number;
+  /** Login steps and HTTP statuses (school-login.ts trace), for diagnosing the school sign-in from Cloudflare. */
+  trace: string[];
+}
+
+interface LoginBlock {
+  /** SHA-256 of the refused id and password: a new secret clears the block. */
+  fingerprint: string;
+  at: string;
+}
+
+const KEEP_CHANGES_DAYS = 180;
+/** Days ahead that count as "upcoming" in the overview. */
+const UPCOMING_DAYS = 14;
+
+async function fingerprint(c: Credentials): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${c.schoolId}\u0000${c.password}`));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export interface MonitorOptions {
+  store: MonitorStore;
+  credentials: () => Credentials | undefined;
+  fetch?: typeof globalThis.fetch;
+  now?: () => Date;
+  /** Tests replace the LMS reads; the Worker uses the signed-in session's. */
+  sources?: (session: LmsSession) => LmsSources;
+}
+
+export class Monitor {
+  readonly #o: MonitorOptions;
+  #running: Promise<RunResult> | undefined;
+
+  constructor(options: MonitorOptions) {
+    this.#o = options;
+  }
+
+  #now(): Date {
+    return (this.#o.now ?? (() => new Date()))();
+  }
+
+  run(reason: string): Promise<RunResult> {
+    this.#running ??= this.#run(reason).finally(() => { this.#running = undefined; });
+    return this.#running;
+  }
+
+  async #run(reason: string): Promise<RunResult> {
+    const { store } = this.#o;
+    const now = this.#now();
+    const trace: string[] = [];
+    const result = (outcome: RunResult["outcome"], message: string, courses = 0, changes = 0): RunResult => {
+      const r: RunResult = { at: now.toISOString(), reason, outcome, message, courses, changes, trace };
+      store.setValue("lastRun", r);
+      if (outcome === "ok" || outcome === "partial") store.setValue("lastGoodRun", r.at);
+      return r;
+    };
+    const credentials = this.#o.credentials();
+    if (!credentials) return result("no_credentials", "학교 학번·비밀번호가 Worker 비밀값(KHU_ID, KHU_PASSWORD)에 없습니다.");
+    const fp = await fingerprint(credentials);
+    const block = store.getValue<LoginBlock>("loginBlock");
+    if (block && block.fingerprint === fp) return result("login_blocked", `학교가 ${block.at}에 이 학번·비밀번호를 거절해 멈춰 있습니다. 비밀번호를 바꿨다면 KHU_PASSWORD 비밀값을 다시 넣으세요(넣으면 다시 시도합니다).`);
+    if (block) store.deleteValue("loginBlock");
+
+    const jar = new CookieJar({ saved: store.getValue<StoredCookie[]>("cookies") ?? [], now: () => this.#now().getTime(), ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}) });
+    const session = new LmsSession(jar, { now: () => this.#now().getTime(), trace: (s) => trace.push(s), canvasToken: credentials.canvasToken });
+    const saveJar = () => store.setValue("cookies", jar.toJSON());
+    const login = await session.ensureSignedIn(credentials);
+    saveJar();
+    if (login === "rejected") {
+      store.setValue("loginBlock", { fingerprint: fp, at: now.toISOString() } satisfies LoginBlock);
+      return result("login_rejected", "학교가 저장된 학번·비밀번호를 거절했습니다. 계정 잠금을 막으려고 다시 시도하지 않고 멈춥니다. KHU_PASSWORD 비밀값을 고치면 다시 시작합니다.");
+    }
+    if (login !== "signed_in") return result("login_failed", "학교 로그인을 끝내지 못했습니다(거절은 아님). 다음 확인 때 다시 시도합니다.");
+
+    const sources = (this.#o.sources ?? ((s) => s.sources()))(session);
+    try {
+      const listed = activeCourses(await sources.courses());
+      const previous = new Map(store.courses().map((c) => [c.id, c]));
+      const firstRun = previous.size === 0;
+      const next: CourseSnapshot[] = [];
+      const changes: Change[] = [];
+      for (const course of listed) {
+        const reading = await readCourse(sources, course, previous.get(course.id), now);
+        next.push(reading);
+        // The first run only learns the semester; nothing in it is "new".
+        if (!firstRun) changes.push(...diffCourse(previous.get(course.id), reading));
+      }
+      store.saveCourses(next);
+      store.addChanges(changes, now.toISOString());
+      store.pruneChanges(new Date(now.getTime() - KEEP_CHANGES_DAYS * 86_400_000).toISOString());
+      saveJar();
+      const partial = next.filter((c) => c.errors.length).map((c) => `${c.name}(${c.errors.join("·")})`);
+      return partial.length
+        ? result("partial", `과목 ${next.length}개를 읽었고 변화 ${changes.length}건. 일부를 읽지 못해 이전 내용을 유지: ${partial.join(", ")}`, next.length, changes.length)
+        : result("ok", firstRun ? `처음 확인: 과목 ${next.length}개를 기억했습니다. 다음 확인부터 변화를 기록합니다.` : `과목 ${next.length}개 확인, 변화 ${changes.length}건.`, next.length, changes.length);
+    } catch (error) {
+      if (error instanceof AuthExpiredError) {
+        jar.clear();
+        saveJar();
+        return result("login_failed", "읽는 중 학교 로그인이 만료됐습니다. 다음 확인 때 다시 로그인합니다.");
+      }
+      return result("failed", "LMS를 읽지 못했습니다. 다음 확인 때 다시 시도합니다.");
+    }
+  }
+
+  status(): { lastRun: RunResult | undefined; lastGoodRun: string | undefined; loginBlocked: boolean; courses: number; lastChange: number } {
+    const { store } = this.#o;
+    return {
+      lastRun: store.getValue<RunResult>("lastRun"),
+      lastGoodRun: store.getValue<string>("lastGoodRun"),
+      loginBlocked: store.getValue<LoginBlock>("loginBlock") !== undefined,
+      courses: store.courses().length,
+      lastChange: store.lastSeq(),
+    };
+  }
+
+  changes(since = 0, limit = 50): { changes: StoredChange[]; next: number } {
+    const list = this.#o.store.changesSince(since, Math.min(Math.max(limit, 1), 200));
+    return { changes: list, next: list.at(-1)?.seq ?? since };
+  }
+
+  /** Per course: what is due soon and not done, missed work, absences, the total. */
+  overview(): Record<string, unknown> {
+    const now = this.#now().getTime();
+    const horizon = now + UPCOMING_DAYS * 86_400_000;
+    const courses = this.#o.store.courses().map((c) => {
+      const open = c.items.filter((i) => {
+        const done = i.kind === "assignment" || i.kind === "quiz" ? i.submission?.state !== undefined && i.submission.state !== "unsubmitted" : i.usesAttendance ? i.attendance === "attendance" : i.completed === true;
+        return !done;
+      });
+      const upcoming = open
+        .filter((i) => i.dueAt && Date.parse(i.dueAt) >= now && Date.parse(i.dueAt) <= horizon && i.period !== "not_open")
+        .sort((a, b) => Date.parse(a.dueAt!) - Date.parse(b.dueAt!))
+        .map((i) => ({ ref: itemKey(i), kind: kindLabel(i.kind), title: i.title, dueAt: i.dueAt, ...(i.weekLabel ? { week: i.weekLabel } : {}) }));
+      const missed = c.items.filter((i) => i.submission?.missing).map((i) => ({ ref: itemKey(i), title: i.title }));
+      const absent = c.items.filter((i) => i.attendance === "absent").map((i) => ({ ref: itemKey(i), title: i.title }));
+      const behind = c.items.filter((i) => i.kind === "video" && i.usesAttendance && i.attendance !== "attendance" && i.period === "open").map((i) => ({ ref: itemKey(i), title: i.title, dueAt: i.dueAt }));
+      return {
+        courseId: c.id,
+        name: c.name,
+        readAt: c.takenAt,
+        upcoming,
+        lecturesToWatch: behind,
+        missed,
+        absent,
+        total: c.grade ?? null,
+        recentAnnouncements: c.announcements.slice(0, 3).map((a) => ({ ref: a.ref, title: a.title, postedAt: a.postedAt })),
+        ...(c.errors.length ? { unreadParts: c.errors } : {}),
+      };
+    });
+    return { asOf: new Date(now).toISOString(), upcomingDays: UPCOMING_DAYS, courses };
+  }
+
+  /** One announcement's or assignment's text, or one item's state. */
+  get(courseId: string, ref: string): { course: string; item?: unknown; detail?: Detail } | undefined {
+    const c = this.#o.store.courses().find((x) => x.id === courseId);
+    if (!c) return undefined;
+    const item = c.items.find((i) => itemKey(i) === ref);
+    const detail = c.details[ref];
+    if (!item && !detail) return undefined;
+    return { course: c.name, ...(item ? { item } : {}), ...(detail ? { detail } : {}) };
+  }
+}

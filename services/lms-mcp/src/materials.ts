@@ -115,11 +115,12 @@ export class Materials {
   }
 
   /** Counts for lms_status. */
-  summary(): { listed: number; saved: number; viewed: number; failed: number } {
+  summary(): { listed: number; saved: number; viewed: number; failed: number; lastCheck?: { at: string; inDrive?: number; error?: string } } {
+    const lastCheck = this.#o.store.getValue<{ at: string; inDrive?: number; error?: string }>("materialsChecked");
     const state = this.state();
     const listed = this.#o.courses().reduce((n, c) => n + (c.materials?.length ?? 0), 0);
     const all = Object.values(state);
-    return { listed, saved: all.filter((s) => s.savedAt).length, viewed: all.filter((s) => s.viewedAt).length, failed: all.filter((s) => (s.tries ?? 0) >= MAX_TRIES).length };
+    return { listed, saved: all.filter((s) => s.savedAt).length, viewed: all.filter((s) => s.viewedAt).length, failed: all.filter((s) => (s.tries ?? 0) >= MAX_TRIES).length, ...(lastCheck ? { lastCheck } : {}) };
   }
 
   /** Whether an alarm has work, from what is known without asking anyone. */
@@ -153,7 +154,10 @@ export class Materials {
   /** Handles up to `max` files. Returns how many were tried and whether more are waiting. */
   async runSome(max = MATERIALS_PER_RUN): Promise<{ tried: number; more: boolean }> {
     if (!(await this.pending())) return { tried: 0, more: false };
-    return this.#o.withSession(async (session) => {
+    const checked = (extra: { inDrive?: number; error?: string }) => this.#o.store.setValue("materialsChecked", { at: this.#now().toISOString(), ...extra });
+    let inDrive: number | undefined;
+    try {
+      return await this.#o.withSession(async (session) => {
       let profile = this.#o.store.getValue<{ id: string; login?: string }>("lmsProfile");
       if (!profile) {
         const p = await session.profile();
@@ -162,7 +166,9 @@ export class Materials {
       }
       if (this.#o.drive.usable()) {
         const account = await appKeys(profile.id, "-", "-", "-");
-        this.#o.store.setValue("driveTagged", [...await this.#o.drive.taggedKeys(account.tag)]);
+        const tagged = [...await this.#o.drive.taggedKeys(account.tag)];
+        inDrive = tagged.length;
+        this.#o.store.setValue("driveTagged", tagged);
       }
       const tasks = await this.#tasks();
       let tried = 0;
@@ -170,8 +176,13 @@ export class Materials {
         tried += 1;
         await this.#one(session, profile, task);
       }
+      checked(inDrive !== undefined ? { inDrive } : {});
       return { tried, more: tasks.length > tried };
-    });
+      });
+    } catch (error) {
+      checked({ ...(inDrive !== undefined ? { inDrive } : {}), error: message(error).slice(0, 300) });
+      throw error;
+    }
   }
 
   async #one(session: MaterialSession, profile: { id: string; login?: string }, task: Task): Promise<void> {

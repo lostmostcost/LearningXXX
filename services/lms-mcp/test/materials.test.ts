@@ -104,7 +104,7 @@ test("files the app has not saved go to the week folder, tagged; an unviewed PDF
   assert.equal(added[1]!.name, "실습.pptx");
   assert.deepEqual(reports, [{ courseId: "777", componentId: "9001", userId: "4242", login: "2026123456", contentId: "abc123", contentType: "pdf" }], "only the unviewed PDF is reported");
   assert.deepEqual(changes.map((c) => [c.kind, c.ref]), [["material_viewed", "commons:abc123"]]);
-  assert.deepEqual(materials.summary(), { listed: 3, saved: 2, viewed: 1, failed: 0 });
+  assert.deepEqual(materials.summary(), { listed: 3, saved: 2, viewed: 1, failed: 0, lastCheck: { at: "2026-12-11T03:00:00.000Z", inDrive: 1 } });
   assert.equal(await materials.pending(), false);
   assert.deepEqual(await materials.runSome(), { tried: 0, more: false });
   assert.ok(store.getValue("lmsProfile"));
@@ -143,4 +143,15 @@ test("a refused report or a missing student number counts as a failed try", asyn
   await noLogin.materials.runSome(5);
   assert.equal(noLogin.reports.length, 0);
   assert.match(noLogin.materials.state()["abc123"]!.error!, /login_id/);
+});
+
+test("a run that cannot sign in is shown in the summary", async () => {
+  const store = new MemoryStore();
+  const materials = new Materials({
+    store, courses: () => [course()], record: () => undefined, now: () => new Date("2026-12-11T03:00:00Z"),
+    withSession: async () => { throw new Error("학교 로그인을 끝내지 못했습니다."); },
+    drive: { usable: () => true, taggedKeys: async () => new Set(), addFile: async () => "x" },
+  });
+  await assert.rejects(materials.runSome(), /학교 로그인/);
+  assert.deepEqual(materials.summary().lastCheck, { at: "2026-12-11T03:00:00.000Z", error: "학교 로그인을 끝내지 못했습니다." });
 });

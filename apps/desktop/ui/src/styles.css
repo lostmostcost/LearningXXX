@@ -383,7 +383,7 @@ input,select {background:var(--bg);border:1px solid var(--line);border-radius:8p
 .assignment-workspace{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;}
 .assignment-tabs{display:flex;flex-shrink:0;gap:6px;border-bottom:1px solid var(--line);padding-bottom:8px;}
 .assignment-tabs button[aria-selected=true]{background:var(--text);color:var(--bg);}
-.assignment-instructions,.assignment-draft{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;}
+.assignment-instructions,.assignment-draft,.assignment-workspace>[role="tabpanel"]{display:flex;flex-direction:column;flex:1;min-height:0;overflow:auto;}
 .assignment-workspace [hidden]{display:none;}
 .assignment-tools{flex-shrink:0;padding:8px 0;font-size:12px;max-height:48%;overflow:auto;}
 .assignment-tools p{margin:6px 0;}.assignment-tools details ul{padding-left:18px;max-height:180px;overflow:auto;}
@@ -556,7 +556,8 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .vault-new-folder input{flex:1 1 130px;min-width:0;}
 .vault-custom-list{margin-top:8px;}
 .vault-custom-list ul{list-style:none;padding:0;margin:4px 0 0;}
-.assignment-vault{display:flex;flex-direction:column;gap:14px;}
+.assignment-vault{display:flex;flex-direction:column;gap:14px;flex:1;min-height:0;overflow-y:auto;padding-bottom:24px;}
+.assignment-workspace>[role="tabpanel"]>.assignment-vault{flex:0 0 auto;overflow:visible;}
 .vault-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px;}
 .vault-head h2{margin:0 0 4px;}
 .vault-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}

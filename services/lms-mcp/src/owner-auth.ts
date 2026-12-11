@@ -24,7 +24,7 @@ const GOOGLE_USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function page(title: string, body: string, headers = new Headers(), status = 200): Response {
+export function page(title: string, body: string, headers = new Headers(), status = 200): Response {
   headers.set("Content-Type", "text/html; charset=utf-8");
   headers.set("Cache-Control", "no-store");
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title>
@@ -44,7 +44,7 @@ ${details.redirectIsLoopback ? "<p class=\"warn\"><strong>이 컴퓨터의 앱�
 <button name="decision" value="approve">허락하고 구글로 로그인</button><button name="decision" value="deny">거절</button></form>`, headers);
 }
 
-async function s256(verifier: string): Promise<string> {
+export async function s256(verifier: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }

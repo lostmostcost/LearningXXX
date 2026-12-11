@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DriveSync } from "../src/drive.ts";
+import { FakeDrive } from "./fake-drive.ts";
+import { MemoryStore } from "./memory-store.ts";
+
+const client = () => ({ clientId: "cid", clientSecret: "secret" });
+const files = (log = "a\n") => [
+  { name: "변화 기록.jsonl", mimeType: "application/x-ndjson", text: log },
+  { name: "LMS 현황.md", mimeType: "text/markdown", text: "# LMS 현황\n" },
+];
+
+function setup() {
+  const drive = new FakeDrive();
+  const store = new MemoryStore();
+  const sync = new DriveSync({ store, client, fetch: drive.fetch });
+  return { drive, store, sync };
+}
+
+test("without a connection nothing is sent", async () => {
+  const { drive, sync } = setup();
+  assert.equal(await sync.push(files()), "드라이브 연결 안 됨");
+  assert.equal(drive.requests.length, 0);
+  assert.equal(sync.status().connected, false);
+});
+
+test("the first push uses the app's YOLO UNIV folder and makes 서버/ and 받은 녹음/ in it", async () => {
+  const { drive, sync } = setup();
+  const root = drive.add({ name: "YOLO UNIV", mimeType: "application/vnd.google-apps.folder", parents: ["root"] });
+  sync.connect("rt", "owner@example.com");
+  assert.equal(await sync.push(files()), "드라이브에 2개 씀");
+  assert.equal(drive.find("YOLO UNIV")!.id, root.id);
+  assert.equal(drive.find("YOLO UNIV/서버/변화 기록.jsonl")!.text, "a\n");
+  assert.equal(drive.find("YOLO UNIV/서버/LMS 현황.md")!.appProperties?.yolo_server, "1");
+  assert.ok(drive.find("YOLO UNIV/받은 녹음"));
+  const status = sync.status();
+  assert.ok(status.connected && status.inboxFolder?.endsWith(drive.find("YOLO UNIV/받은 녹음")!.id));
+  assert.ok(!JSON.stringify(status).includes("rt"), "the refresh token never leaves the store");
+});
+
+test("unchanged files are not sent again; a changed one is updated in place", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  await sync.push(files());
+  drive.requests = [];
+  assert.equal(await sync.push(files()), "드라이브에 0개 씀");
+  assert.ok(!drive.requests.some((r) => r.includes("/upload/")));
+  assert.equal(await sync.push(files("a\nb\n")), "드라이브에 1개 씀");
+  assert.equal(drive.find("YOLO UNIV/서버/변화 기록.jsonl")!.text, "a\nb\n");
+  assert.equal([...drive.files.values()].filter((f) => f.name === "변화 기록.jsonl").length, 1);
+});
+
+test("a file or folder deleted in Drive is made again", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  await sync.push(files());
+  drive.files.delete(drive.find("YOLO UNIV/서버/LMS 현황.md")!.id);
+  await sync.push(files("x\n"));
+  assert.ok(drive.find("YOLO UNIV/서버/LMS 현황.md"));
+  drive.find("YOLO UNIV/서버")!.trashed = true;
+  await sync.push(files("y\n"));
+  assert.equal(drive.find("YOLO UNIV/서버/변화 기록.jsonl")!.text, "y\n");
+  assert.equal(drive.find("YOLO UNIV/서버/LMS 현황.md")!.text, "# LMS 현황\n");
+});
+
+test("a Worker that lost its memory finds the existing files instead of making second copies", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  await sync.push(files());
+  const fresh = new DriveSync({ store: new MemoryStore(), client, fetch: drive.fetch });
+  fresh.connect("rt2", "owner@example.com");
+  await fresh.push(files("z\n"));
+  assert.equal([...drive.files.values()].filter((f) => f.name === "변화 기록.jsonl").length, 1);
+  assert.equal([...drive.files.values()].filter((f) => f.name === "YOLO UNIV").length, 1);
+  assert.equal(drive.find("YOLO UNIV/서버/변화 기록.jsonl")!.text, "z\n");
+});
+
+test("a revoked sign-in stops pushing until the owner connects again", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  drive.refreshError = "invalid_grant";
+  assert.match(await sync.push(files()), /드라이브 실패: .*다시 연결/);
+  const status = sync.status();
+  assert.ok(status.connected && status.expired);
+  drive.requests = [];
+  assert.match(await sync.push(files()), /만료/);
+  assert.equal(drive.requests.length, 0);
+  drive.refreshError = undefined;
+  sync.connect("rt2", "owner@example.com");
+  assert.equal(await sync.push(files()), "드라이브에 2개 씀");
+  const after = sync.status();
+  assert.ok(after.connected && !after.expired && !after.error);
+});

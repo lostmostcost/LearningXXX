@@ -1,6 +1,6 @@
-# LMS 원격 MCP (소유자 전용 실험, 1단계)
+# LMS 원격 MCP (소유자 전용 실험)
 
-소유자의 Cloudflare Worker가 30분마다 경희대 LMS를 읽어 변화를 기록하고, Claude Duet·claude.ai·Claude Code가 커스텀 커넥터(`/mcp`)로 그 기록을 읽는다. 1단계는 **읽기 전용**이라 LMS에 아무것도 남기지 않는다. 결정은 [docs/decisions/lms-remote-mcp.md](../../docs/decisions/lms-remote-mcp.md), 설계는 [docs/specs/lms-remote-mcp.md](../../docs/specs/lms-remote-mcp.md)에 있다.
+소유자의 Cloudflare Worker가 30분마다 경희대 LMS를 읽어 변화를 기록하고, Claude Duet·claude.ai·Claude Code가 커스텀 커넥터(`/mcp`)로 그 기록을 읽는다. 지금까지(1·2단계)는 **읽기 전용**이라 LMS에 아무것도 남기지 않는다. 구글 드라이브를 연결하면 확인할 때마다 결과를 소유자 드라이브의 `YOLO UNIV/서버/`에 쓴다. 결정은 [docs/decisions/lms-remote-mcp.md](../../docs/decisions/lms-remote-mcp.md), 설계는 [docs/specs/lms-remote-mcp.md](../../docs/specs/lms-remote-mcp.md)에 있다.
 
 ## 무엇이 어디에
 
@@ -12,8 +12,10 @@
 | `src/snapshot.ts` | 과목 읽기와 변화 계산(앱의 학습 현황 계산 `packages/collector/src/learning-map.ts` 사용) |
 | `src/mcp.ts` | MCP 도구: `lms_overview`, `lms_changes`, `lms_get`, `lms_collect_now`, `lms_status` |
 | `src/owner-auth.ts` | `/authorize` 동의 화면과 구글 로그인. `OWNER_EMAIL` 계정만 연결됨 |
+| `src/drive-auth.ts` | `/drive/connect`: 소유자 구글 드라이브 연결(같은 `/callback`을 씀). `OWNER_EMAIL` 계정만 저장 |
+| `src/drive.ts`, `src/server-files.ts` | 확인이 끝날 때마다 `YOLO UNIV/서버/`에 `변화 기록.jsonl`·`LMS 현황.md`·`서버 상태.json`을 쓰고 `YOLO UNIV/받은 녹음/` 폴더를 만든다. 내용이 같은 파일은 다시 보내지 않음 |
 
-저장: Durable Object SQLite에 과목별 마지막 읽기, 변화 기록(180일), 학교 세션 쿠키. 학번·비밀번호는 Worker 비밀값에만 있고 저장소·로그·도구 결과에 나오지 않는다.
+저장: Durable Object SQLite에 과목별 마지막 읽기, 변화 기록(180일), 학교 세션 쿠키, 드라이브 refresh token. 학번·비밀번호는 Worker 비밀값에만 있고 저장소·로그·도구 결과에 나오지 않는다.
 
 ## 소유자 설정 (한 번)
 
@@ -32,6 +34,13 @@
 
 **권장: `CANVAS_TOKEN`**. 요청만으로 하는 학교 로그인은 Canvas 웹 세션을 확실히 만들지 못해서, 토큰이 없으면 Canvas API를 로그인으로 받은 LearningX 토큰으로 읽어 본다. 2026-12-11 Cloudflare에서 이것이 401로 거절된 적이 있으니(로그 `canvas /api/v#/... 401`, 결과 `login_failed`) Canvas → 계정 → 설정 → 승인된 통합 → "새 액세스 토큰"으로 토큰을 만들어 `wrangler secret put CANVAS_TOKEN`으로 넣는다.
 
+**구글 드라이브(2단계)**: 
+1. 1번의 웹 클라이언트가 있는 구글 클라우드 프로젝트에서 **Google Drive API를 사용 설정**한다.
+2. 같은 프로젝트의 OAuth 동의 화면 → 데이터 액세스에 `https://www.googleapis.com/auth/drive` 범위를 더한다. 테스트 모드면 소유자 계정이 테스트 사용자여야 한다.
+3. 브라우저로 `https://<Worker 주소>/drive/connect`를 열어 "구글로 연결"을 누르고, 앱의 드라이브 동기화와 같은 구글 계정으로 로그인한다. 연결되면 바로 한 번 쓴다.
+
+테스트 모드에서는 구글이 7일마다 연결을 끊는다. 그러면 `lms_status`의 `drive.expired`가 true가 되고 쓰기를 멈추므로, 3번을 다시 하면 된다.
+
 비밀번호를 바꾸면 `wrangler secret put KHU_PASSWORD`만 다시 하면 된다. 학교가 거절해 멈춰 있던 감시도 새 비밀값으로 다시 시작한다.
 
 ## 배포와 확인
@@ -46,4 +55,4 @@ wrangler tail                           # 크론 실행 결과(로그인 단계�
 
 ## 검사
 
-`pnpm --filter @learningxxx/lms-mcp run check`(저장소의 `docker compose run --rm tools`에 포함). 가짜 학교 로그인으로 앱의 실제 `schoolLogin` 흐름, 쿠키, 변화 감지, 로그인 거절 시 멈춤, MCP 응답, 소유자 외 거부를 확인한다. 실제 학교 로그인은 배포 후 `wrangler tail`로 확인한다.
+`pnpm --filter @learningxxx/lms-mcp run check`(저장소의 `docker compose run --rm tools`에 포함). 가짜 학교 로그인으로 앱의 실제 `schoolLogin` 흐름, 쿠키, 변화 감지, 로그인 거절 시 멈춤, MCP 응답, 소유자 외 거부를, 가짜 구글 드라이브로 폴더 찾기·만들기, 바뀐 파일만 쓰기, 지운 파일 다시 쓰기, 연결 만료 시 멈춤을 확인한다. 실제 학교 로그인은 배포 후 `wrangler tail`로 확인한다.

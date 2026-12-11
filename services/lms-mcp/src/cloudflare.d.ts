@@ -40,7 +40,7 @@ interface DurableObjectNamespace<T = unknown> {
 declare module "cloudflare:workers" {
   export abstract class DurableObject<Env = unknown> {
     protected ctx: {
-      storage: { sql: import("./sql-store.ts").SqlLike };
+      storage: { sql: import("./sql-store.ts").SqlLike; setAlarm(scheduledTime: number): Promise<void> };
       blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>;
     };
     protected env: Env;

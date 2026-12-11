@@ -30,7 +30,7 @@
 
 3. **연결**: Claude Duet(또는 claude.ai 설정 → 커넥터 → 커스텀 커넥터 추가)에 `https://<Worker 주소>/mcp`를 넣는다. 동의 화면에서 허락하고 `OWNER_EMAIL`의 구글 계정으로 로그인한다.
 
-**선택: `CANVAS_TOKEN`**. 앱과 마찬가지로 Canvas는 기본적으로 로그인 쿠키로 읽는다. 쿠키로 Canvas가 열리지 않으면(로그에 `login_failed`가 로그인 직후에 계속 나오면) Canvas → 계정 → 설정 → 승인된 통합 → "새 액세스 토큰"으로 토큰을 만들어 `wrangler secret put CANVAS_TOKEN`으로 넣는다. LearningX 토큰은 LearningX에만 보낸다.
+**권장: `CANVAS_TOKEN`**. 요청만으로 하는 학교 로그인은 Canvas 웹 세션을 확실히 만들지 못해서, 토큰이 없으면 Canvas API를 로그인으로 받은 LearningX 토큰으로 읽어 본다. 2026-12-11 Cloudflare에서 이것이 401로 거절된 적이 있으니(로그 `canvas /api/v#/... 401`, 결과 `login_failed`) Canvas → 계정 → 설정 → 승인된 통합 → "새 액세스 토큰"으로 토큰을 만들어 `wrangler secret put CANVAS_TOKEN`으로 넣는다.
 
 비밀번호를 바꾸면 `wrangler secret put KHU_PASSWORD`만 다시 하면 된다. 학교가 거절해 멈춰 있던 감시도 새 비밀값으로 다시 시작한다.
 

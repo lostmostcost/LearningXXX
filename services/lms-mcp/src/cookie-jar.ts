@@ -126,6 +126,11 @@ export class CookieJar {
     return this.#matching(url).map((c) => `${c.name}=${c.value}`).join("; ");
   }
 
+  /** Diagnostics: names of the cookies `url` would get, never their values. */
+  names(url: string | URL): string[] {
+    return this.#matching(new URL(url)).map((c) => c.name);
+  }
+
   get(url: string | URL, name: string): string | undefined {
     return this.#matching(new URL(url)).find((c) => c.name === name)?.value;
   }

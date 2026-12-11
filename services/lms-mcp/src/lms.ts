@@ -46,11 +46,7 @@ export class LmsSession {
 
   readonly #canvasToken: string | undefined;
 
-  /**
-   * `canvasToken`: the owner's own Canvas access token, if saved. As in the app
-   * (lms-session.ts createLmsClient), Canvas gets that token or, without one,
-   * only the sign-in cookies; the LearningX token goes to LearningX alone.
-   */
+  /** `canvasToken`: the owner's own Canvas access token, if saved (Canvas 설정 → 승인된 통합). */
   constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void; canvasToken?: string | undefined } = {}) {
     this.#jar = jar;
     this.#canvasToken = options.canvasToken || undefined;
@@ -66,12 +62,14 @@ export class LmsSession {
   async ensureSignedIn(credentials: { schoolId: string; password: string }): Promise<SchoolLoginResult> {
     if (this.token()) return "signed_in";
     this.#jar.clear();
-    return schoolLogin({
+    const result = await schoolLogin({
       fetch: this.#jar.fetch,
       cookie: async (url, name) => this.#jar.get(url, name),
       signedIn: async () => this.token() !== undefined,
       trace: this.#trace,
     }, credentials.schoolId, credentials.password);
+    this.#trace(`canvas cookies: ${this.#jar.names(`${KHU_CANVAS_BASE_URL}/api/v1/`).join(",") || "-"}`);
+    return result;
   }
 
   #learningxHeaders = (): Record<string, string> => {
@@ -79,14 +77,25 @@ export class LmsSession {
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
+  /**
+   * The request-only school sign-in gives no Canvas web session (only
+   * LearningX's cookies), so Canvas is read with the owner's Canvas token when
+   * saved, else with the LearningX token, which Canvas's API also accepts.
+   */
   canvas(): CanvasClient {
-    const token = this.#canvasToken;
-    return new CanvasClient({ getAuthHeaders: async () => (token ? { Authorization: `Bearer ${token}` } : {}), fetch: this.#jar.fetch });
+    return new CanvasClient({
+      getAuthHeaders: async () => {
+        const token = this.#canvasToken ?? this.token();
+        return token ? { Authorization: `Bearer ${token}` } : {};
+      },
+      fetch: this.#jar.fetch,
+    });
   }
 
   async #learningx(path: string): Promise<unknown> {
     const response = await this.#jar.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...this.#learningxHeaders(), Accept: "application/json" }, redirect: "manual" });
     if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
+      this.#trace(`learningx ${path.split("?")[0]!.replace(/\d+/g, "#")} ${response.status}`);
       await response.body?.cancel();
       throw new AuthExpiredError();
     }
@@ -104,7 +113,11 @@ export class LmsSession {
       try {
         return await canvas.getList(path);
       } catch (error) {
-        if ((error as { appError?: { code?: string } }).appError?.code === "AUTH_REQUIRED") throw new AuthExpiredError();
+        const appError = (error as { appError?: { code?: string; detail?: { httpStatus?: number } } }).appError;
+        if (appError?.code === "AUTH_REQUIRED") {
+          this.#trace(`canvas ${path.split("?")[0]!.replace(/\d+/g, "#")} ${appError.detail?.httpStatus ?? "?"}`);
+          throw new AuthExpiredError();
+        }
         throw error;
       }
     };

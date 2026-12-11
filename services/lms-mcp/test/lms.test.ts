@@ -23,10 +23,10 @@ async function signedIn(canvasToken?: string) {
   return auth;
 }
 
-test("Canvas gets only the sign-in cookies; the LearningX token goes to LearningX alone", async () => {
+test("without a Canvas token, Canvas is read with the LearningX token (no Canvas web session after sign-in)", async () => {
   const auth = await signedIn();
-  assert.equal(auth.canvas, "none");
-  assert.match(auth.learningx!, /^Bearer /);
+  assert.match(auth.canvas!, /^Bearer /);
+  assert.equal(auth.canvas, auth.learningx);
 });
 
 test("a saved Canvas token is used for Canvas", async () => {

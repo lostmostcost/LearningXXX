@@ -15,7 +15,7 @@ export interface ToolApi {
   draft(draftId: string): Promise<unknown>;
   submit(draftId: string, resubmit: boolean): Promise<unknown>;
   rules(): Promise<unknown>;
-  setRules(input: { add?: { courseId: string; titleContains?: string; kind?: string; hoursBefore: number }; remove?: string }): Promise<unknown>;
+  setRules(input: { add?: { courseId: string; titleContains?: string; kind?: string; hoursBefore: number }; remove?: string; paused?: boolean }): Promise<unknown>;
 }
 
 /** A message for the caller (Korean, safe to show); other errors are not echoed. */
@@ -166,7 +166,7 @@ const TOOLS: Tool[] = [
   {
     name: "rules_list",
     title: "자동 제출 규칙 보기",
-    description: "등록된 자동 제출 규칙, 오늘 쓴 자동 제출 수(하루 한도), 규칙이 앞으로 낼 과제와 그 시각·쓸 초안(없으면 null: 초안이 없으면 내지 않음)을 돌려줍니다.",
+    description: "자동 제출이 멈춰 있는지(paused), 등록된 자동 제출 규칙, 오늘 쓴 자동 제출 수(하루 한도), 규칙이 앞으로 낼 과제와 그 시각·쓸 초안(없으면 null: 초안이 없으면 내지 않음)을 돌려줍니다.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: readOnly,
     call: (api) => api.rules(),
@@ -174,7 +174,7 @@ const TOOLS: Tool[] = [
   {
     name: "rules_set",
     title: "자동 제출 규칙 추가·삭제",
-    description: "규칙 하나를 추가(add)하거나 id로 삭제(remove)합니다. 규칙: 과목(courseId)의 과제 중 제목에 titleContains가 들어간 것(없으면 전부)에, 마감 hoursBefore시간 전까지 아직 미제출이고 맡긴 초안이 있으면 서버가 승인 없이 제출합니다. kind로 text·file 초안만 고를 수 있습니다(기본 any). 이미 제출된 과제는 다시 내지 않고, 하루 1건까지입니다. 소유자가 요청했을 때만 부르세요.",
+    description: "규칙 하나를 추가(add)하거나 id로 삭제(remove)하거나, 모든 규칙 제출을 멈추고 다시 켭니다(paused). 한 번에 하나만 줍니다. 규칙: 과목(courseId)의 과제 중 제목에 titleContains가 들어간 것(없으면 전부)에, 마감 hoursBefore시간 전까지 아직 미제출이고 맡긴 초안이 있으면 서버가 승인 없이 제출합니다. kind로 text·file 초안만 고를 수 있습니다(기본 any). 이미 제출된 과제는 다시 내지 않고, 하루 1건까지입니다. 소유자가 요청했을 때만 부르세요.",
     inputSchema: {
       type: "object",
       properties: {
@@ -190,6 +190,7 @@ const TOOLS: Tool[] = [
           additionalProperties: false,
         },
         remove: { type: "string", description: "지울 규칙의 id" },
+        paused: { type: "boolean", description: "true면 모든 규칙 제출을 멈추고, false면 다시 켭니다(소유자가 요청했을 때만)" },
       },
       additionalProperties: false,
     },
@@ -199,6 +200,7 @@ const TOOLS: Tool[] = [
       return api.setRules({
         ...(add ? { add: { courseId: String(add.courseId ?? ""), hoursBefore: typeof add.hoursBefore === "number" ? add.hoursBefore : Number.NaN, ...(typeof add.titleContains === "string" ? { titleContains: add.titleContains } : {}), ...(typeof add.kind === "string" ? { kind: add.kind } : {}) } } : {}),
         ...(typeof args.remove === "string" ? { remove: args.remove } : {}),
+        ...(typeof args.paused === "boolean" ? { paused: args.paused } : {}),
       });
     },
   },

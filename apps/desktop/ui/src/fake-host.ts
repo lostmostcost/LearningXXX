@@ -125,7 +125,7 @@ export function installFakeHost(courseTitle: string): void {
   let fakeDrive: DriveSyncStatus = {
     configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
     paused: false, uploadRecordings: false, uploadVideos: false, files: driveStart === 'connected' ? 128 : 0, ignored: driveStart === 'connected' ? 1 : 0,
-    ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, server: { checkedAt: now(), lastGoodRun: now(), outcome: 'ok', message: '과목 6개 확인, 변화 0건.', loginBlocked: false, rules: { paused: false, dailyLimit: 1, usedToday: 0, pending: 0, items: [{ id: 'rule-synthetic', course: '합성 과목', titleContains: '실습', kind: 'text' as const, hoursBefore: 6 }], upcoming: [{ course: '합성 과목', assignment: '실습 3 (합성)', dueAt: now(), sendFrom: now(), hasDraft: true }] } }, inbox: 1 } : {}),
+    ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, server: { checkedAt: now(), lastGoodRun: now(), outcome: 'ok', message: '과목 6개 확인, 변화 0건.', loginBlocked: false }, inbox: 1 } : {}),
     notices: driveStart === 'connected' ? [
       { at: now(), text: "드라이브에 새로 넣은 'AI 요약.md'을 합성 과목의 직접 추가한 자료로 가져왔습니다." },
       { at: now(), text: "드라이브에서 고친 'OT.pdf'을 직접 추가한 자료 'OT (Drive에서 고침)'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다." },
@@ -340,15 +340,6 @@ export function installFakeHost(courseTitle: string): void {
     "drive.disconnect": async () => { const { email: _e, lastSyncAt: _l, storage: _s, ...rest } = fakeDrive as typeof fakeDrive & { email?: string; lastSyncAt?: string; storage?: unknown }; fakeDrive = { ...rest, connected: false, files: 0, removed: [], notices: [{ at: now(), text: '구글 드라이브 연결을 끊었습니다. 드라이브에 올린 파일과 앱의 자료는 그대로입니다.' }, ...fakeDrive.notices] } as typeof fakeDrive; return driveStatus(); },
     "drive.syncNow": async () => { fakeDrive = { ...fakeDrive, lastSyncAt: now() } as typeof fakeDrive; return driveStatus(); },
     "drive.configure": async (p) => { for (const k of ['paused', 'uploadRecordings', 'uploadVideos'] as const) if (typeof p[k] === 'boolean') fakeDrive[k] = p[k]; return driveStatus(); },
-    "drive.serverRule": async (p) => {
-      const rules = fakeDrive.server?.rules;
-      if (!rules) return fail('NOT_FOUND', 'LMS 감시 서버의 자동 제출 규칙을 아직 읽지 못했습니다.');
-      rules.pending += 1;
-      if (p.action === 'pause') rules.paused = true;
-      if (p.action === 'resume') rules.paused = false;
-      if (p.action === 'remove') rules.items = rules.items.filter((r) => r.id !== p.ruleId);
-      return driveStatus();
-    },
     "drive.restore": async (p) => { fakeDrive.removed = fakeDrive.removed.filter(r => r.key !== p.key); return driveStatus(); },
     "drive.openFolder": async () => ok({}),
     "app.preferences": () => ok({ language: fakeLanguage, automation: fakeAutomation, theme: fakeTheme }),

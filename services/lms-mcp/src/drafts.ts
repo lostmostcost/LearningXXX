@@ -5,15 +5,14 @@ import type { Change, CourseSnapshot } from "./snapshot.ts";
 import { seoulTime } from "./server-files.ts";
 
 /**
- * Assignment drafts and confirmed submissions (docs/specs/lms-remote-mcp.md, stage 3).
+ * Assignment drafts and submissions (docs/specs/lms-remote-mcp.md).
  *
- * Claude Duet writes a draft for an assignment the server has read and hands it
- * over with `assignment_save_draft`; the server keeps it and shows it in
- * `YOLO UNIV/서버/과제 초안.md`. Only `assignment_submit`, a tool marked
- * destructive so Duet asks the owner first, or a rule the owner registered
- * (rules.ts) sends a draft to the LMS. A draft is sent at most once, and an
- * assignment that already has a submission is not submitted again unless a
- * confirmed call says so.
+ * The AI saves a draft for an assignment the server has read with
+ * `assignment_save_draft`; the server keeps it and mirrors it to
+ * `YOLO UNIV/서버/과제 초안.md`. Only an explicit `assignment_submit` call
+ * (marked destructive) sends a draft to the LMS. A draft is sent at most once,
+ * and an assignment that already has a submission is not submitted again unless
+ * `resubmit=true` is passed.
  */
 
 export const DRAFTS_FILE = "과제 초안.md";
@@ -21,9 +20,11 @@ export const SUBMISSIONS_FILE = "제출 기록.md";
 
 /**
  * A file draft is kept as raw bytes in 1 MB parts (a Durable Object SQLite row holds up to 2 MB).
- * 20 MB keeps a base64 tool call under the 32 MiB Durable Object call limit.
+ * Large files (up to 20 MB) should come from Drive (`driveFileId`); inline base64 is capped at 2 MB
+ * to protect LLM context and the Worker's 128 MB memory limit.
  */
 export const MAX_FILE_BYTES = 20_000_000;
+export const MAX_BASE64_BYTES = 2_000_000;
 export const MAX_TEXT = 200_000;
 const MAX_DRAFTS = 50;
 const MAX_LOG = 200;
@@ -56,7 +57,6 @@ export interface SubmissionEntry {
   course: string;
   assignment: string;
   how: "확인 제출" | "규칙 제출";
-  ruleId?: string;
   outcome: "제출함" | "실패" | "건너뜀";
   attempt?: number | null;
   message?: string;
@@ -146,7 +146,7 @@ export class Drafts {
   async save(input: { courseId: string; assignmentId: string; text?: string | undefined; file?: DraftFileInput | undefined; note?: string | undefined }): Promise<DraftInfo> {
     const course = this.#o.courses().find((c) => c.id === input.courseId);
     const item = course?.items.find((i) => i.sourceRef === `assignment:${input.assignmentId}`);
-    if (!course || !item) throw new DraftError("서버가 읽은 과제 중에 없습니다. lms_overview·lms_get의 courseId와 assignment:번호의 번호를 그대로 넣으세요(새 과제면 lms_collect_now 뒤에).");
+    if (!course || !item) throw new DraftError("서버가 읽은 과제 중에 없습니다. lms_briefing·lms_learning_status의 courseId와 assignment:번호의 번호를 그대로 넣으세요(새 과제면 lms_collect_now 뒤에).");
     if ((input.text === undefined) === (input.file === undefined)) throw new DraftError("text와 file 중 하나만 주세요.");
     let body: DraftBody;
     let info: Pick<DraftInfo, "kind" | "fileName" | "bytes">;
@@ -173,6 +173,7 @@ export class Drafts {
       } else {
         name = safeName(file.name);
         bytes = decodeBase64(file.base64);
+        if (bytes.byteLength > MAX_BASE64_BYTES) throw new DraftError(`base64로 직접 보낼 수 있는 파일은 ${MAX_BASE64_BYTES / 1_000_000}MB까지입니다. 더 큰 파일(20MB까지)은 드라이브에 올린 뒤 file.driveFileId로 주세요.`);
         contentType = file.contentType;
       }
       if (!bytes.byteLength) throw new DraftError("파일이 비어 있습니다.");
@@ -215,8 +216,7 @@ export class Drafts {
     return { ...draft, ...(body?.text !== undefined ? { text: body.text } : {}) };
   }
 
-  /** A line in 제출 기록 that submit() did not write itself (a rule that skipped a draft). */
-  note(entry: Omit<SubmissionEntry, "at">): void {
+  #logEntry(entry: Omit<SubmissionEntry, "at">): void {
     this.#o.store.setValue("submissions", [{ at: this.#now().toISOString(), ...entry }, ...this.log()].slice(0, MAX_LOG));
   }
 
@@ -226,16 +226,15 @@ export class Drafts {
     return bytes;
   }
 
-  async submit(id: string, options: { resubmit?: boolean; ruleId?: string } = {}): Promise<{ draft: DraftInfo; attempt: number | null; submittedAt: string | null; note?: string }> {
+  async submit(id: string, options: { resubmit?: boolean } = {}): Promise<{ draft: DraftInfo; attempt: number | null; submittedAt: string | null; note?: string }> {
     const resubmit = options.resubmit === true;
-    const how = options.ruleId ? "규칙 제출" as const : "확인 제출" as const;
     const draft = this.list().find((d) => d.id === id);
     const body = this.#o.store.getValue<DraftBody>(`draft:${id}`);
     if (!draft || !body) throw new DraftError("없는 초안입니다. assignment_drafts로 draftId를 확인하세요.");
     if (draft.submitted) throw new DraftError(`이 초안은 ${seoulTime(draft.submitted.at)}에 이미 제출했습니다. 다시 내려면 새 초안을 저장하세요.`);
     const now = this.#now();
     const entry = (outcome: SubmissionEntry["outcome"], extra: Partial<SubmissionEntry>) => {
-      this.note({ draftId: id, course: draft.course, assignment: draft.assignment, how, ...(options.ruleId ? { ruleId: options.ruleId } : {}), outcome, ...extra });
+      this.#logEntry({ draftId: id, course: draft.course, assignment: draft.assignment, how: "확인 제출", outcome, ...extra });
     };
     try {
       const result = await this.#o.withLms(async (http) => {
@@ -246,7 +245,7 @@ export class Drafts {
         const before = await readAssignment(http, currentDraft.courseId, currentDraft.assignmentId);
         const previous = before.submission.attempt ?? 0;
         if (previous > 0 && !resubmit) {
-          throw new DraftError(`LMS에 이미 제출이 있습니다(${previous}번째${before.submission.submittedAt ? `, ${seoulTime(before.submission.submittedAt)}` : ""}). 다시 내야 한다면 소유자에게 확인받고 resubmit=true로 부르세요.`);
+          throw new DraftError(`LMS에 이미 제출이 있습니다(${previous}번째${before.submission.submittedAt ? `, ${seoulTime(before.submission.submittedAt)}` : ""}). 다시 내야 한다면 resubmit=true로 부르세요.`);
         }
         const problem = currentDraft.kind === "text" ? cannotSubmitText(before, now) : cannotSubmit(before, currentDraft.fileName!, now);
         if (problem) throw new DraftError(problem);
@@ -259,7 +258,7 @@ export class Drafts {
         return { ...done, late, submitted };
       });
       entry("제출함", { attempt: result.attempt });
-      this.#o.record({ courseId: draft.courseId, courseName: draft.course, kind: "submitted", ref: `assignment:${draft.assignmentId}`, title: draft.assignment, detail: `서버가 초안을 ${how === "규칙 제출" ? "자동 제출 규칙으로 " : ""}제출함${result.attempt ? ` (${result.attempt}번째)` : ""}` });
+      this.#o.record({ courseId: draft.courseId, courseName: draft.course, kind: "submitted", ref: `assignment:${draft.assignmentId}`, title: draft.assignment, detail: `서버가 초안을 제출함${result.attempt ? ` (${result.attempt}번째)` : ""}` });
       return { draft: { ...draft, submitted: result.submitted }, attempt: result.attempt, submittedAt: result.submittedAt, ...(result.late ? { note: result.late } : {}) };
     } catch (error) {
       const why = message(error);
@@ -278,7 +277,7 @@ export function draftFiles(drafts: Drafts): DriveFile[] {
   const out = [
     "# 과제 초안",
     "",
-    "Claude가 서버에 맡긴 과제 초안입니다. 제출은 Claude에게 확인 제출(assignment_submit)을 부탁하거나, 등록한 자동 제출 규칙에 맞을 때만 합니다. 이 파일을 고쳐도 초안은 바뀌지 않습니다.",
+    "AI가 서버에 맡긴 과제 초안입니다. 제출은 assignment_submit을 호출할 때만 합니다. 이 파일을 고쳐도 초안은 바뀌지 않습니다.",
     "",
   ];
   if (!list.length) out.push("아직 초안이 없습니다.");

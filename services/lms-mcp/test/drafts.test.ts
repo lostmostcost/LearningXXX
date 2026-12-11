@@ -86,6 +86,7 @@ test("a large file is kept in parts and sent whole; a Drive file is read by id o
   await drafts.submit(d.id);
   assert.equal(sent[1]!.body, `bytes:${big.byteLength}`);
   await refused(() => drafts.save({ courseId: "777", assignmentId: "10", file: { driveFileId: "x y" } }), /드라이브 파일 ID/);
+  await refused(() => drafts.save({ courseId: "777", assignmentId: "10", file: { name: "huge.pdf", base64: Buffer.alloc(2_000_001, 65).toString("base64") } }), /2MB/);
   const plain = setup();
   await plain.monitor.run("test");
   await refused(() => plain.drafts.save({ courseId: "777", assignmentId: "10", file: { driveFileId: "1AbCdEfGhIjKlMnOp" } }), /drive\/connect/);

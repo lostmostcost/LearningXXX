@@ -2,22 +2,22 @@ import { DurableObject } from "cloudflare:workers";
 import { OAuthProvider, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { DraftError, draftFiles, Drafts } from "./drafts.ts";
 import { DriveSync } from "./drive.ts";
-import { Materials } from "./materials.ts";
-import { Rules, rulesFile, SIGNAL_FILE } from "./rules.ts";
 import { handleDriveAuth } from "./drive-auth.ts";
+import { Materials } from "./materials.ts";
 import { handleMcp, ToolError, type ToolApi } from "./mcp.ts";
-import { Monitor, type RunResult } from "./monitor.ts";
+import { LmsUnavailable, Monitor, type RunResult } from "./monitor.ts";
 import { handleOwnerAuth, type OwnerAuthEnv, type OwnerProps } from "./owner-auth.ts";
-import { parseSeoulRange, QueryError } from "./queries.ts";
+import { QueryError } from "./queries.ts";
 import { serverFiles, type Overview, type ServerState } from "./server-files.ts";
 import { SqlStore } from "./sql-store.ts";
 
 /**
- * The owner's remote LMS monitor (docs/specs/lms-remote-mcp.md): a cron that
- * reads the LMS every 30 minutes, one Durable Object that keeps the readings,
- * an MCP endpoint at /mcp that only the owner's Google account can reach, and
- * (once the owner connects Drive at /drive/connect) the results written to
- * `YOLO UNIV/서버/` in the owner's Google Drive after every check.
+ * The owner's on-demand remote LMS MCP bridge (docs/specs/lms-remote-mcp.md):
+ * one Durable Object that holds snapshots, drafts and Drive state, an MCP
+ * endpoint at /mcp that only the owner's Google account can reach, and (once
+ * Drive is connected at /drive/connect) mirrors results to `YOLO UNIV/서버/`.
+ * No cron scheduling, no background material crawling, and no auto-submit rules
+ * run inside the Worker — the AI decides when to collect, sync materials, or submit.
  */
 
 export interface Env extends OwnerAuthEnv {
@@ -32,21 +32,18 @@ export interface Env extends OwnerAuthEnv {
 /** The Durable Object's RPC surface (results cross the RPC boundary as plain data). */
 export interface LmsMonitorApi {
   run(reason: string): Promise<RunResult>;
-  overview(): Promise<unknown>;
   briefing(input: Parameters<ToolApi["briefing"]>[0]): Promise<Refusable>;
-  courses(input: Parameters<ToolApi["courses"]>[0]): Promise<Refusable>;
   learningStatus(input: Parameters<ToolApi["learningStatus"]>[0]): Promise<Refusable>;
   announcements(input: Parameters<ToolApi["announcements"]>[0]): Promise<Refusable>;
   changes(since: number, limit: number): Promise<unknown>;
   get(courseId: string, ref: string): Promise<unknown>;
+  syncMaterials(input: Parameters<ToolApi["syncMaterials"]>[0]): Promise<Refusable>;
   status(): Promise<unknown>;
   connectDrive(refreshToken: string, email: string): Promise<string>;
   saveDraft(input: Parameters<ToolApi["saveDraft"]>[0]): Promise<Refusable>;
   drafts(courseId?: string): Promise<unknown>;
   draft(draftId: string): Promise<unknown>;
   submit(draftId: string, resubmit: boolean): Promise<Refusable>;
-  rules(): Promise<unknown>;
-  setRules(input: Parameters<ToolApi["setRules"]>[0]): Promise<Refusable>;
 }
 
 /** Error classes do not survive the Durable Object call, so a refusal comes back as a value. */
@@ -60,10 +57,6 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   #drive: DriveSync | undefined;
   #store: SqlStore | undefined;
   #drafts: Drafts | undefined;
-  #rulesStore: Rules | undefined;
-  /** Within one alarm chain the app's signals are read once. */
-  #signalsRead = false;
-
   #materials: Materials | undefined;
 
   #mat(): Materials {
@@ -75,28 +68,6 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
       record: (change) => this.#m().record(change),
     });
     return this.#materials;
-  }
-
-  #ru(): Rules {
-    this.#rulesStore ??= new Rules({ store: this.#sql(), drafts: this.#dr(), courses: () => this.#sql().courses(), record: (change) => this.#m().record(change) });
-    return this.#rulesStore;
-  }
-
-  async rules() {
-    const r = this.#ru();
-    return { paused: r.paused(), rules: r.list(), dailyLimit: 1, usedToday: r.usedToday(), upcoming: r.plan().map((p) => ({ ruleId: p.rule.id, course: p.rule.course, assignment: p.assignment, dueAt: p.dueAt, sendFrom: p.sendFrom, draftId: p.draft?.id ?? null })) };
-  }
-
-  async setRules(input: Parameters<ToolApi["setRules"]>[0]): Promise<Refusable> {
-    const out = await this.#refusable(() => {
-      const given = [input.add, input.remove, input.paused].filter((x) => x !== undefined).length;
-      if (given !== 1) throw new DraftError("add, remove, paused 중 하나만 주세요.");
-      if (input.paused !== undefined) { this.#ru().setPaused(input.paused); return { paused: input.paused }; }
-      return input.add ? { added: this.#ru().add(input.add) } : { removed: this.#ru().remove(input.remove!) };
-    });
-    console.log(JSON.stringify({ rules: "result" in out ? (input.add ? "추가" : input.remove ? "삭제" : input.paused ? "멈춤" : "다시 켬") : "거절" }));
-    await this.#pushSoon();
-    return out;
   }
 
   #dr(): Drafts {
@@ -114,17 +85,12 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     try {
       return { result: await work() };
     } catch (error) {
-      if (error instanceof DraftError || error instanceof QueryError) return { refused: error.message };
+      if (error instanceof DraftError || error instanceof QueryError || error instanceof LmsUnavailable) return { refused: error.message };
       throw error;
     }
   }
 
-  async #refresh(fresh?: boolean): Promise<void> {
-    if (!fresh) return;
-    const result = await this.run("요청");
-    if (result.outcome !== "ok" && result.outcome !== "partial") throw new QueryError(result.message);
-  }
-
+  /** Flushes `YOLO UNIV/서버/` to Drive in its own invocation so LMS calls stay inside the subrequest limit. */
   async #pushSoon(): Promise<void> {
     if (this.#d().status().connected) await this.ctx.storage.setAlarm(Date.now() + 1000);
   }
@@ -132,7 +98,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   async saveDraft(input: Parameters<ToolApi["saveDraft"]>[0]): Promise<Refusable> {
     const out = await this.#refusable(async () => {
       const d = await this.#dr().save(input);
-      return { id: d.id, course: d.course, assignment: d.assignment, kind: d.kind, bytes: d.bytes, dueAt: d.dueAt, next: "소유자가 확인하면 assignment_submit(draftId)으로 제출합니다." };
+      return { id: d.id, course: d.course, assignment: d.assignment, kind: d.kind, bytes: d.bytes, dueAt: d.dueAt, next: "제출하려면 assignment_submit(draftId)을 호출하세요." };
     });
     await this.#pushSoon();
     return out;
@@ -145,6 +111,13 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const out = await this.#refusable(() => this.#dr().submit(draftId, { resubmit }));
     console.log(JSON.stringify({ submit: "result" in out ? "제출함" : "거절·실패" }));
     await this.#pushSoon();
+    return out;
+  }
+
+  async syncMaterials(input: Parameters<ToolApi["syncMaterials"]>[0]): Promise<Refusable> {
+    const out = await this.#refusable(() => this.#mat().runSome({ courseId: input.courseId, max: input.limit }));
+    console.log(JSON.stringify({ materials: "result" in out ? out.result : { refused: out.refused } }));
+    if ("result" in out) await this.#pushSoon();
     return out;
   }
 
@@ -173,47 +146,12 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const result = await this.#m().run(reason);
     // Steps and statuses only (school-login.ts trace): never an id, password or cookie.
     console.log(JSON.stringify({ run: result.reason, outcome: result.outcome, courses: result.courses, changes: result.changes, trace: result.trace }));
-    // Drive gets its own invocation (an alarm), so the LMS reads and the Drive writes each stay inside the per-invocation request limit.
-    // Rules and Drive run in the alarm, each in its own invocation.
-    if (this.#d().status().connected || this.#ru().list().length || await this.#mat().pending()) {
-      this.#sql().setValue("alarmFull", true);
-      await this.ctx.storage.setAlarm(Date.now() + 1000);
-    }
+    await this.#pushSoon();
     return result;
   }
 
-  /**
-   * After a check (`alarmFull=true`): first app signals, then at most one rule
-   * submission, then lecture files (2 per invocation), then the Drive write.
-   * After saveDraft/setRules/submit (`alarmFull` unset): Drive write only, so
-   * saving a draft never triggers an immediate auto-submission 1 second later.
-   */
+  /** Pure Drive flush after an explicit MCP write or collection; never runs LMS reads, rules or materials. */
   async alarm(): Promise<void> {
-    const full = this.#sql().getValue<boolean>("alarmFull") === true;
-    if (full) {
-      // The app's requests (pause, resume, remove a rule) come first, so a paused rule never fires.
-      if (this.#d().status().connected && !this.#signalsRead) {
-        this.#signalsRead = true;
-        const applied = this.#ru().applySignals(await this.#d().read(SIGNAL_FILE));
-        if (applied.length) console.log(JSON.stringify({ signals: applied }));
-      }
-      const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
-      if (ruled) {
-        console.log(JSON.stringify({ rule: ruled }));
-        await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return;
-      }
-      // Lecture files, a few per invocation, until none is left; then the Drive write.
-      const files = await this.#mat().runSome().catch((error: unknown) => ({ tried: 0, more: false, error: error instanceof Error ? error.message : "강의 자료 처리 실패" }));
-      if ("error" in files) console.log(JSON.stringify({ materials: files }));
-      if (files.tried) {
-        console.log(JSON.stringify({ materials: files }));
-        await this.ctx.storage.setAlarm(Date.now() + 1000);
-        return;
-      }
-      this.#sql().deleteValue("alarmFull");
-      this.#signalsRead = false;
-    }
     console.log(JSON.stringify({ drive: await this.#pushDrive() }));
   }
 
@@ -221,7 +159,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const m = this.#m();
     const s = m.status();
     const state: ServerState = { ...s, lastRun: s.lastRun ? (({ trace: _t, ...rest }) => rest)(s.lastRun) : undefined };
-    return this.#d().push([...serverFiles({ overview: m.overview() as unknown as Overview, changes: m.latestChanges(LOG_LIMIT), state }), ...draftFiles(this.#dr()), rulesFile(this.#ru())]);
+    return this.#d().push([...serverFiles({ overview: m.overview() as unknown as Overview, changes: m.latestChanges(LOG_LIMIT), state }), ...draftFiles(this.#dr())]);
   }
 
   async connectDrive(refreshToken: string, email: string): Promise<string> {
@@ -231,28 +169,14 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     return pushed;
   }
 
-  async overview() { return this.#m().overview(); }
   async briefing(input: Parameters<ToolApi["briefing"]>[0]): Promise<Refusable> {
-    return this.#refusable(async () => {
-      parseSeoulRange(input);
-      await this.#refresh(input.fresh);
-      return this.#m().briefing({ ...input, fresh: false });
-    });
-  }
-  async courses(input: Parameters<ToolApi["courses"]>[0]): Promise<Refusable> {
-    return this.#refusable(async () => { await this.#refresh(input.fresh); return this.#m().courses({ fresh: false }); });
+    return this.#refusable(() => this.#m().briefing(input));
   }
   async learningStatus(input: Parameters<ToolApi["learningStatus"]>[0]): Promise<Refusable> {
-    return this.#refusable(async () => { await this.#refresh(input.fresh); return this.#m().learningStatus({ ...input, fresh: false }); });
+    return this.#refusable(() => this.#m().learningStatus(input));
   }
   async announcements(input: Parameters<ToolApi["announcements"]>[0]): Promise<Refusable> {
-    return this.#refusable(async () => {
-      if (input.announcementId?.trim() && !input.courseId?.trim()) {
-        throw new QueryError("공지 전문을 읽으려면 courseId도 함께 지정하세요.");
-      }
-      await this.#refresh(input.fresh);
-      return this.#m().announcements({ ...input, fresh: false });
-    });
+    return this.#refusable(() => this.#m().announcements(input));
   }
   async changes(since: number, limit: number) { return this.#m().changes(since, limit); }
   async get(courseId: string, ref: string) { return this.#m().get(courseId, ref); }
@@ -272,9 +196,7 @@ const apiHandler = {
     if (!env.OWNER_EMAIL || props?.email !== env.OWNER_EMAIL.trim().toLowerCase()) return new Response("소유자만 쓸 수 있습니다.", { status: 403 });
     const m = monitor(env);
     const api: ToolApi = {
-      overview: () => m.overview(),
       briefing: async (input) => unwrap(await m.briefing(input)),
-      courses: async (input) => unwrap(await m.courses(input)),
       learningStatus: async (input) => unwrap(await m.learningStatus(input)),
       announcements: async (input) => unwrap(await m.announcements(input)),
       changes: (since, limit) => m.changes(since, limit),
@@ -283,6 +205,7 @@ const apiHandler = {
         const { trace: _trace, ...result } = await m.run("요청");
         return result;
       },
+      syncMaterials: async (input) => unwrap(await m.syncMaterials(input)),
       status: async () => {
         const s = await m.status() as { lastRun?: RunResult };
         if (s.lastRun) delete (s.lastRun as Partial<RunResult>).trace;
@@ -292,8 +215,6 @@ const apiHandler = {
       drafts: (courseId) => m.drafts(courseId),
       draft: (draftId) => m.draft(draftId),
       submit: async (draftId, resubmit) => unwrap(await m.submit(draftId, resubmit)),
-      rules: () => m.rules(),
-      setRules: async (input) => unwrap(await m.setRules(input)),
     };
     const response = await handleMcp(request, api);
     const headers = new Headers(response.headers);
@@ -309,7 +230,7 @@ const defaultHandler = {
     if (drive) return drive;
     const auth = await handleOwnerAuth(request, env, env.OAUTH_PROVIDER);
     if (auth) return auth;
-    if (new URL(request.url).pathname === "/") return new Response("YOLO UNIV LMS 감시 서버. MCP 주소는 /mcp 입니다.", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    if (new URL(request.url).pathname === "/") return new Response("YOLO UNIV LMS MCP 브리지 서버. MCP 주소는 /mcp 입니다.", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
     return new Response("없는 주소입니다.", { status: 404 });
   },
 };
@@ -341,8 +262,5 @@ function provider(origin: string): OAuthProvider<Env> {
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return provider(new URL(request.url).origin).fetch(request, env, ctx);
-  },
-  scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
-    ctx.waitUntil(monitor(env).run("30분 확인"));
   },
 } satisfies ExportedHandler<Env>;

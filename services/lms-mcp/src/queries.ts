@@ -164,8 +164,30 @@ export function buildBriefing(
   const upcomingAll = rows.filter((r) => inRange(r.dueAt)).sort(byDue);
   const overdueAll = rows.filter((r) => r.done === "no" && r.dueAt !== null && Date.parse(r.dueAt) < now).sort(byDue);
   const needsCheckAll = rows.filter((r) => r.done === "unknown" || (r.done === "no" && r.dueAt === null)).sort(byDue);
+  const lecturesToWatchAll = courses.flatMap((c) =>
+    c.items
+      .filter((i) => i.kind === "video" && i.usesAttendance && i.attendance !== "attendance" && i.period === "open")
+      .map((i) => {
+        const url = itemUrl(c.id, i);
+        return { courseId: c.id, courseName: c.name, ref: itemKey(i), title: i.title, dueAt: i.dueAt, ...(i.weekLabel ? { week: i.weekLabel } : {}), ...(url ? { url } : {}) };
+      }),
+  ).sort(byDue);
+  const absentAll = courses.flatMap((c) =>
+    c.items
+      .filter((i) => i.attendance === "absent")
+      .map((i) => {
+        const url = itemUrl(c.id, i);
+        return { courseId: c.id, courseName: c.name, ref: itemKey(i), title: i.title, ...(i.weekLabel ? { week: i.weekLabel } : {}), ...(url ? { url } : {}) };
+      }),
+  );
 
-  const groups = { upcoming: upcomingAll, overdueUnsubmitted: overdueAll, needsCheck: needsCheckAll };
+  const groups = {
+    upcoming: upcomingAll,
+    overdueUnsubmitted: overdueAll,
+    needsCheck: needsCheckAll,
+    lecturesToWatch: lecturesToWatchAll,
+    absent: absentAll,
+  };
   const truncated = Object.entries(groups).filter(([, list]) => list.length > MAX_BRIEFING_RESULTS).map(([key]) => key);
   if (truncated.length) warnings.push(`일부 목록은 ${MAX_BRIEFING_RESULTS}건까지만 표시합니다.`);
 
@@ -176,19 +198,6 @@ export function buildBriefing(
     timeZone: TIME_ZONE,
     from: period.from,
     to: period.to,
-    courses: courses.map((c) => ({ courseId: c.id, name: c.name })),
-    upcoming: upcomingAll.slice(0, MAX_BRIEFING_RESULTS),
-    overdueUnsubmitted: overdueAll.slice(0, MAX_BRIEFING_RESULTS),
-    needsCheck: needsCheckAll.slice(0, MAX_BRIEFING_RESULTS),
-    truncated,
-    ...(warnings.length ? { warnings } : {}),
-  };
-}
-
-/** Lightweight list of active courses with their IDs, URLs and current totals. */
-export function buildCourses(courses: readonly CourseSnapshot[], meta: QueryMeta) {
-  return {
-    observedAt: meta.lastGoodRun ?? null,
     access: meta.access,
     courses: courses.map((c) => ({
       courseId: c.id,
@@ -198,6 +207,13 @@ export function buildCourses(courses: readonly CourseSnapshot[], meta: QueryMeta
       total: c.grade ?? null,
       ...(c.errors.length ? { unreadParts: c.errors } : {}),
     })),
+    upcoming: upcomingAll.slice(0, MAX_BRIEFING_RESULTS),
+    overdueUnsubmitted: overdueAll.slice(0, MAX_BRIEFING_RESULTS),
+    needsCheck: needsCheckAll.slice(0, MAX_BRIEFING_RESULTS),
+    lecturesToWatch: lecturesToWatchAll.slice(0, MAX_BRIEFING_RESULTS),
+    absent: absentAll.slice(0, MAX_BRIEFING_RESULTS),
+    truncated,
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
@@ -230,7 +246,7 @@ export function buildLearningStatus(
   const wanted = options.courseId?.trim() || undefined;
   const chosen = wanted ? courses.filter((c) => c.id === wanted) : courses;
   if (wanted && !chosen.length) {
-    throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_courses로 과목 ID를 확인하세요.");
+    throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_briefing으로 과목 ID를 확인하세요.");
   }
   const notes: string[] = [];
   if (!meta.access.schoolSignIn) notes.push("학교 계정이 설정되지 않아 주차학습·강의 출석·완료 표시는 읽지 못했습니다.");
@@ -287,7 +303,7 @@ export function buildAnnouncements(
   }
   const chosen = courseId ? courses.filter((c) => c.id === courseId) : courses;
   if (courseId && !chosen.length) {
-    throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_courses로 과목 ID를 확인하세요.");
+    throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_briefing으로 과목 ID를 확인하세요.");
   }
   const errors = chosen
     .filter((c) => c.errors.includes("공지"))

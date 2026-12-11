@@ -1,26 +1,46 @@
 import { KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
 import { qualifiedCourseTitle } from "@learningxxx/contracts";
 import { AuthExpiredError } from "./lms.ts";
+import { QueryError } from "./queries.ts";
 import type { Change, CourseSnapshot, MaterialRef } from "./snapshot.ts";
 
 /**
- * Lecture files, on the server (docs/decisions/lms-remote-mcp.md, 2026-12-11).
+ * Lecture files, triggered on demand by `lms_sync_materials` (docs/decisions/lms-remote-mcp.md).
  *
- * For each LearningX lecture file the Worker opens the original through the
- * official Commons viewer path, as the app's collector does. Then:
+ * For each pending LearningX lecture file the Worker opens the original through
+ * the official Commons viewer path, as the app's collector does. Then:
  * - when the app has not put it in Drive yet, it adds it to the course's week
  *   folder, tagged exactly as the app tags its own (`ya`/`yk`/`yf`), so the app
  *   takes the file over instead of uploading a second copy;
  * - when it is a PDF material the LMS still counts as not viewed, it sends the
- *   report the LMS document viewer sends on opening it (`progress/forceSubmit`),
- *   the owner's choice (option 2). Videos are never touched here.
- * A few files per invocation (free plan: 50 requests), three tries each.
+ *   report the LMS document viewer sends on opening it (`progress/forceSubmit`).
+ *   Videos are never touched here.
+ * A few files per call (free plan: 50 subrequests), three tries each.
  */
 
-/** About 8 requests a file (Commons 4, Drive 3, the report 1), next to a possible sign-in, under the 50 per invocation. */
+/** Default files per tool call (each file takes ~8 requests: Commons 4, Drive 3, report 1). */
 export const MATERIALS_PER_RUN = 2;
+export const MAX_MATERIALS_PER_RUN = 5;
 const MAX_TRIES = 3;
 const NO_WEEK_FOLDER = "00 주차 없음";
+
+export interface MaterialRunItem {
+  courseId: string;
+  course: string;
+  contentId: string;
+  title: string;
+  saved: boolean;
+  viewed: boolean;
+  error?: string | undefined;
+}
+
+export interface MaterialRunResult {
+  tried: number;
+  more: boolean;
+  remaining: number;
+  results: MaterialRunItem[];
+  summary: ReturnType<Materials["summary"]>;
+}
 
 export interface MaterialState {
   savedAt?: string | undefined;
@@ -123,19 +143,23 @@ export class Materials {
     return { listed, saved: all.filter((s) => s.savedAt).length, viewed: all.filter((s) => s.viewedAt).length, failed: all.filter((s) => (s.tries ?? 0) >= MAX_TRIES).length, ...(lastCheck ? { lastCheck } : {}) };
   }
 
-  /** Whether an alarm has work, from what is known without asking anyone. */
-  async pending(): Promise<boolean> {
-    return (await this.#tasks()).length > 0;
+  /** Whether any lecture file still needs saving or viewing. */
+  async pending(courseId?: string): Promise<boolean> {
+    return (await this.#tasks(courseId)).length > 0;
   }
 
-  async #tasks(): Promise<Task[]> {
+  async #tasks(courseId?: string): Promise<Task[]> {
+    const courses = this.#o.courses();
+    const wanted = courseId?.trim() || undefined;
+    const chosen = wanted ? courses.filter((c) => c.id === wanted) : courses;
+    if (wanted && !chosen.length) throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_briefing으로 과목 ID를 확인하세요.");
     const profile = this.#o.store.getValue<{ id: string; login?: string }>("lmsProfile");
     const known = new Set(this.#o.store.getValue<string[]>("driveTagged") ?? []);
     const driveOk = this.#o.drive.usable();
     const state = this.state();
     const now = this.#now().getTime();
     const tasks: Task[] = [];
-    for (const course of this.#o.courses()) {
+    for (const course of chosen) {
       for (const m of course.materials ?? []) {
         const s = state[m.contentId] ?? {};
         if ((s.tries ?? 0) >= MAX_TRIES) continue;
@@ -151,33 +175,38 @@ export class Materials {
     return tasks;
   }
 
-  /** Handles up to `max` files. Returns how many were tried and whether more are waiting. */
-  async runSome(max = MATERIALS_PER_RUN): Promise<{ tried: number; more: boolean }> {
-    if (!(await this.pending())) return { tried: 0, more: false };
+  /** Handles up to `limit` files on demand. Returns per-file outcomes, whether more remain, and the updated summary. */
+  async runSome(options?: number | { courseId?: string | undefined; max?: number | undefined }): Promise<MaterialRunResult> {
+    const courseId = typeof options === "object" ? options.courseId : undefined;
+    const rawMax = typeof options === "number" ? options : options?.max;
+    const max = typeof rawMax === "number" && Number.isFinite(rawMax)
+      ? Math.min(MAX_MATERIALS_PER_RUN, Math.max(1, Math.floor(rawMax)))
+      : MATERIALS_PER_RUN;
+    if (!(await this.pending(courseId))) return { tried: 0, more: false, remaining: 0, results: [], summary: this.summary() };
     const checked = (extra: { inDrive?: number; error?: string }) => this.#o.store.setValue("materialsChecked", { at: this.#now().toISOString(), ...extra });
     let inDrive: number | undefined;
     try {
       return await this.#o.withSession(async (session) => {
-      let profile = this.#o.store.getValue<{ id: string; login?: string }>("lmsProfile");
-      if (!profile) {
-        const p = await session.profile();
-        profile = { id: p.id, ...(p.login ? { login: p.login } : {}) };
-        this.#o.store.setValue("lmsProfile", profile);
-      }
-      if (this.#o.drive.usable()) {
-        const account = await appKeys(profile.id, "-", "-", "-");
-        const tagged = [...await this.#o.drive.taggedKeys(account.tag)];
-        inDrive = tagged.length;
-        this.#o.store.setValue("driveTagged", tagged);
-      }
-      const tasks = await this.#tasks();
-      let tried = 0;
-      for (const task of tasks.slice(0, max)) {
-        tried += 1;
-        await this.#one(session, profile, task);
-      }
-      checked(inDrive !== undefined ? { inDrive } : {});
-      return { tried, more: tasks.length > tried };
+        let profile = this.#o.store.getValue<{ id: string; login?: string }>("lmsProfile");
+        if (!profile) {
+          const p = await session.profile();
+          profile = { id: p.id, ...(p.login ? { login: p.login } : {}) };
+          this.#o.store.setValue("lmsProfile", profile);
+        }
+        if (this.#o.drive.usable()) {
+          const account = await appKeys(profile.id, "-", "-", "-");
+          const tagged = [...await this.#o.drive.taggedKeys(account.tag)];
+          inDrive = tagged.length;
+          this.#o.store.setValue("driveTagged", tagged);
+        }
+        const tasks = await this.#tasks(courseId);
+        const results: MaterialRunItem[] = [];
+        for (const task of tasks.slice(0, max)) {
+          results.push(await this.#one(session, profile, task));
+        }
+        checked(inDrive !== undefined ? { inDrive } : {});
+        const remaining = Math.max(0, tasks.length - results.length);
+        return { tried: results.length, more: remaining > 0, remaining, results, summary: this.summary() };
       });
     } catch (error) {
       checked({ ...(inDrive !== undefined ? { inDrive } : {}), error: message(error).slice(0, 300) });
@@ -185,7 +214,7 @@ export class Materials {
     }
   }
 
-  async #one(session: MaterialSession, profile: { id: string; login?: string }, task: Task): Promise<void> {
+  async #one(session: MaterialSession, profile: { id: string; login?: string }, task: Task): Promise<MaterialRunItem> {
     const { course, material: m } = task;
     const save = (change: MaterialState) => {
       const state = this.state();
@@ -195,6 +224,8 @@ export class Materials {
     const prevTries = this.state()[m.contentId]?.tries ?? 0;
     // Count the try before downloading: if an oversized file OOM-crashes the isolate, it will not loop forever.
     save({ tries: prevTries + 1 });
+    let saved = false;
+    let viewed = false;
     try {
       // Opening the file through the viewer path is the viewing; the report follows only once it came in.
       const { bytes, extension } = await session.materials().download(m.contentId, m.type === "file" ? "" : m.type);
@@ -210,21 +241,26 @@ export class Materials {
           appProperties: { ya: keys.tag, yk: keys.yk, yf: (await sha256(await sha256(bytes))).slice(0, 32) },
         });
         save({ savedAt: this.#now().toISOString() });
+        saved = true;
       }
       if (task.view) {
         if (!profile.login) throw new Error("LMS가 학번(login_id)을 알려 주지 않아 열람 보고를 보내지 않았습니다.");
         const status = await session.reportViewed({ courseId: course.id, componentId: m.componentId, userId: profile.id, login: profile.login, contentId: m.contentId, contentType: m.type });
         if (status < 200 || status >= 300) throw new Error(`LMS가 열람 보고를 받지 않았습니다(${status}).`);
         save({ viewedAt: this.#now().toISOString() });
+        viewed = true;
         this.#o.record({ courseId: course.id, courseName: course.name, kind: "material_viewed", ref: `commons:${m.contentId}`, title: m.title, detail: `서버가 강의 자료를 열어 열람 완료로 기록함${task.save ? "(드라이브에도 저장)" : ""}` });
       }
       save({ tries: 0, error: undefined });
+      return { courseId: course.id, course: course.name, contentId: m.contentId, title: m.title, saved, viewed };
     } catch (error) {
       if (error instanceof AuthExpiredError) {
         save({ tries: prevTries });
         throw error;
       }
-      save({ error: message(error).slice(0, 300) });
+      const errMsg = message(error).slice(0, 300);
+      save({ error: errMsg });
+      return { courseId: course.id, course: course.name, contentId: m.contentId, title: m.title, saved, viewed, error: errMsg };
     }
   }
 }

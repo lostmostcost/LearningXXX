@@ -9,7 +9,6 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
-  "triggers": { "crons": ["*/30 * * * *"] },
   "durable_objects": {
     "bindings": [{ "name": "LMS_MONITOR", "class_name": "LmsMonitor" }]
   },

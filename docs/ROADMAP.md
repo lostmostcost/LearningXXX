@@ -49,7 +49,7 @@
 
 ## 다음 작업
 
-1. **LMS 원격 MCP·Claude Duet 3단계 마무리(초안·제출)** — 소유자 지시. 1단계(읽기·알림)와 2단계(드라이브 양방향)는 끝났다: 서버가 30분마다 LMS를 읽어 `YOLO UNIV/서버/`에 변화 기록·현황·상태를 쓰고, 앱은 드라이브 동기화 때 새 소식을 Mac 알림으로 띄우며 `받은 녹음/`의 녹음을 시간표로 과목을 짚어 가져오기에 보여 준다. `lms-info` MCP의 읽기 기능(서울 기준 기간별 브리핑 `lms_briefing`, 과목 목록 `lms_courses`, 전체 주차학습·실시간 영상 시청 시간 `lms_learning_status`, 공지 목록·안 읽은 공지 필터·전문 `lms_announcements`, `fresh=true` 즉시 갱신, OAuth·`structuredContent` 호환)도 통합해 하나의 MCP로 쓸 수 있다. 서버가 강의 자료를 공식 뷰어 경로로 열어 원본을 받고, 앱이 드라이브에 아직 두지 않은 파일은 앱과 같은 태그로 주차 폴더에 올리며, 열람 전인 PDF 자료는 뷰어와 같은 열람 보고로 완료 처리한다(무료 요금제, 알람마다 2개). 3단계(초안 맡기기 `assignment_save_draft`, 확인 제출 `assignment_submit`, 자동 제출 규칙 `rules_list`·`rules_set`, 하루 1건)도 만들었다. 앱 설정 → 구글 드라이브에서 서버 규칙 보기·자동 제출 멈추기·규칙 지우기도 된다. 남은 일: 소유자와 실제 과제로 확인 제출·규칙 제출 한 번씩 확인, 그다음 4단계(온라인 강의 재생, 유료 요금제 필요). [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
+1. **LMS 원격 MCP·Claude Duet 3단계 마무리(초안·제출)** — 소유자 지시. 서버 내부 크론·자동 제출 규칙·백그라운드 강의 자료 수집을 모두 제거하고, AI가 필요하거나 예약된 시점에 도구를 호출하는 **순수 온디맨드 MCP 브리지(11개 도구)**로 단순화했다. `lms-info` MCP의 읽기 기능(`lms_briefing`, `lms_learning_status` + 실시간 영상 시청 시간, `lms_announcements` + `unreadOnly` 필터, OAuth·`structuredContent` 호환)을 통합했고, 강의 자료 수집·드라이브 저장·PDF 열람 처리도 수동 도구 `lms_sync_materials`로 실행한다. 수집·초안·제출 결과는 드라이브 `YOLO UNIV/서버/`에 쓰여 Mac 앱 알림으로 이어지며, `받은 녹음/`의 녹음도 시간표로 과목을 짚어 가져오기에 보여 준다. 남은 일: 소유자와 실제 과제로 확인 제출 한 번 확인, 그다음 4단계(온라인 강의 재생, 유료 요금제 필요). [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
 2. **배포 준비** — 소유자 결정 필요(공증·업데이트·인텔 Mac).
 3. **구글 드라이브 일반 배포** — 지금은 테스트 모드(등록한 테스트 사용자만, 7일마다 재연결). 모든 학생이 쓰려면 Google 앱 검증과 CASA 보안 평가가 필요하다(소유자 결정).
 

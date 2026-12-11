@@ -133,7 +133,6 @@ const CHANNELS = new Set([
   "drive.syncNow",
   "drive.configure",
   "drive.restore",
-  "drive.serverRule",
   "drive.openFolder",
   "app.preferences",
   "app.openSettings",

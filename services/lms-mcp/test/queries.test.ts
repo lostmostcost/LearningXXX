@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildAnnouncements, buildBriefing, buildCourses, buildLearningStatus, doneState, isPending, parseSeoulRange, QueryError, type QueryMeta } from "../src/queries.ts";
+import { buildAnnouncements, buildBriefing, buildLearningStatus, doneState, isPending, parseSeoulRange, QueryError, type QueryMeta } from "../src/queries.ts";
 import { htmlText, type CourseSnapshot } from "../src/snapshot.ts";
 
 const NOW = Date.parse("2026-12-11T16:00:00Z"); // 2026-12-12 01:00 KST
@@ -167,20 +167,16 @@ test("buildBriefing separates upcoming, overdueUnsubmitted and needsCheck, and w
   assert.equal(res.upcoming[0]!.url, "https://khcanvas.khu.ac.kr/courses/777/modules/items/501");
   assert.deepEqual(res.overdueUnsubmitted.map((u) => u.title), ["지각 미제출 과제"]);
   assert.deepEqual(res.needsCheck.map((u) => u.title), ["오프라인 제출 과제", "기말 퀴즈"], "undated material does not pollute needsCheck");
+  assert.deepEqual(res.lecturesToWatch.map((l) => l.title), ["14주차 강의"]);
+  assert.equal(res.courses[0]!.url, "https://khcanvas.khu.ac.kr/courses/777");
+  assert.deepEqual(res.courses[0]!.total, { currentScore: 91.5, currentGrade: "A" });
+  assert.deepEqual(res.access, { schoolSignIn: true, canvasToken: true });
 
   const staleRes = buildBriefing([{ ...course, errors: ["공지"] }], { ...META, loginBlocked: true, lastGoodRun: "2026-12-09T00:00:00Z" }, {}, NOW);
   assert.equal(staleRes.status, "available");
   if (staleRes.status === "available") assert.equal(staleRes.stale, true);
   assert.ok(staleRes.warnings?.some((w) => w.includes("거절")));
   assert.ok(staleRes.warnings?.some((w) => w.includes("공지")));
-});
-
-test("buildCourses lists course IDs, LMS URLs, totals and access state", () => {
-  const out = buildCourses([sampleCourse()], META);
-  assert.equal(out.courses.length, 1);
-  assert.equal(out.courses[0]!.url, "https://khcanvas.khu.ac.kr/courses/777");
-  assert.deepEqual(out.courses[0]!.total, { currentScore: 91.5, currentGrade: "A" });
-  assert.deepEqual(out.access, { schoolSignIn: true, canvasToken: true });
 });
 
 test("buildLearningStatus returns pendingItems across courses and full items with progress for one course", () => {

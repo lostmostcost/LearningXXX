@@ -93,7 +93,11 @@ test("files the app has not saved go to the week folder, tagged; an unviewed PDF
   const keysDone = await appKeys("4242", "122", "777", "def456");
   const { materials, added, reports, downloads, changes, store } = setup({ tagged: [keysDone.yk] });
   assert.equal(await materials.pending(), true);
-  assert.deepEqual(await materials.runSome(5), { tried: 2, more: false });
+  const run = await materials.runSome(5);
+  assert.equal(run.tried, 2);
+  assert.equal(run.more, false);
+  assert.equal(run.remaining, 0);
+  assert.deepEqual(run.results.map((r) => [r.contentId, r.saved, r.viewed]), [["abc123", true, true], ["ppt001", true, false]]);
   assert.deepEqual(downloads, ["abc123", "ppt001"], "the file already in Drive and already viewed is left alone; videos never");
   const keys = await appKeys("4242", "122", "777", "abc123");
   const pdfBytes = new TextEncoder().encode("%PDF abc123");
@@ -107,15 +111,26 @@ test("files the app has not saved go to the week folder, tagged; an unviewed PDF
   assert.deepEqual(changes.map((c) => [c.kind, c.ref]), [["material_viewed", "commons:abc123"]]);
   assert.deepEqual(materials.summary(), { listed: 3, saved: 2, viewed: 1, failed: 0, lastCheck: { at: "2026-12-11T03:00:00.000Z", inDrive: 1 } });
   assert.equal(await materials.pending(), false);
-  assert.deepEqual(await materials.runSome(), { tried: 0, more: false });
+  const idle = await materials.runSome();
+  assert.equal(idle.tried, 0);
+  assert.equal(idle.more, false);
+  assert.deepEqual(idle.results, []);
   assert.ok(store.getValue("lmsProfile"));
 });
 
-test("a few files per run; the rest wait for the next", async () => {
+test("a few files per run; the rest wait for the next, and courseId filter works", async () => {
   const { materials, sessions } = setup();
-  assert.deepEqual(await materials.runSome(2), { tried: 2, more: true });
-  assert.deepEqual(await materials.runSome(2), { tried: 1, more: false });
+  const first = await materials.runSome({ courseId: "777", max: 2 });
+  assert.equal(first.tried, 2);
+  assert.equal(first.more, true);
+  assert.equal(first.remaining, 1);
+  assert.equal(first.results.length, 2);
+  const second = await materials.runSome({ courseId: "777", max: 2 });
+  assert.equal(second.tried, 1);
+  assert.equal(second.more, false);
+  assert.equal(second.remaining, 0);
   assert.equal(sessions(), 2);
+  await assert.rejects(() => materials.runSome({ courseId: "999" }), /수강 과목/);
 });
 
 test("without Drive only the report is sent, after opening the file", async () => {

@@ -285,9 +285,6 @@ input,select {background:var(--bg);border:1px solid var(--line);border-radius:8p
 .import-details>summary{cursor:pointer;font-size:12px;}
 .import-panel{display:flex;flex-direction:column;gap:6px;margin-top:8px;font-size:12px;}
 .import-head{display:flex;justify-content:space-between;align-items:center;gap:8px;}
-.server-rule-list{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:4px;}
-.server-rule-list li{display:flex;justify-content:space-between;align-items:center;gap:8px;}
-.server-rule-upcoming{margin:4px 0;padding-left:18px;}
 .import-sources{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;}
 .import-items{list-style:none;margin:6px 0;padding:0;display:flex;flex-direction:column;gap:6px;}
 .import-items label{display:flex;gap:8px;align-items:flex-start;}

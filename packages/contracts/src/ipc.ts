@@ -121,19 +121,7 @@ export const DriveSyncStatus = z.object({
   ignored: z.number().int().nonnegative(),
   storage: z.object({ usage: z.number().nonnegative(), limit: z.number().nonnegative().optional() }).optional(),
   /** The owner's LMS server (services/lms-mcp) as its 서버/서버 상태.json in Drive says; absent without one. */
-  server: z.object({
-    checkedAt: z.string().optional(), lastGoodRun: z.string().optional(), outcome: z.string().max(40).optional(), message: z.string().max(500).optional(), loginBlocked: z.boolean(),
-    /** The server's automatic submission rules, from 서버/자동 제출 규칙.json (owner-only experiment). */
-    rules: z.object({
-      paused: z.boolean(),
-      dailyLimit: z.number().int().nonnegative(),
-      usedToday: z.number().int().nonnegative(),
-      items: z.array(z.object({ id: z.string().max(64), course: z.string().max(200), titleContains: z.string().max(100).optional(), kind: z.enum(["any", "text", "file"]), hoursBefore: z.number().int() })).max(50),
-      upcoming: z.array(z.object({ course: z.string().max(200), assignment: z.string().max(300), dueAt: z.string(), sendFrom: z.string(), hasDraft: z.boolean() })).max(100),
-      /** Requests from this app the server has not applied yet. */
-      pending: z.number().int().nonnegative(),
-    }).optional(),
-  }).optional(),
+  server: z.object({ checkedAt: z.string().optional(), lastGoodRun: z.string().optional(), outcome: z.string().max(40).optional(), message: z.string().max(500).optional(), loginBlocked: z.boolean() }).optional(),
   /** Recordings that came through Drive's 받은 녹음 folder and wait to be imported. */
   inbox: z.number().int().nonnegative().optional(),
 });
@@ -206,8 +194,6 @@ export const IpcChannels = {
   "drive.syncNow": { request: z.object({}), response: DriveSyncStatus },
   "drive.configure": { request: z.object({ paused: z.boolean().optional(), uploadRecordings: z.boolean().optional(), uploadVideos: z.boolean().optional() }), response: DriveSyncStatus },
   "drive.restore": { request: z.object({ key: z.string().min(1).max(200) }), response: DriveSyncStatus },
-  /** Asks the owner's LMS server to pause, resume or drop an automatic submission rule (applied at its next check). */
-  "drive.serverRule": { request: z.object({ action: z.enum(["pause", "resume", "remove"]), ruleId: z.string().min(1).max(64).optional() }), response: DriveSyncStatus },
   "drive.openFolder": { request: z.object({}), response: z.object({}) },
   "app.preferences": { request: z.object({}), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
   /**

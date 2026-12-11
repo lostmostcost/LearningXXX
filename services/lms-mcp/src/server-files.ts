@@ -60,8 +60,8 @@ export function summaryMarkdown(overview: Overview, state: ServerState): string 
   const out: string[] = [
     "# LMS 현황",
     "",
-    `YOLO UNIV LMS 감시 서버가 ${seoulTime(state.lastGoodRun ?? overview.asOf)}에 확인한 내용입니다. 마감은 ${overview.upcomingDays}일 안의 미완료만 적습니다.`,
-    "이 파일은 서버가 30분마다 다시 씁니다. 고쳐도 다음 확인 때 덮어씁니다.",
+    `YOLO UNIV LMS MCP 서버가 ${seoulTime(state.lastGoodRun ?? overview.asOf)}에 수집한 내용입니다. 마감은 ${overview.upcomingDays}일 안의 미완료만 적습니다.`,
+    "이 파일은 서버가 LMS를 수집할 때마다 다시 씁니다. 고쳐도 다음 수집 때 덮어씁니다.",
     "",
   ];
   if (state.loginBlocked) out.push("> 학교가 저장된 학번·비밀번호를 거절해 확인을 멈췄습니다. 서버 비밀값을 고쳐야 다시 시작합니다.", "");

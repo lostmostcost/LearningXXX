@@ -1060,7 +1060,6 @@ app.whenReady().then(async () => {
     "drive.syncNow": async () => { void driveSync!.trigger(); return driveSync!.status(); },
     "drive.configure": async (change) => driveSync!.configure(change),
     "drive.restore": ({ key }) => driveSync!.restore(key),
-    "drive.serverRule": async ({ action, ruleId }) => driveSync!.serverRule(action, ruleId),
     "drive.openFolder": async () => {
       const url = driveSync!.folderUrl();
       if (!url) throw Object.assign(new Error("no folder"), { appError: { code: "NOT_FOUND", message: "아직 드라이브에 올린 폴더가 없습니다. 동기화가 한 번 끝난 뒤 열 수 있습니다.", retryable: false } });

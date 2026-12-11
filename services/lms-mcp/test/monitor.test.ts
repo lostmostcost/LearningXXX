@@ -107,7 +107,7 @@ test("runs never overlap", async () => {
   assert.equal(school.calls.filter((c) => c.startsWith("POST")).length, 1);
 });
 
-test("unified queries: briefing, courses, learningStatus with live progress, announcements and fresh refresh", async () => {
+test("unified queries: briefing, learningStatus with live progress, announcements and collect_now refresh", async () => {
   const seenProgress: string[] = [];
   const { monitor, store, state, setPassword, tick } = setup({
     attendanceItem: async (cid, id) => {
@@ -120,14 +120,12 @@ test("unified queries: briefing, courses, learningStatus with live progress, ann
   ];
   await monitor.run("1");
 
-  const courses = await monitor.courses();
-  assert.equal(courses.courses.length, 1);
-  assert.equal(courses.courses[0]!.url, "https://khcanvas.khu.ac.kr/courses/777");
-
-  const briefing = await monitor.briefing({ from: "2026-12-11", to: "2026-12-17" });
+  const briefing = monitor.briefing({ from: "2026-12-11", to: "2026-12-17" });
   assert.equal(briefing.status, "available");
   if (briefing.status === "available") {
+    assert.equal(briefing.courses[0]!.url, "https://khcanvas.khu.ac.kr/courses/777");
     assert.deepEqual(briefing.upcoming.map((u) => u.title), ["14주차 강의", "과제 1"]);
+    assert.deepEqual(briefing.lecturesToWatch.map((l) => l.title), ["14주차 강의"]);
   }
 
   const status = await monitor.learningStatus({ courseId: "777", includeProgress: true });
@@ -137,11 +135,12 @@ test("unified queries: briefing, courses, learningStatus with live progress, ann
   const video = firstCourse.items.find((i) => i.kind === "video") as { progressSec?: number };
   assert.equal(video.progressSec, 1234);
 
-  // New announcement added on LMS: cached call misses it, fresh=true picks it up
+  // New announcement added on LMS: cached call misses it, explicit run() picks it up
   state.announcements.unshift({ id: 2, title: "긴급 공지", message: "<p>방금 올라옴</p>", posted_at: "2026-12-11T02:00:00Z", read_state: "unread" });
-  const cachedNotices = await monitor.announcements({ unreadOnly: true });
+  const cachedNotices = monitor.announcements({ unreadOnly: true });
   assert.equal("announcements" in cachedNotices && cachedNotices.count, 1);
-  const freshNotices = await monitor.announcements({ unreadOnly: true, fresh: true });
+  await monitor.run("요청");
+  const freshNotices = monitor.announcements({ unreadOnly: true });
   assert.equal("announcements" in freshNotices && freshNotices.count, 2);
   if ("announcements" in freshNotices) {
     assert.equal(freshNotices.announcements[0]!.title, "긴급 공지");
@@ -153,18 +152,18 @@ test("unified queries: briefing, courses, learningStatus with live progress, ann
   store.saveCourses(legacyCourses);
   const legacyStatus = await monitor.learningStatus({ courseId: "777", includeProgress: true });
   assert.equal(legacyStatus.courses[0]!.errors[0]!.part, "영상 시청 시간");
-  assert.match(legacyStatus.courses[0]!.errors[0]!.message, /fresh=true/);
+  assert.match(legacyStatus.courses[0]!.errors[0]!.message, /lms_collect_now/);
 
-  // Blocked login fails fresh=true cleanly and surfaces progress error on includeProgress without dropping items
+  // Blocked login surfaces progress error on includeProgress without dropping items
   await monitor.run("restore");
   setPassword("wrong");
   tick(3 * 3600_000);
   await monitor.run("block");
-  await assert.rejects(() => monitor.briefing({ fresh: true }), QueryError);
   const blockedStatus = await monitor.learningStatus({ courseId: "777", includeProgress: true });
   const blockedCourse = blockedStatus.courses[0]!;
   assert.ok("items" in blockedCourse && blockedCourse.items.length > 0);
   assert.equal(blockedCourse.errors[0]!.part, "영상 시청 시간");
+  assert.throws(() => monitor.briefing({ from: "2026-02-31" }), QueryError);
 });
 
 test("withSession clears stale cookies and retries once on AuthExpiredError; CanvasTokenError keeps school cookies", async () => {

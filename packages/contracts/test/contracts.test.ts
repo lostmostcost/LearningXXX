@@ -182,7 +182,7 @@ describe("producer → consumer round trip", () => {
       "media.translation": { courseId: sid, assetId: sid, transcriptId: sid, language: "en" },
       "media.translate": { courseId: sid, assetId: sid, transcriptId: sid, language: "en" },
       "drive.status": {}, "drive.connect": {}, "drive.cancelConnect": {}, "drive.disconnect": {}, "drive.syncNow": {},
-      "drive.configure": { paused: true, uploadRecordings: false }, "drive.restore": { key: "asset:1" }, "drive.openFolder": {},
+      "drive.configure": { paused: true, uploadRecordings: false }, "drive.restore": { key: "asset:1" }, "drive.serverRule": { action: "remove", ruleId: "rule-1" }, "drive.openFolder": {},
       "app.preferences": {},
       "app.openSettings": { pane: "screen" },
       "app.claudeStatus": { refresh: true },

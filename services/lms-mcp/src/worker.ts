@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { OAuthProvider, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { DraftError, draftFiles, Drafts } from "./drafts.ts";
 import { DriveSync } from "./drive.ts";
-import { Rules, rulesFile } from "./rules.ts";
+import { Rules, rulesFile, SIGNAL_FILE } from "./rules.ts";
 import { handleDriveAuth } from "./drive-auth.ts";
 import { handleMcp, ToolError, type ToolApi } from "./mcp.ts";
 import { Monitor, type RunResult } from "./monitor.ts";
@@ -55,6 +55,8 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   #store: SqlStore | undefined;
   #drafts: Drafts | undefined;
   #rulesStore: Rules | undefined;
+  /** Within one alarm chain the app's signals are read once. */
+  #signalsRead = false;
 
   #ru(): Rules {
     this.#rulesStore ??= new Rules({ store: this.#sql(), drafts: this.#dr(), courses: () => this.#sql().courses(), record: (change) => this.#m().record(change) });
@@ -63,15 +65,17 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
 
   async rules() {
     const r = this.#ru();
-    return { rules: r.list(), dailyLimit: 1, usedToday: r.usedToday(), upcoming: r.plan().map((p) => ({ ruleId: p.rule.id, course: p.rule.course, assignment: p.assignment, dueAt: p.dueAt, sendFrom: p.sendFrom, draftId: p.draft?.id ?? null })) };
+    return { paused: r.paused(), rules: r.list(), dailyLimit: 1, usedToday: r.usedToday(), upcoming: r.plan().map((p) => ({ ruleId: p.rule.id, course: p.rule.course, assignment: p.assignment, dueAt: p.dueAt, sendFrom: p.sendFrom, draftId: p.draft?.id ?? null })) };
   }
 
   async setRules(input: Parameters<ToolApi["setRules"]>[0]): Promise<Refusable> {
     const out = await this.#refusable(() => {
-      if (!input.add === !input.remove) throw new DraftError("add와 remove 중 하나만 주세요.");
+      const given = [input.add, input.remove, input.paused].filter((x) => x !== undefined).length;
+      if (given !== 1) throw new DraftError("add, remove, paused 중 하나만 주세요.");
+      if (input.paused !== undefined) { this.#ru().setPaused(input.paused); return { paused: input.paused }; }
       return input.add ? { added: this.#ru().add(input.add) } : { removed: this.#ru().remove(input.remove!) };
     });
-    console.log(JSON.stringify({ rules: "result" in out ? (input.add ? "추가" : "삭제") : "거절" }));
+    console.log(JSON.stringify({ rules: "result" in out ? (input.add ? "추가" : input.remove ? "삭제" : input.paused ? "멈춤" : "다시 켬") : "거절" }));
     await this.#pushSoon();
     return out;
   }
@@ -154,12 +158,19 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
    * the request limit), then, in the next alarm, the Drive write.
    */
   async alarm(): Promise<void> {
+    // The app's requests (pause, resume, remove a rule) come first, so a paused rule never fires.
+    if (this.#d().status().connected && !this.#signalsRead) {
+      this.#signalsRead = true;
+      const applied = this.#ru().applySignals(await this.#d().read(SIGNAL_FILE));
+      if (applied.length) console.log(JSON.stringify({ signals: applied }));
+    }
     const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
     if (ruled) {
       console.log(JSON.stringify({ rule: ruled }));
       await this.ctx.storage.setAlarm(Date.now() + 1000);
       return;
     }
+    this.#signalsRead = false;
     console.log(JSON.stringify({ drive: await this.#pushDrive() }));
   }
 

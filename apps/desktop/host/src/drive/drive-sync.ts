@@ -96,6 +96,18 @@ export class DriveSync {
     return account ? this.#server(account)?.inbox() ?? [] : [];
   }
 
+  /** Queues a request to the owner's LMS server about its submission rules; written to Drive on the next sync. */
+  serverRule(action: "pause" | "resume" | "remove", ruleId?: string): DriveSyncStatus {
+    const account = this.#o.accountKey();
+    const bridge = this.#secret() && account ? this.#server(account) : undefined;
+    if (!bridge?.status()?.rules) throw appError("NOT_FOUND", "LMS 감시 서버의 자동 제출 규칙을 아직 읽지 못했습니다.");
+    if (action === "remove" && !bridge.status()!.rules!.items.some((r) => r.id === ruleId)) throw appError("NOT_FOUND", "그 규칙을 찾지 못했습니다. 이미 지워졌을 수 있습니다.");
+    bridge.request(action, ruleId);
+    this.#emit();
+    void this.trigger();
+    return this.status();
+  }
+
   /** One of them was imported: it leaves the waiting list, and its Drive file moves to 가져옴/. */
   inboxImported(driveId: string): void {
     const account = this.#o.accountKey();

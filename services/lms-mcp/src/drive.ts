@@ -164,6 +164,24 @@ export class DriveSync {
     }
   }
 
+  /**
+   * A small text file the app left in 서버/ (e.g. 앱 신호.json), or undefined
+   * when there is none, Drive is not connected, or it cannot be read. Never throws.
+   */
+  async read(name: string, maxBytes = 256 * 1024): Promise<string | undefined> {
+    const link = this.#store.getValue<DriveLink>(LINK_KEY);
+    if (!link?.serverId || link.expired) return undefined;
+    try {
+      const q = `name = ${quote(name)} and ${quote(link.serverId)} in parents and trashed = false`;
+      const found = await (await this.#call(link, `${API}/files?${new URLSearchParams({ q, fields: "files(id,size)", pageSize: "1", spaces: "drive", orderBy: "modifiedTime desc" })}`)).json() as { files?: { id: string; size?: string }[] };
+      const file = found.files?.[0];
+      if (!file || Number(file.size ?? 0) > maxBytes) return undefined;
+      return await (await this.#call(link, `${API}/files/${encodeURIComponent(file.id)}?alt=media`)).text();
+    } catch {
+      return undefined;
+    }
+  }
+
   async #access(link: DriveLink, force = false): Promise<string> {
     const cached = this.#store.getValue<{ token: string; expiresAt: number }>(ACCESS_KEY);
     if (!force && cached && cached.expiresAt - 60_000 > this.#now().getTime()) return cached.token;

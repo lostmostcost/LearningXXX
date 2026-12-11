@@ -91,3 +91,28 @@ test("a failed rule submission waits for the owner and counts against the day", 
   assert.equal(drafts.list().find((x) => x.id === d.id)?.submitted, undefined);
   assert.equal(sent.filter((s) => s.url.endsWith("/submissions")).length, 1);
 });
+
+test("paused rules send nothing; the app's requests apply once each, in order", async () => {
+  const { rules, drafts, sent, at } = await withRules();
+  const a = rules.add({ courseId: "777", hoursBefore: 6 });
+  const b = rules.add({ courseId: "777", titleContains: "실습", hoursBefore: 3 });
+  drafts.save({ courseId: "777", assignmentId: "10", text: "초안" });
+  at("2026-12-15T10:00:00Z");
+  const signal = (requests: unknown[]) => JSON.stringify({ format: 1, requests });
+  assert.deepEqual(rules.applySignals(signal([
+    { id: "r2", at: "2026-12-15T09:02:00Z", action: "resume" },
+    { id: "r1", at: "2026-12-15T09:01:00Z", action: "pause" },
+    { id: "r3", at: "2026-12-15T09:03:00Z", action: "pause" },
+    { id: "r4", at: "2026-12-15T09:04:00Z", action: "remove", ruleId: b.id },
+    { id: "r5", at: "2026-12-15T09:05:00Z", action: "remove", ruleId: "unknown" },
+    { at: "x", action: "resume" },
+  ])), ["앱 요청: 자동 제출 멈춤", "앱 요청: 자동 제출 다시 켬", "앱 요청: 자동 제출 멈춤", "앱 요청: 규칙 삭제"]);
+  assert.equal(rules.paused(), true);
+  assert.deepEqual(rules.list().map((r) => r.id), [a.id]);
+  assert.equal(await rules.runOnce(), undefined);
+  assert.deepEqual(sent, []);
+  assert.match(rulesFile(rules).text, /"paused": true/);
+  assert.deepEqual(rules.applySignals(signal([{ id: "r3", at: "2026-12-15T09:03:00Z", action: "pause" }, { id: "r6", at: "2026-12-15T09:06:00Z", action: "resume" }])), ["앱 요청: 자동 제출 다시 켬"], "an applied request is not applied again");
+  assert.deepEqual(rules.applySignals("not json"), []);
+  assert.match((await rules.runOnce())!, /규칙 제출/);
+});

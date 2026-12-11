@@ -19,6 +19,8 @@ import { seoulTime } from "./server-files.ts";
  */
 
 export const RULES_FILE = "자동 제출 규칙.json";
+/** What the Mac app asks of the rules (pause, resume, remove), in 서버/. */
+export const SIGNAL_FILE = "앱 신호.json";
 export const DAILY_LIMIT = 1;
 const MAX_RULES = 20;
 
@@ -85,6 +87,47 @@ export class Rules {
     return rule;
   }
 
+  /** Ids of the app's requests already applied (the app shows the rest as pending). */
+  appliedRequests(): string[] {
+    return (this.#o.store.getValue<string[]>("signalsApplied") ?? []).slice(-50);
+  }
+
+  paused(): boolean {
+    return this.#o.store.getValue<boolean>("rulesPaused") === true;
+  }
+
+  setPaused(paused: boolean): void {
+    this.#o.store.setValue("rulesPaused", paused);
+  }
+
+  /**
+   * Applies the app's requests from 앱 신호.json once each (by request id), in
+   * the order they were made. Returns Korean lines for what changed.
+   */
+  applySignals(text: string | undefined): string[] {
+    if (!text) return [];
+    let requests: unknown;
+    try { requests = (JSON.parse(text) as { requests?: unknown }).requests; } catch { return []; }
+    if (!Array.isArray(requests)) return [];
+    const applied = new Set(this.#o.store.getValue<string[]>("signalsApplied") ?? []);
+    const done: string[] = [];
+    const valid = requests
+      .filter((x): x is { id: string; at: string; action: string; ruleId?: string } => !!x && typeof x === "object" && typeof (x as { id?: unknown }).id === "string" && typeof (x as { at?: unknown }).at === "string" && typeof (x as { action?: unknown }).action === "string")
+      .sort((a, b) => a.at.localeCompare(b.at));
+    for (const r of valid) {
+      if (applied.has(r.id)) continue;
+      applied.add(r.id);
+      if (r.action === "pause") { this.setPaused(true); done.push("앱 요청: 자동 제출 멈춤"); }
+      else if (r.action === "resume") { this.setPaused(false); done.push("앱 요청: 자동 제출 다시 켬"); }
+      else if (r.action === "remove" && typeof r.ruleId === "string" && this.list().some((x) => x.id === r.ruleId)) {
+        this.remove(r.ruleId);
+        done.push("앱 요청: 규칙 삭제");
+      }
+    }
+    this.#o.store.setValue("signalsApplied", [...applied].slice(-200));
+    return done;
+  }
+
   usedToday(): number {
     const today = seoulDay(this.#now().toISOString());
     return this.#o.drafts.log().filter((e) => e.how === "규칙 제출" && e.outcome !== "건너뜀" && seoulDay(e.at) === today).length;
@@ -120,7 +163,7 @@ export class Rules {
 
   /** The one submission a rule should make now, if any. */
   due(): ReturnType<Rules["plan"]>[number] | undefined {
-    if (this.usedToday() >= DAILY_LIMIT) return undefined;
+    if (this.paused() || this.usedToday() >= DAILY_LIMIT) return undefined;
     const now = this.#now().getTime();
     return this.plan().find((p) => p.draft && Date.parse(p.sendFrom) <= now);
   }
@@ -154,9 +197,12 @@ export function rulesFile(rules: Rules): DriveFile {
   const plan = rules.plan();
   const body = {
     format: 1,
-    note: "서버의 자동 제출 규칙입니다. 이 파일을 고쳐도 규칙은 바뀌지 않습니다. Claude에게 rules_set으로 바꿔 달라고 하세요.",
+    note: "서버의 자동 제출 규칙입니다. 이 파일을 고쳐도 규칙은 바뀌지 않습니다. 추가는 Claude에게 rules_set으로, 멈추기·삭제는 Mac 앱 설정 → 구글 드라이브에서 합니다.",
+    paused: rules.paused(),
     dailyLimit: DAILY_LIMIT,
+    usedToday: rules.usedToday(),
     rules: rules.list(),
+    appliedRequests: rules.appliedRequests(),
     upcoming: plan.map((p) => ({ course: p.rule.course, assignment: p.assignment, dueAt: p.dueAt, sendFrom: p.sendFrom, sendFromSeoul: seoulTime(p.sendFrom), draft: p.draft ? p.draft.id : null })),
   };
   return { name: RULES_FILE, mimeType: "application/json", text: `${JSON.stringify(body, null, 1)}\n` };

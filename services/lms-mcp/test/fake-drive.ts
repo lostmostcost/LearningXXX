@@ -46,6 +46,10 @@ export class FakeDrive {
       const meta = JSON.parse(String(init!.body)) as { name: string; mimeType: string; parents: string[] };
       return Response.json({ id: this.add(meta).id });
     }
+    if (url.pathname.startsWith("/drive/v3/files/") && method === "GET" && url.searchParams.get("alt") === "media") {
+      const f = this.files.get(id);
+      return f ? new Response(f.text ?? "") : Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 });
+    }
     if (url.pathname.startsWith("/drive/v3/files/") && method === "GET") {
       const f = this.files.get(id);
       return f ? Response.json({ id: f.id, trashed: f.trashed, parents: f.parents }) : Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 });

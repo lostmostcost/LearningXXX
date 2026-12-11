@@ -15,10 +15,26 @@ export interface CanvasHttp {
   request: (url: string, init: { method: "GET" | "POST"; body?: URLSearchParams | FormData }) => Promise<Response>;
 }
 
+export interface SubmissionAttachment {
+  id: string;
+  displayName: string;
+  filename: string;
+  url: string;
+  contentType: string;
+  size: number | null;
+  updatedAt: string | null;
+}
+
 export interface AssignmentCheck {
   id: string; name: string; dueAt: string | null; lockAt: string | null; unlockAt: string | null;
   types: string[]; extensions: string[]; lockedForUser: boolean; allowedAttempts: number | null;
-  submission: { state: string; attempt: number | null; submittedAt: string | null; files: string[] };
+  submission: {
+    state: string; attempt: number | null; submittedAt: string | null; files: string[];
+    submissionType?: string | null;
+    body?: string | null;
+    url?: string | null;
+    attachments?: SubmissionAttachment[];
+  };
 }
 
 /** Each step's HTTP status, for diagnostics; never bodies, names of files or ids of people. */
@@ -63,6 +79,26 @@ export async function readAssignment(http: CanvasHttp, courseId: string, assignm
   const a = await json(response, "과제 확인");
   if (String(a.id ?? "") !== assignmentId) fail("SOURCE_CHANGED", "LMS가 다른 과제를 돌려주었습니다.");
   const s = obj(a.submission);
+  const rawAttachments = Array.isArray(s.attachments) ? s.attachments : [];
+  const attachments: SubmissionAttachment[] = [];
+  for (const raw of rawAttachments) {
+    const f = obj(raw);
+    const id = f.id !== undefined && f.id !== null ? String(f.id) : "";
+    const url = str(f.url);
+    const displayName = str(f.display_name) ?? str(f.filename) ?? "파일";
+    const filename = str(f.filename) ?? displayName;
+    if (id && url) {
+      attachments.push({
+        id,
+        displayName,
+        filename,
+        url,
+        contentType: str(f["content-type"]) ?? str(f.content_type) ?? "application/octet-stream",
+        size: typeof f.size === "number" && Number.isFinite(f.size) && f.size >= 0 ? f.size : null,
+        updatedAt: str(f.updated_at),
+      });
+    }
+  }
   return {
     id: String(a.id), name: str(a.name) ?? "과제", dueAt: str(a.due_at), lockAt: str(a.lock_at), unlockAt: str(a.unlock_at),
     types: (Array.isArray(a.submission_types) ? a.submission_types : []).map(String),
@@ -71,7 +107,11 @@ export async function readAssignment(http: CanvasHttp, courseId: string, assignm
     submission: {
       // A submission Canvas holds but which was never handed in has no attempt.
       state: str(s.workflow_state) ?? "unsubmitted", attempt: typeof s.attempt === "number" ? s.attempt : null, submittedAt: str(s.submitted_at),
-      files: (Array.isArray(s.attachments) ? s.attachments : []).map((f) => str(obj(f).display_name) ?? "파일"),
+      files: rawAttachments.map((f) => str(obj(f).display_name) ?? "파일"),
+      submissionType: str(s.submission_type),
+      body: str(s.body),
+      url: str(s.url),
+      attachments,
     },
   };
 }

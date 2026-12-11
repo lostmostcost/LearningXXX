@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { extname, join } from "node:path";
+import type { AssignmentFileRole } from "@learningxxx/contracts";
+import { ROLE_FOLDER_NAME, type StoredAssignmentFile } from "../assignment-directory.ts";
 import type { ExternalEntry } from "../external-materials.ts";
 import { DriveError, FOLDER, GOOGLE_DOC, type DriveClient, type RemoteFile } from "./drive-api.ts";
-import { ROOT_FOLDER, type Category, type CourseProjection, type LocalEntry } from "./projection.ts";
+import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type CourseProjection, type LocalEntry } from "./projection.ts";
 
 /**
  * Two-way Google Drive sync for one LMS account.
@@ -44,6 +46,7 @@ export interface Removed {
   at: string;
   reason: "drive-deleted" | "replaced";
   entry?: ExternalEntry | undefined;
+  assignmentEntry?: StoredAssignmentFile | undefined;
   memo?: { weekId?: string | undefined; text: string } | undefined;
 }
 
@@ -81,6 +84,13 @@ export interface Inbound {
   reinstateExternal(courseId: string, entry: ExternalEntry): Promise<void>;
   /** A file of this name can become the student's own file. */
   supported(name: string): boolean;
+  /** Optional per-course assignment directory hooks for two-way sync under `과제/<과제명>/{참고·자료, AI 초안, 제출물}/`. */
+  supportedAssignment?(name: string): boolean;
+  importAssignmentFile?(input: { courseId: string; folderTitle: string; role: AssignmentFileRole; path: string; name: string; title?: string | undefined; origin?: "drive_import" | "drive_edit" | undefined }): Promise<StoredAssignmentFile>;
+  replaceAssignmentFile?(courseId: string, fileId: string, path: string, meta?: { htmlDraft?: boolean | undefined; assignmentId?: string | undefined }): Promise<StoredAssignmentFile>;
+  copyProtectedAssignmentEdit?(courseId: string, fileId: string, path: string, title: string): Promise<StoredAssignmentFile>;
+  removeAssignmentFile?(courseId: string, fileId: string): Promise<StoredAssignmentFile | undefined>;
+  reinstateAssignmentFile?(courseId: string, entry: StoredAssignmentFile): Promise<void>;
 }
 
 export interface LocalView {
@@ -298,8 +308,25 @@ export class SyncEngine {
       const native = f.mimeType === GOOGLE_DOC;
       const name = native ? `${f.name}.md` : f.name;
       if (f.mimeType.startsWith("application/vnd.google-apps.") && !native) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'${josa(f.name, "은", "는")} 구글 문서가 아닌 구글 파일이라 가져오지 않았습니다.`); await save(); continue; }
+      const subDir = segments[course.folder.length] ?? "";
+      const isAssignmentPath = (subDir === ASSIGNMENTS_FOLDER || subDir === OUTPUTS_FOLDER) && !!this.#inbound.importAssignmentFile;
+      if (isAssignmentPath) {
+        const canAccept = (this.#inbound.supportedAssignment ?? this.#inbound.supported)(name);
+        if (!canAccept || (f.size ?? 0) > MAX_IMPORT) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'${josa(f.name, "은", "는")} 과제 디렉토리가 받는 형식(300MB까지)이 아니라 드라이브에만 둡니다.`); await save(); continue; }
+        const folderTitle = segments[course.folder.length + 1] || "기타 과제";
+        const roleSeg = segments[course.folder.length + 2];
+        const role: AssignmentFileRole = roleSeg === ROLE_FOLDER_NAME.draft ? "draft" : roleSeg === ROLE_FOLDER_NAME.submission ? "submission" : "reference";
+        const imported = await this.#download(f, async (file) => this.#inbound.importAssignmentFile!({ courseId: course.courseId, folderTitle, role, path: file, name, origin: "drive_import" }));
+        const key = `assignment:${imported.id}`;
+        state.files[key] = { id: f.id, courseId: course.courseId, category: "assignment", parent: f.parents[0]!, name: f.name, fp: imported.sha256, md5: f.md5, modified: f.modifiedTime, ...(native ? { native: true } : {}) };
+        const tagged = await this.#drive.update(f.id, { appProperties: this.#tags(state, key, imported.sha256) }).catch(() => undefined);
+        if (tagged) state.files[key]!.modified = tagged.modifiedTime;
+        this.#notice(`드라이브에 새로 넣은 '${f.name}'${josa(f.name, "을", "를")} ${course.folder.at(-1)} › ${folderTitle} (${ROLE_FOLDER_NAME[role]})로 가져왔습니다.`);
+        await step(f.name);
+        continue;
+      }
       if (!this.#inbound.supported(name) || (f.size ?? 0) > MAX_IMPORT) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'${josa(f.name, "은", "는")} 앱이 받는 형식(PDF·문서·표·한글·이미지·텍스트, 300MB까지)이 아니라 드라이브에만 둡니다.`); await save(); continue; }
-      const weekId = course.weeks.get(segments[course.folder.length] ?? "");
+      const weekId = course.weeks.get(subDir);
       const own = await this.#download(f, async (file) => this.#inbound.importExternal({ courseId: course.courseId, weekId, path: file, name }));
       const key = `external:${own.resourceId}`;
       state.files[key] = { id: f.id, courseId: course.courseId, category: "external", parent: f.parents[0]!, name: f.name, fp: own.sha256, md5: f.md5, modified: f.modifiedTime, ...(native ? { native: true } : {}) };
@@ -320,6 +347,7 @@ export class SyncEngine {
     if (i < 0) return false;
     const r = state.removed[i]!;
     if (r.entry) await this.#inbound.reinstateExternal(r.courseId, r.entry);
+    if (r.assignmentEntry && this.#inbound.reinstateAssignmentFile) await this.#inbound.reinstateAssignmentFile(r.courseId, r.assignmentEntry);
     if (r.memo) await this.#inbound.saveMemo(r.courseId, r.memo.weekId, r.memo.text);
     state.removed.splice(i, 1);
     state.tombstones = state.tombstones.filter((k) => k !== key);
@@ -391,6 +419,49 @@ export class SyncEngine {
       Object.assign(s, { fp: own.sha256 }); accept();
       return;
     }
+    if (entry.edit.type === "assignment_ref" && this.#inbound.replaceAssignmentFile) {
+      if ((remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'${josa(entry.name, "이", "가")} 300MB를 넘어 앱에 반영하지 않았습니다.`); return; }
+      const fileId = entry.edit.fileId;
+      const updated = await this.#download(remote, (path) => this.#inbound.replaceAssignmentFile!(entry.courseId, fileId, path));
+      Object.assign(s, { fp: updated.sha256 }); accept();
+      return;
+    }
+    if (entry.edit.type === "assignment_draft") {
+      const canAccept = (this.#inbound.supportedAssignment ?? this.#inbound.supported)(entry.name);
+      if (!canAccept || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'${josa(entry.name, "은", "는")} 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
+      if (entry.edit.fileId && this.#inbound.replaceAssignmentFile) {
+        const edit = entry.edit;
+        const updated = await this.#download(remote, (path) => this.#inbound.replaceAssignmentFile!(entry.courseId, edit.fileId!, path, { htmlDraft: edit.htmlDraft, assignmentId: edit.assignmentId }));
+        Object.assign(s, { fp: updated.sha256 }); accept();
+        this.#notice(`드라이브에서 고친 초안 '${entry.name}'${josa(entry.name, "을", "를")} 앱 초안에 반영했습니다.`);
+        return;
+      }
+      if (this.#inbound.importAssignmentFile) {
+        const edit = entry.edit;
+        const imported = await this.#download(remote, (path) => this.#inbound.importAssignmentFile!({ courseId: entry.courseId, folderTitle: edit.folderTitle, role: "draft", path, name: entry.name, title: editedTitle(entry.name), origin: "drive_edit" }));
+        const next = `assignment:${imported.id}`;
+        delete state.files[key];
+        state.files[next] = { ...s, category: "assignment", fp: imported.sha256, md5: remote.md5, modified: remote.modifiedTime };
+        await this.#drive.update(s.id, { appProperties: this.#tags(state, next, imported.sha256) }).catch(() => undefined);
+        if (!state.tombstones.includes(key)) state.tombstones.push(key);
+        this.#remember(state, { key, title: entry.title, course: entry.folder[1] ?? "", courseId: entry.courseId, at: this.#now().toISOString(), reason: "replaced" });
+        this.#notice(`드라이브에서 고친 초안 '${entry.name}'${josa(entry.name, "을", "를")} 새 판본 '${imported.title}'로 가져왔습니다.`);
+        return;
+      }
+    }
+    if (entry.edit.type === "assignment_submission" && this.#inbound.copyProtectedAssignmentEdit) {
+      const canAccept = (this.#inbound.supportedAssignment ?? this.#inbound.supported)(entry.name);
+      if (!canAccept || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 제출물 '${entry.name}'${josa(entry.name, "은", "는")} 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
+      // Protect the LMS/app submission original: keep original untouched and bring the Drive edit into `참고·자료/`.
+      const edit = entry.edit;
+      const copy = await this.#download(remote, (path) => this.#inbound.copyProtectedAssignmentEdit!(entry.courseId, edit.fileId, path, editedTitle(entry.name)));
+      const next = `assignment:${copy.id}`;
+      delete state.files[key];
+      state.files[next] = { ...s, category: "assignment", fp: copy.sha256, md5: remote.md5, modified: remote.modifiedTime };
+      await this.#drive.update(s.id, { appProperties: this.#tags(state, next, copy.sha256) }).catch(() => undefined);
+      this.#notice(`드라이브에서 고친 제출물 '${entry.name}'${josa(entry.name, "은", "는")} 원본을 보호해 참고·자료에 '${copy.title}'(으)로 따로 가져왔습니다.`);
+      return;
+    }
     if (!this.#inbound.supported(entry.name) || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'${josa(entry.name, "은", "는")} 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
     // A read-only app file: the edited version becomes the student's own copy, in the same week.
     const own = await this.#download(remote, (path) => this.#inbound.importExternal({ courseId: entry.courseId, weekId: entry.weekId, path, name: entry.name, title: editedTitle(entry.name) }));
@@ -412,6 +483,14 @@ export class SyncEngine {
     } else if (edit?.type === "external") {
       const removed = await this.#inbound.removeExternal(s.courseId, edit.resourceId);
       this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted", ...(removed ? { entry: removed } : {}) });
+    } else if (edit?.type === "assignment_ref" && this.#inbound.removeAssignmentFile) {
+      const removed = await this.#inbound.removeAssignmentFile(s.courseId, edit.fileId);
+      this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted", ...(removed ? { assignmentEntry: removed } : {}) });
+    } else if (edit?.type === "assignment_submission") {
+      if (!state.tombstones.includes(key)) state.tombstones.push(key);
+      this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted" });
+      this.#notice(`드라이브에서 지운 제출물 '${title}'${josa(title, "은", "는")} 앱의 제출 원본을 보존하고 드라이브에 다시 올리지 않습니다. 설정 › 구글 드라이브에서 되살릴 수 있습니다.`);
+      return;
     } else {
       if (!state.tombstones.includes(key)) state.tombstones.push(key);
       this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted" });

@@ -50,6 +50,26 @@ export const AssignmentWorkspace = z.object({
   revision: Id.optional(), previewUrl: z.string().max(500).optional(),
   versions: z.array(z.object({ id: Id, createdAt: z.string(), pdf: z.boolean() })),
 });
+export const AssignmentFileRole = z.enum(["reference", "draft", "submission"]);
+export type AssignmentFileRole = z.infer<typeof AssignmentFileRole>;
+export const AssignmentFileOrigin = z.enum(["student", "ai_draft", "ai_slides", "lms_submission", "app_submission", "drive_import", "drive_edit"]);
+export type AssignmentFileOrigin = z.infer<typeof AssignmentFileOrigin>;
+export const AssignmentFolderView = z.object({
+  id: Id, courseId: Id, kind: z.enum(["lms", "custom"]), title: z.string().min(1).max(300),
+  dueAt: z.string().nullable().optional(),
+  fileCount: z.number().int().nonnegative(), referenceCount: z.number().int().nonnegative(), draftCount: z.number().int().nonnegative(), submissionCount: z.number().int().nonnegative(),
+  createdAt: UtcTimestamp, updatedAt: UtcTimestamp,
+});
+export type AssignmentFolderView = z.infer<typeof AssignmentFolderView>;
+export const AssignmentFileView = z.object({
+  id: Id, courseId: Id, folderId: Id, role: AssignmentFileRole,
+  name: z.string().min(1).max(300), title: z.string().min(1).max(300),
+  mediaType: z.string().min(1), bytes: z.number().int().positive(), sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  origin: AssignmentFileOrigin,
+  attempt: z.number().int().positive().optional(), submittedAt: z.string().optional(), archived: z.boolean().optional(),
+  createdAt: UtcTimestamp, updatedAt: UtcTimestamp,
+});
+export type AssignmentFileView = z.infer<typeof AssignmentFileView>;
 export const ConversationState = z.object({
   messages: z.array(z.object({ id: z.string(), role: z.enum(['user', 'assistant', 'system']), text: z.string(), tools: z.array(z.object({ id: z.string(), name: z.string(), input: z.string() })) })),
   busy: z.boolean(), connected: z.boolean(), error: z.string(), model: z.string(), effort: z.string(), mode: z.string(),
@@ -119,6 +139,17 @@ export const IpcChannels = {
   'assignment.cancel': { request: AssignmentScope, response: z.object({}) },
   'assignment.export': { request: AssignmentScope.extend({ revision: Id }), response: AssignmentWorkspace },
   'assignment.showPdf': { request: AssignmentScope.extend({ revision: Id, how: z.enum(['open', 'reveal']) }), response: z.object({}) },
+  /** Per-course assignment directory: LMS + custom folders and files separated by role (reference / draft / submission). */
+  'assignment.files': { request: z.object({ courseId: Id }), response: z.object({ folders: z.array(AssignmentFolderView), files: z.array(AssignmentFileView) }) },
+  'assignment.createFolder': { request: z.object({ courseId: Id, title: z.string().trim().min(1).max(200) }), response: z.object({ folder: AssignmentFolderView }) },
+  'assignment.renameFolder': { request: z.object({ courseId: Id, folderId: Id, title: z.string().trim().min(1).max(200) }), response: z.object({ folder: AssignmentFolderView }) },
+  'assignment.deleteFolder': { request: z.object({ courseId: Id, folderId: Id }), response: z.object({}) },
+  'assignment.chooseFiles': { request: z.object({ mode: z.enum(["files", "folder"]) }), response: z.object({ planId: Id.optional(), files: z.array(z.object({ id: Id, name: z.string(), relativePath: z.string(), bytes: z.number().int().nonnegative(), problem: z.string().optional() })) }) },
+  'assignment.importFiles': { request: z.object({ planId: Id, courseId: Id, items: z.array(z.object({ id: Id, folderId: Id, role: AssignmentFileRole, title: z.string().max(300).optional() })).min(1).max(200) }), response: z.object({ added: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), failed: z.array(z.object({ id: Id, message: z.string() })) }) },
+  'assignment.changeFile': { request: z.object({ courseId: Id, fileId: Id, folderId: Id.optional(), role: AssignmentFileRole.optional(), title: z.string().trim().min(1).max(300).optional(), remove: z.boolean().optional() }), response: z.object({}) },
+  'assignment.openFile': { request: z.object({ courseId: Id, fileId: Id, how: z.enum(["open", "reveal"]) }), response: z.object({}) },
+  'assignment.readFile': { request: z.object({ courseId: Id, fileId: Id }), response: z.object({ mediaType: z.string().min(1), bytes: z.instanceof(Uint8Array) }) },
+  'assignment.syncSubmissions': { request: z.object({ courseId: Id.optional() }), response: z.object({ checked: z.number().int().nonnegative(), downloaded: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), errors: z.array(z.string()) }) },
   'stt.status': { request: z.object({ refresh: z.boolean().optional() }), response: SttStatus },
   'stt.prepare': { request: z.object({}), response: SttStatus },
   'stt.cancel': { request: z.object({}), response: SttStatus },
@@ -346,6 +377,9 @@ export const IpcChannels = {
   "timetable.set": { request: z.object({ courseId: Id, meetings: z.array(CourseMeeting).max(20).nullable() }), response: TimetableCourses },
   /** WBS-058: picks a file for a collected LMS assignment and reads the assignment again; nothing is sent. */
   "submit.choose": { request: z.object({ courseId: Id, resourceId: Id }), response: z.object({ planId: Id.optional(), fileName: z.string().optional(), bytes: z.number().int().nonnegative().optional(), problem: z.string().optional(), warning: z.string().optional(),
+    assignment: z.object({ name: z.string(), dueAt: z.string().nullable(), lockAt: z.string().nullable(), extensions: z.array(z.string()), attempt: z.number().int().nullable(), allowedAttempts: z.number().int().nullable(), submittedAt: z.string().nullable(), files: z.array(z.string()) }).optional() }) },
+  /** Prepares a submission plan from a file already stored in the course's assignment directory; nothing is sent until confirmed. */
+  "submit.prepareVaultFile": { request: z.object({ courseId: Id, resourceId: Id, fileId: Id }), response: z.object({ planId: Id.optional(), fileName: z.string().optional(), bytes: z.number().int().nonnegative().optional(), problem: z.string().optional(), warning: z.string().optional(),
     assignment: z.object({ name: z.string(), dueAt: z.string().nullable(), lockAt: z.string().nullable(), extensions: z.array(z.string()), attempt: z.number().int().nullable(), allowedAttempts: z.number().int().nullable(), submittedAt: z.string().nullable(), files: z.array(z.string()) }).optional() }) },
   /** The student confirmed: submit the chosen file now. */
   "submit.confirm": { request: z.object({ planId: Id }), response: z.object({ attempt: z.number().int().nullable(), submittedAt: z.string().nullable(), files: z.array(z.string()) }) },

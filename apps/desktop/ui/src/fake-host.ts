@@ -133,9 +133,127 @@ export function installFakeHost(courseTitle: string): void {
     removed: driveStart === 'connected' ? [{ key: 'asset:synthetic', title: '1주차 실습 안내.pdf', course: '합성 과목', at: now(), reason: 'drive-deleted' as const }] : [] as { key: string; title: string; course: string; at: string; reason: 'drive-deleted' | 'replaced' }[],
   };
   const driveStatus = () => ok(structuredClone(fakeDrive));
+  const fixtureAssignmentItem = FIXTURE_MANIFEST.items.find((i) => i.resource.kind === "assignment");
+  const fixtureCustomFolderId = "11111111-1111-4111-8111-0000000000f1";
+  let fakeCustomFolders: Array<{ id: string; title: string; createdAt: string; updatedAt: string }> = [
+    { id: fixtureCustomFolderId, title: "팀 프로젝트 발표", createdAt: now(), updatedAt: now() },
+  ];
+  let fakeVaultFiles: Array<{
+    id: string; courseId: string; folderId: string; role: "reference" | "draft" | "submission";
+    name: string; title: string; mediaType: string; bytes: number; sha256: string;
+    origin: "student" | "ai_draft" | "ai_slides" | "lms_submission" | "app_submission" | "drive_import" | "drive_edit";
+    attempt?: number; submittedAt?: string; archived?: boolean; createdAt: string; updatedAt: string; text?: string;
+  }> = fixtureAssignmentItem ? [
+    {
+      id: "11111111-1111-4111-8111-0000000000e1", courseId: FIXTURE_MANIFEST.course.id, folderId: fixtureAssignmentItem.resource.id,
+      role: "reference", name: "진리표_자료조사.md", title: "진리표_자료조사.md", mediaType: "text/markdown",
+      bytes: 1280, sha256: "a".repeat(64), origin: "student", createdAt: now(), updatedAt: now(),
+      text: "# 진리표 자료조사\n\n- AND, OR, NOT 게이트 정리\n",
+    },
+    {
+      id: "11111111-1111-4111-8111-0000000000e2", courseId: FIXTURE_MANIFEST.course.id, folderId: fixtureAssignmentItem.resource.id,
+      role: "draft", name: "과제 초안.pdf", title: "과제 초안 (PDF)", mediaType: "application/pdf",
+      bytes: 184200, sha256: "b".repeat(64), origin: "ai_draft", createdAt: now(), updatedAt: now(),
+    },
+    {
+      id: "11111111-1111-4111-8111-0000000000e3", courseId: FIXTURE_MANIFEST.course.id, folderId: fixtureAssignmentItem.resource.id,
+      role: "submission", name: "2026_1주차_제출본.pdf", title: "2026_1주차_제출본.pdf", mediaType: "application/pdf",
+      bytes: 210400, sha256: "c".repeat(64), origin: "lms_submission", attempt: 1, submittedAt: "2026-11-08T09:12:00Z", archived: false, createdAt: now(), updatedAt: now(),
+    },
+    {
+      id: "11111111-1111-4111-8111-0000000000e4", courseId: FIXTURE_MANIFEST.course.id, folderId: fixtureCustomFolderId,
+      role: "reference", name: "발표대본_초안.md", title: "발표대본_초안.md", mediaType: "text/markdown",
+      bytes: 2048, sha256: "d".repeat(64), origin: "drive_import", createdAt: now(), updatedAt: now(),
+      text: "# 발표 대본 초안\n\n안녕하세요, 합성 팀 발표입니다.\n",
+    },
+  ] : [];
+  const vaultList = (courseId: string) => {
+    const lmsFolders = FIXTURE_MANIFEST.items.filter((i) => i.resource.kind === "assignment").map((i) => ({
+      id: i.resource.id, courseId, kind: "lms" as const, title: i.resource.title, dueAt: i.assignment?.dueAt ?? null,
+      createdAt: i.resource.updatedAt, updatedAt: i.resource.updatedAt,
+    }));
+    const allFolders = [
+      ...lmsFolders,
+      ...fakeCustomFolders.map((f) => ({ ...f, courseId, kind: "custom" as const, dueAt: null })),
+    ].map((folder) => {
+      const owned = fakeVaultFiles.filter((f) => f.courseId === courseId && f.folderId === folder.id);
+      return {
+        ...folder,
+        fileCount: owned.length,
+        referenceCount: owned.filter((f) => f.role === "reference").length,
+        draftCount: owned.filter((f) => f.role === "draft").length,
+        submissionCount: owned.filter((f) => f.role === "submission").length,
+      };
+    });
+    return {
+      folders: allFolders,
+      files: fakeVaultFiles.filter((f) => f.courseId === courseId).map(({ text: _t, ...rest }) => rest),
+    };
+  };
   const handlers: Partial<Record<IpcChannel, (p: Record<string, unknown>) => Promise<unknown>>> = {
     'assignment.open': assignmentState,
     'assignment.state': assignmentState,
+    'assignment.files': (p) => ok(vaultList(String(p.courseId))),
+    'assignment.createFolder': (p) => {
+      const title = String(p.title ?? '').trim();
+      const folder = { id: crypto.randomUUID(), title, createdAt: now(), updatedAt: now() };
+      fakeCustomFolders = [...fakeCustomFolders, folder];
+      return ok({ folder: { ...folder, courseId: String(p.courseId), kind: 'custom', dueAt: null, fileCount: 0, referenceCount: 0, draftCount: 0, submissionCount: 0 } });
+    },
+    'assignment.renameFolder': (p) => {
+      const folderId = String(p.folderId), title = String(p.title ?? '').trim();
+      fakeCustomFolders = fakeCustomFolders.map((f) => (f.id === folderId ? { ...f, title, updatedAt: now() } : f));
+      const found = vaultList(String(p.courseId)).folders.find((f) => f.id === folderId);
+      return found ? ok({ folder: found }) : fail('NOT_FOUND', '폴더를 찾을 수 없습니다.');
+    },
+    'assignment.deleteFolder': (p) => {
+      const folderId = String(p.folderId);
+      fakeCustomFolders = fakeCustomFolders.filter((f) => f.id !== folderId);
+      fakeVaultFiles = fakeVaultFiles.filter((f) => f.folderId !== folderId);
+      return ok({});
+    },
+    'assignment.chooseFiles': (p) => ok({
+      planId: '11111111-1111-4111-8111-0000000000f9',
+      files: p.mode === 'folder'
+        ? [
+          { id: '11111111-1111-4111-8111-0000000000fa', name: '과거_보고서.pdf', relativePath: 'KHU/과거_보고서.pdf', bytes: 42100 },
+          { id: '11111111-1111-4111-8111-0000000000fb', name: '실습코드.sql', relativePath: 'KHU/실습코드.sql', bytes: 1840 },
+        ]
+        : [{ id: '11111111-1111-4111-8111-0000000000fa', name: '참고_메모.md', relativePath: '참고_메모.md', bytes: 1024 }],
+    }),
+    'assignment.importFiles': (p) => {
+      const items = (p.items as Array<{ id: string; folderId: string; role: 'reference' | 'draft' | 'submission'; title?: string }>) ?? [];
+      for (const item of items) {
+        const name = item.title || '가져온_파일.md';
+        fakeVaultFiles = [...fakeVaultFiles, {
+          id: crypto.randomUUID(), courseId: String(p.courseId), folderId: item.folderId, role: item.role,
+          name, title: name, mediaType: name.endsWith('.pdf') ? 'application/pdf' : 'text/plain',
+          bytes: 2048, sha256: crypto.randomUUID().replace(/-/g, '').repeat(2), origin: 'student',
+          createdAt: now(), updatedAt: now(), text: `# ${name}\n\n합성 가져오기 파일입니다.\n`,
+        }];
+      }
+      return ok({ added: items.length, skipped: 0, failed: [] });
+    },
+    'assignment.changeFile': (p) => {
+      const fileId = String(p.fileId);
+      if (p.remove) fakeVaultFiles = fakeVaultFiles.filter((f) => f.id !== fileId);
+      else fakeVaultFiles = fakeVaultFiles.map((f) => (f.id === fileId ? {
+        ...f,
+        ...(p.folderId ? { folderId: String(p.folderId) } : {}),
+        ...(p.role ? { role: p.role as 'reference' | 'draft' | 'submission' } : {}),
+        ...(p.title ? { title: String(p.title) } : {}),
+        updatedAt: now(),
+      } : f));
+      return ok({});
+    },
+    'assignment.openFile': () => ok({}),
+    'assignment.readFile': (p) => {
+      const found = fakeVaultFiles.find((f) => f.id === String(p.fileId));
+      return found
+        ? ok({ mediaType: found.mediaType, bytes: new TextEncoder().encode(found.text ?? `# ${found.title}\n`) })
+        : fail('NOT_FOUND', '파일을 찾을 수 없습니다.');
+    },
+    'assignment.syncSubmissions': () => ok({ checked: 1, downloaded: 0, skipped: 1, errors: [] }),
     'memo.get': p => ok(fixtureMemos.get(memoKey(p)) ?? { text: '', updatedAt: null, canUndo: false }),
     'memo.save': p => {
       const key = memoKey(p), previous = fixtureMemos.get(key);
@@ -241,6 +359,10 @@ export function installFakeHost(courseTitle: string): void {
     // WBS-058: a synthetic submission flow; nothing leaves the preview.
     "submit.rules": () => ok({ rules: [] }),
     "submit.choose": () => ok({ planId: "11111111-1111-4111-8111-0000000000d1", fileName: "합성_과제.pdf", bytes: 554066, assignment: { name: "합성 과제", dueAt: "2026-11-09T14:59:00Z", lockAt: null, extensions: ["pdf"], attempt: null, allowedAttempts: null, submittedAt: null, files: [] } }),
+    "submit.prepareVaultFile": (p) => {
+      const found = fakeVaultFiles.find((f) => f.id === String(p.fileId));
+      return ok({ planId: "11111111-1111-4111-8111-0000000000d1", fileName: found?.name ?? "과제 초안.pdf", bytes: found?.bytes ?? 184200, assignment: { name: "합성 과제", dueAt: "2026-11-09T14:59:00Z", lockAt: null, extensions: ["pdf"], attempt: null, allowedAttempts: null, submittedAt: null, files: [] } });
+    },
     "submit.confirm": async () => { await new Promise((r) => setTimeout(r, 500)); return ok({ attempt: 1, submittedAt: "2026-11-09T04:04:11Z", files: ["합성_과제.pdf"] }); },
     "submit.schedule": () => ok({ ruleId: "11111111-1111-4111-8111-0000000000d2", at: "2026-11-09T13:59:00Z" }),
     "submit.cancelRule": () => ok({}),

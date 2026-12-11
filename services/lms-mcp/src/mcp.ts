@@ -14,6 +14,8 @@ export interface ToolApi {
   drafts(courseId?: string): Promise<unknown>;
   draft(draftId: string): Promise<unknown>;
   submit(draftId: string, resubmit: boolean): Promise<unknown>;
+  rules(): Promise<unknown>;
+  setRules(input: { add?: { courseId: string; titleContains?: string; kind?: string; hoursBefore: number }; remove?: string }): Promise<unknown>;
 }
 
 /** A message for the caller (Korean, safe to show); other errors are not echoed. */
@@ -28,6 +30,7 @@ const INSTRUCTIONS = [
   "경희대 LMS(e-campus)를 24시간 지켜보는 소유자 전용 서버입니다. 서버가 30분마다 스스로 LMS를 읽어 변화를 기록합니다.",
   "새 소식은 lms_changes(since=지난번 next)로, 이번 주 할 일은 lms_overview로 봅니다. 본문이 필요하면 lms_get.",
   "LMS에 남는 도구는 assignment_submit 하나뿐입니다. 소유자가 이 초안을 이 과제에 내라고 확인한 뒤에만 부르세요. 초안 저장(assignment_save_draft)은 LMS에 아무것도 보내지 않습니다.",
+  "자동 제출 규칙(rules_set)을 등록하면 서버가 마감 몇 시간 전에 맞는 초안을 승인 없이 제출합니다(하루 1건). 규칙은 소유자가 명시적으로 요청할 때만 바꾸세요.",
   "드라이브가 연결되어 있으면 확인 결과가 소유자 구글 드라이브의 YOLO UNIV/서버/에도 쓰입니다. 소유자가 전사할 녹음을 주면 YOLO UNIV/받은 녹음/(lms_status의 drive.inboxFolder)에 올리면 됩니다.",
   UNTRUSTED,
 ].join("\n");
@@ -159,6 +162,45 @@ const TOOLS: Tool[] = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     call: (api, args) => api.submit(String(args.draftId ?? ""), args.resubmit === true),
+  },
+  {
+    name: "rules_list",
+    title: "자동 제출 규칙 보기",
+    description: "등록된 자동 제출 규칙, 오늘 쓴 자동 제출 수(하루 한도), 규칙이 앞으로 낼 과제와 그 시각·쓸 초안(없으면 null: 초안이 없으면 내지 않음)을 돌려줍니다.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: readOnly,
+    call: (api) => api.rules(),
+  },
+  {
+    name: "rules_set",
+    title: "자동 제출 규칙 추가·삭제",
+    description: "규칙 하나를 추가(add)하거나 id로 삭제(remove)합니다. 규칙: 과목(courseId)의 과제 중 제목에 titleContains가 들어간 것(없으면 전부)에, 마감 hoursBefore시간 전까지 아직 미제출이고 맡긴 초안이 있으면 서버가 승인 없이 제출합니다. kind로 text·file 초안만 고를 수 있습니다(기본 any). 이미 제출된 과제는 다시 내지 않고, 하루 1건까지입니다. 소유자가 요청했을 때만 부르세요.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        add: {
+          type: "object",
+          properties: {
+            courseId: { type: "string" },
+            titleContains: { type: "string", description: "과제 제목에 들어간 글자(대소문자 무시). 없으면 과목의 모든 과제" },
+            kind: { type: "string", enum: ["any", "text", "file"] },
+            hoursBefore: { type: "integer", minimum: 1, maximum: 72, description: "마감 몇 시간 전부터 낼지" },
+          },
+          required: ["courseId", "hoursBefore"],
+          additionalProperties: false,
+        },
+        remove: { type: "string", description: "지울 규칙의 id" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    call: (api, args) => {
+      const add = args.add && typeof args.add === "object" ? args.add as Record<string, unknown> : undefined;
+      return api.setRules({
+        ...(add ? { add: { courseId: String(add.courseId ?? ""), hoursBefore: typeof add.hoursBefore === "number" ? add.hoursBefore : Number.NaN, ...(typeof add.titleContains === "string" ? { titleContains: add.titleContains } : {}), ...(typeof add.kind === "string" ? { kind: add.kind } : {}) } } : {}),
+        ...(typeof args.remove === "string" ? { remove: args.remove } : {}),
+      });
+    },
   },
 ];
 

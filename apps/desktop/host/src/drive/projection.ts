@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { CourseDoc } from "./course-docs.ts";
 import { extname } from "node:path";
 import type { CollectionManifest, MediaAsset } from "@learningxxx/contracts";
 import { qualifiedCourseTitle } from "@learningxxx/contracts";
@@ -59,6 +60,9 @@ export interface CourseSources {
   externals: readonly ExternalEntry[];
   notes: readonly WeekNote[];
   knowledge?: string | undefined;
+  /** 강의 계획서.md and 학습 현황.md (see course-docs.ts). */
+  syllabus?: CourseDoc | undefined;
+  learning?: CourseDoc | undefined;
   /** Only the kinds the student chose to upload. */
   originals?: readonly { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] | undefined;
   drafts?: readonly { assignmentId: string; createdAt: string; html: { path: string; sha256: string }; pdf?: { path: string; fingerprint: string } | undefined }[] | undefined;
@@ -146,9 +150,17 @@ export function projectCourse(s: CourseSources): CourseProjection {
     });
   }
 
+  // Keys name the course: they are unique across every course, like the asset, week and note keys.
+  for (const [kind, title, d] of [["syllabus", "강의 계획서", s.syllabus], ["learning", "학습 현황", s.learning]] as const) {
+    if (!d) continue;
+    const key = `${kind}:${courseId}`;
+    const data = Buffer.from(d.text, "utf8");
+    entries.push({ key, courseId, category: "course", folder: course, name: place(course, title, ".md"), title, fingerprint: sha(d.stable), mimeType: "text/markdown", content: () => ({ kind: "bytes", data, mimeType: "text/markdown" }), edit: { type: "copy" } });
+  }
+
   if (s.knowledge?.trim()) {
     const data = Buffer.from(s.knowledge, "utf8");
-    entries.push({ key: "course-md", courseId, category: "course", folder: course, name: place(course, "과목 정리", ".md"), title: "과목 정리", fingerprint: sha(s.knowledge), mimeType: "text/markdown", content: () => ({ kind: "bytes", data, mimeType: "text/markdown" }), edit: { type: "copy" } });
+    entries.push({ key: `course:${courseId}`, courseId, category: "course", folder: course, name: place(course, "과목 정리", ".md"), title: "과목 정리", fingerprint: sha(s.knowledge), mimeType: "text/markdown", content: () => ({ kind: "bytes", data, mimeType: "text/markdown" }), edit: { type: "copy" } });
   }
 
   for (const { asset, path, weekId, modifiedAt } of s.originals ?? []) {

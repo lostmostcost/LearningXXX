@@ -10,7 +10,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
+import { courseLabel, duplicateCourseNames, qualifiedCourseTitle } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
@@ -77,6 +77,7 @@ import { ArtifactWorkflows, type ArtifactEngine } from './artifact-workflows.ts'
 import { ArtifactRuntimes } from './artifact-runtime.ts';
 import { artifactSources } from './artifact-sources.ts';
 import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
+import { learningDoc, syllabusDoc } from "./drive/course-docs.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
 import { loadOAuthClient } from "./drive/google-auth.ts";
 import { projectCourse, termLabel, type Category, type CourseProjection } from "./drive/projection.ts";
@@ -929,6 +930,8 @@ app.whenReady().then(async () => {
         const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
         courses.push(projectCourse({
           manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
+          syllabus: syllabusDoc(qualifiedCourseTitle(manifest.course.title), await read(() => syllabus.get(course.id), undefined), await read(() => timetable.meetings(course.id), [])),
+          learning: learningDoc(qualifiedCourseTitle(manifest.course.title), await read(() => learning.status(course.id), undefined)),
           originals, drafts, artifacts: outputs, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
         }));
         if (sure) certain.add(course.id);

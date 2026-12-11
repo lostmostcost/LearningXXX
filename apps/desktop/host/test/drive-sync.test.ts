@@ -236,9 +236,14 @@ test("projection: term/course/week folders, notes as Markdown, the student's fil
     items: [{ resource: { id: "33333333-3333-4333-8333-000000000001", courseId: C, weekId: W1, kind: "file", source: "lms", sourceId: "s1", title: "OT", revision: 1, updatedAt: T }, assets: [{ id: "55555555-5555-4555-8555-000000000001", resourceId: "33333333-3333-4333-8333-000000000001", mediaType: "application/pdf", bytes: 3, sha256: sha(body), storageKey: `objects/${sha(body)}`, originalName: "ot.pdf" }] }],
   });
   assert.equal(termLabel(manifest), "2026-2학기");
-  const p = projectCourse({ manifest, externals: [], notes: [{ weekId: W1, kind: "memo", key: "memo:w1", title: "내 메모", text: "m" }, { weekId: W1, kind: "transcript", key: "transcript:a", title: "1강", text: "t" }], knowledge: "# 과목", termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}` });
+  const p = projectCourse({ manifest, externals: [], notes: [{ weekId: W1, kind: "memo", key: "memo:w1", title: "내 메모", text: "m" }, { weekId: W1, kind: "transcript", key: "transcript:a", title: "1강", text: "t" }], knowledge: "# 과목", syllabus: { text: "# 계획서\n", stable: "# 계획서" }, learning: { text: "# 현황\n---\n시각\n", stable: "# 현황" }, termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}` });
   assert.deepEqual(p.folder, ["2026-2학기", "합성개론 (02분반)"]);
-  assert.deepEqual(p.entries.map((e) => `${e.folder.slice(2).join("/")}|${e.name}|${e.edit.type}`), ["01 1주차|OT.pdf|copy", "01 1주차|내 메모.md|memo", "01 1주차|[녹음 전사] 1강.md|copy", "|과목 정리.md|copy"]);
+  assert.deepEqual(p.entries.map((e) => `${e.folder.slice(2).join("/")}|${e.name}|${e.edit.type}`), ["01 1주차|OT.pdf|copy", "01 1주차|내 메모.md|memo", "01 1주차|[녹음 전사] 1강.md|copy", "|강의 계획서.md|copy", "|학습 현황.md|copy", "|과목 정리.md|copy"]);
+  assert.equal(p.entries.find((e) => e.key === `learning:${C}`)!.fingerprint, sha("# 현황"));
+  // Every key is unique across courses: a second course gets its own course-level files.
+  const other = projectCourse({ manifest: { ...manifest, course: { ...manifest.course, id: "77777777-7777-4777-8777-000000000001" } }, externals: [], notes: [], knowledge: "# 다른 과목", syllabus: { text: "x", stable: "x" }, termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}` });
+  const keys = new Set(p.entries.map((e) => e.key));
+  assert.deepEqual(other.entries.filter((e) => e.category === "course" && keys.has(e.key)), []);
   assert.equal(p.weeks.get("01 1주차"), W1);
 });
 

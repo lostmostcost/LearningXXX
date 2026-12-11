@@ -105,3 +105,17 @@ test("a small file the app left in 서버/ can be read; none, too big or unconne
   await sync.push(files());
   assert.equal(await sync.read("앱 신호.json"), undefined, "an expired link reads nothing");
 });
+
+test("a file the owner keeps anywhere in Drive is read by id, within the size limit", async () => {
+  const { drive, sync } = setup();
+  await assert.rejects(sync.download("f1", 100), /drive\/connect/);
+  sync.connect("rt", "owner@example.com");
+  const pdf = drive.add({ name: "보고서.pdf", mimeType: "application/pdf", parents: ["root"], text: "%PDF-1.4 hello" });
+  const doc = drive.add({ name: "보고서", mimeType: "application/vnd.google-apps.document", parents: ["root"] });
+  const got = await sync.download(pdf.id, 100);
+  assert.equal(got.name, "보고서.pdf");
+  assert.equal(new TextDecoder().decode(got.bytes), "%PDF-1.4 hello");
+  await assert.rejects(sync.download(pdf.id, 5), /MB보다 큽니다/);
+  await assert.rejects(sync.download(doc.id, 100), /PDF나 docx/);
+  await assert.rejects(sync.download("missing", 100), /찾지 못했습니다/);
+});

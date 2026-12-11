@@ -1,3 +1,4 @@
+import type { DraftFileInput } from "./drafts.ts";
 /**
  * A small MCP server over Streamable HTTP: JSON-RPC POSTs answered with JSON,
  * no sessions, tools only. Enough for Claude Duet, claude.ai and Claude Code
@@ -10,7 +11,7 @@ export interface ToolApi {
   get(courseId: string, ref: string): Promise<unknown>;
   collectNow(): Promise<unknown>;
   status(): Promise<unknown>;
-  saveDraft(input: { courseId: string; assignmentId: string; text?: string; file?: { name: string; base64: string; contentType?: string }; note?: string }): Promise<unknown>;
+  saveDraft(input: { courseId: string; assignmentId: string; text?: string; file?: DraftFileInput; note?: string }): Promise<unknown>;
   drafts(courseId?: string): Promise<unknown>;
   draft(draftId: string): Promise<unknown>;
   submit(draftId: string, resubmit: boolean): Promise<unknown>;
@@ -105,7 +106,7 @@ const TOOLS: Tool[] = [
   {
     name: "assignment_save_draft",
     title: "과제 초안 맡기기",
-    description: "과제 하나의 초안을 서버에 맡깁니다(LMS에는 보내지 않음). 텍스트 입력 과제면 text에 본문을, 파일 제출 과제면 file에 이름·base64(1MB까지)를 줍니다. 저장한 초안은 소유자 구글 드라이브 YOLO UNIV/서버/과제 초안.md에도 보입니다. 결과의 id로 assignment_submit을 부릅니다.",
+    description: "과제 하나의 초안을 서버에 맡깁니다(LMS에는 보내지 않음). 텍스트 입력 과제면 text에 본문을, 파일 제출 과제면 file에 소유자 구글 드라이브의 파일(driveFileId: 파일 ID나 drive.google.com 링크)을 주거나, 작은 파일은 이름·base64를 줍니다(20MB까지; 큰 파일을 base64로 옮기지 말고 드라이브에 둔 파일을 쓰세요). 저장한 초안은 소유자 구글 드라이브 YOLO UNIV/서버/과제 초안.md에도 보입니다. 결과의 id로 assignment_submit을 부릅니다.",
     inputSchema: {
       type: "object",
       properties: {
@@ -114,8 +115,13 @@ const TOOLS: Tool[] = [
         text: { type: "string", description: "텍스트 입력 과제의 본문(일반 텍스트, 빈 줄로 문단 구분)" },
         file: {
           type: "object",
-          properties: { name: { type: "string", description: "확장자가 있는 파일 이름" }, base64: { type: "string" }, contentType: { type: "string" } },
-          required: ["name", "base64"],
+          description: "driveFileId 하나, 또는 name과 base64",
+          properties: {
+            driveFileId: { type: "string", description: "소유자 드라이브 파일의 ID나 drive.google.com 링크. 서버가 직접 받아 둡니다(구글 문서 형식은 PDF·docx로 저장한 파일이어야 함)" },
+            name: { type: "string", description: "확장자가 있는 파일 이름(driveFileId면 생략 시 드라이브 파일 이름)" },
+            base64: { type: "string" },
+            contentType: { type: "string" },
+          },
           additionalProperties: false,
         },
         note: { type: "string", description: "소유자에게 남길 한두 줄(무엇을 근거로 썼는지 등)" },
@@ -130,7 +136,9 @@ const TOOLS: Tool[] = [
         courseId: String(args.courseId ?? ""),
         assignmentId: String(args.assignmentId ?? "").replace(/^assignment:/, ""),
         ...(typeof args.text === "string" ? { text: args.text } : {}),
-        ...(file ? { file: { name: String(file.name ?? ""), base64: String(file.base64 ?? ""), ...(typeof file.contentType === "string" ? { contentType: file.contentType } : {}) } } : {}),
+        ...(file ? { file: typeof file.driveFileId === "string"
+          ? { driveFileId: file.driveFileId, ...(typeof file.name === "string" ? { name: file.name } : {}) }
+          : { name: String(file.name ?? ""), base64: String(file.base64 ?? ""), ...(typeof file.contentType === "string" ? { contentType: file.contentType } : {}) } } : {}),
         ...(typeof args.note === "string" ? { note: args.note } : {}),
       });
     },

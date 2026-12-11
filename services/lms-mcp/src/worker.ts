@@ -86,6 +86,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
       courses: () => this.#sql().courses(),
       withLms: (work) => this.#m().withLms(work),
       record: (change) => this.#m().record(change),
+      driveFile: (id, maxBytes) => this.#d().download(id, maxBytes),
     });
     return this.#drafts;
   }
@@ -104,8 +105,8 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   }
 
   async saveDraft(input: Parameters<ToolApi["saveDraft"]>[0]): Promise<Refusable> {
-    const out = await this.#refusable(() => {
-      const d = this.#dr().save(input);
+    const out = await this.#refusable(async () => {
+      const d = await this.#dr().save(input);
       return { id: d.id, course: d.course, assignment: d.assignment, kind: d.kind, bytes: d.bytes, dueAt: d.dueAt, next: "소유자가 확인하면 assignment_submit(draftId)으로 제출합니다." };
     });
     await this.#pushSoon();

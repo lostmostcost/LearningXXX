@@ -1,4 +1,5 @@
-import { gradeOf, mapLearningX, mergeCanvas } from "@learningxxx/collector/learning-map";
+import { KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
+import { gradeOf, mapLearningX, mergeCanvas, utc } from "@learningxxx/collector/learning-map";
 import { LEARNINGX_FILE_TYPES } from "@learningxxx/collector/learningx";
 import type { LearningItem } from "@learningxxx/contracts";
 import { AuthExpiredError, type LmsSources } from "./lms.ts";
@@ -14,13 +15,24 @@ const obj = (v: unknown): Json => (v && typeof v === "object" && !Array.isArray(
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : typeof v === "number" ? String(v) : undefined);
 
 /** Longest stored body of one announcement or assignment. */
-const MAX_TEXT = 6000;
+const MAX_TEXT = 20_000;
 
 export interface Detail {
   title: string;
-  /** Plain text of the LMS body (HTML removed). */
+  /** Plain text of the LMS body (HTML removed, https links kept). */
   text: string;
   postedAt?: string;
+}
+
+export interface AnnouncementSummary {
+  ref: string;
+  id?: string;
+  title: string;
+  postedAt: string | null;
+  author?: string | null;
+  read?: boolean | null;
+  attachments?: string[];
+  url?: string;
 }
 
 export interface CourseSnapshot {
@@ -29,7 +41,7 @@ export interface CourseSnapshot {
   name: string;
   takenAt: string;
   items: LearningItem[];
-  announcements: { ref: string; title: string; postedAt: string | null }[];
+  announcements: AnnouncementSummary[];
   /** Bodies by ref (`announcement:<id>`, `assignment:<id>`). */
   details: Record<string, Detail>;
   grade?: { currentScore: number | null; currentGrade: string | null };
@@ -39,6 +51,8 @@ export interface CourseSnapshot {
   termId?: string | undefined;
   /** LearningX lecture files (materials.ts), from the weekly page. */
   materials?: MaterialRef[] | undefined;
+  /** LearningX attendance_item content_id by itemKey, for live video progress reads. */
+  videoDetailIds?: Record<string, string> | undefined;
 }
 
 /** One LearningX lecture file: what the viewer and Commons need, and where it sits. */
@@ -102,20 +116,58 @@ export interface Change {
   detail: string;
 }
 
-/** HTML from the LMS to readable text, without links' addresses. */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  middot: "·", hellip: "…", ndash: "–", mdash: "—", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
+};
+
+function decodeEntity(match: string, body: string): string {
+  if (body[0] === "#") {
+    const code = body[1] === "x" || body[1] === "X" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
+    const allowed = code === 9 || code === 10 || (code >= 32 && code <= 0x10ffff && !(code >= 0x7f && code < 0xa0) && !(code >= 0xd800 && code < 0xe000));
+    return allowed ? String.fromCodePoint(code) : "";
+  }
+  return NAMED_ENTITIES[body.toLowerCase()] ?? match;
+}
+
+const decodeEntities = (text: string): string => text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, decodeEntity);
+
+/** HTML from the LMS to readable text: paragraphs and lists kept, https? links shown with their address. */
 export function htmlText(html: unknown): string {
   if (typeof html !== "string") return "";
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&amp;/g, "&")
-    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+  return decodeEntities(
+    html
+      .replace(/<(script|style|noscript|iframe)\b[\s\S]*?<\/\1\s*>/gi, "")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<a\b[^>]*\bhref\s*=\s*(["'])(https?:\/\/[^"']+)\1[^>]*>([\s\S]*?)<\/a\s*>/gi, (_m, _q, href: string, inner: string) => {
+        const label = inner.replace(/<[^>]*>/g, "").trim();
+        const address = decodeEntities(href);
+        return label && decodeEntities(label) !== address ? `${label} (${address})` : address;
+      })
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<li\b[^>]*>/gi, "\n- ")
+      .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|pre|table|ul|ol|section)\s*>/gi, "\n")
+      .replace(/<\/t[dh]\s*>/gi, " | ")
+      .replace(/<[^>]*>/g, ""),
+  )
+    .replace(/\r/g, "")
+    .replace(/[^\S\n]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
     .slice(0, MAX_TEXT);
 }
 
 export function itemKey(item: LearningItem): string {
   return item.sourceRef ?? (item.moduleItemId ? `module:${item.moduleItemId}` : `${item.kind}:${item.weekLabel ?? ""}:${item.title}`);
+}
+
+/** Direct LMS link for a weekly-learning item, assignment or quiz. */
+export function itemUrl(courseId: string, item: LearningItem): string | undefined {
+  if (item.moduleItemId) return `${KHU_CANVAS_BASE_URL}/courses/${courseId}/modules/items/${item.moduleItemId}`;
+  if (item.sourceRef?.startsWith("assignment:")) return `${KHU_CANVAS_BASE_URL}/courses/${courseId}/assignments/${item.sourceRef.slice("assignment:".length)}`;
+  if (item.sourceRef?.startsWith("quiz:")) return `${KHU_CANVAS_BASE_URL}/courses/${courseId}/quizzes/${item.sourceRef.slice("quiz:".length)}`;
+  return undefined;
 }
 
 const KIND_LABEL: Record<string, string> = { assignment: "과제", quiz: "퀴즈", video: "온라인 강의", live: "실시간 강의", material: "강의 자료", file: "파일", other: "학습 항목" };
@@ -161,11 +213,22 @@ export async function readCourse(sources: LmsSources, course: ListedCourse, prev
   const announcements = await part("공지", () => sources.announcements(course.id));
 
   const details: Record<string, Detail> = { ...(previous?.details ?? {}) };
+  const mapped = modules !== undefined ? mapLearningX(modules) : undefined;
+  const freshItems = modules !== undefined && assignments !== undefined;
   // Half a reading would make items look removed and then new again: keep the
   // previous items whole unless both the weekly page and the assignments came in.
-  const items: LearningItem[] = modules !== undefined && assignments !== undefined
-    ? mergeCanvas(mapLearningX(modules).items, assignments, quizzes)
-    : (previous?.items ?? (modules !== undefined || assignments !== undefined ? mergeCanvas(modules ? mapLearningX(modules).items : [], assignments ?? [], quizzes) : []));
+  const items: LearningItem[] = freshItems
+    ? mergeCanvas(mapped!.items, assignments, quizzes)
+    : (previous?.items ?? (mapped !== undefined || assignments !== undefined ? mergeCanvas(mapped ? mapped.items : [], assignments ?? [], quizzes) : []));
+  let videoDetailIds = previous?.videoDetailIds;
+  if (mapped && (freshItems || !previous?.items)) {
+    const nextIds: Record<string, string> = {};
+    for (const [index, contentId] of mapped.detailIds) {
+      const item = mapped.items[index];
+      if (item && /^\d{1,20}$/.test(contentId)) nextIds[itemKey(item)] = contentId;
+    }
+    videoDetailIds = nextIds;
+  }
   for (const raw of assignments ?? []) {
     const a = obj(raw);
     const id = str(a.id);
@@ -178,10 +241,27 @@ export async function readCourse(sources: LmsSources, course: ListedCourse, prev
       const t = obj(raw);
       const id = str(t.id);
       if (!id) continue;
+      const postedAt = utc(t.posted_at ?? t.delayed_post_at ?? null) ?? (t.published === false ? null : utc(t.created_at));
+      if (t.published === false && !postedAt) continue;
       const ref = `announcement:${id}`;
-      const postedAt = str(t.posted_at) ?? null;
       const title = (str(t.title) ?? "공지").slice(0, 300);
-      listed.push({ ref, title, postedAt });
+      const page = str(t.html_url);
+      let url = `${KHU_CANVAS_BASE_URL}/courses/${course.id}/discussion_topics/${id}`;
+      try {
+        if (page && new URL(page).origin === KHU_CANVAS_BASE_URL) {
+          const parsed = new URL(page);
+          url = `${parsed.origin}${parsed.pathname}`;
+        }
+      } catch { /* keep the built address */ }
+      const readState = str(t.read_state);
+      const read = readState === "read" ? true : readState === "unread" ? false : null;
+      const author = (str(t.user_name) ?? str(obj(t.author).display_name) ?? null)?.slice(0, 100) ?? null;
+      const attachments = (Array.isArray(t.attachments) ? t.attachments : [])
+        .map((file) => str(obj(file).display_name) ?? str(obj(file).filename))
+        .filter((name): name is string => Boolean(name))
+        .slice(0, 10)
+        .map((name) => name.slice(0, 200));
+      listed.push({ ref, id, title, postedAt, author, read, attachments, url });
       details[ref] = { title, text: htmlText(t.message), ...(postedAt ? { postedAt } : {}) };
     }
   }
@@ -197,6 +277,7 @@ export async function readCourse(sources: LmsSources, course: ListedCourse, prev
     errors,
     ...(course.termId ?? previous?.termId ? { termId: course.termId ?? previous?.termId } : {}),
     ...(modules !== undefined ? { materials: lectureMaterials(modules) } : previous?.materials ? { materials: previous.materials } : {}),
+    ...(videoDetailIds && Object.keys(videoDetailIds).length ? { videoDetailIds } : {}),
   };
 }
 

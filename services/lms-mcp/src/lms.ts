@@ -147,6 +147,11 @@ export class LmsSession {
     return response.status;
   }
 
+  /** One LearningX attendance_item detail, used to read watched seconds for a lecture video. */
+  async attendanceItem(courseId: string, contentId: string): Promise<unknown> {
+    return this.#learningx(`courses/${encodeURIComponent(courseId)}/attendance_items/${encodeURIComponent(contentId)}`);
+  }
+
   async #learningx(path: string): Promise<unknown> {
     const response = await this.#jar.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...this.#learningxHeaders(), Accept: "application/json" }, redirect: "manual" });
     if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
@@ -185,7 +190,7 @@ export class LmsSession {
       assignments: (c) => list(`/api/v1/courses/${id(c)}/assignments?include[]=submission&per_page=100`),
       quizzes: (c) => list(`/api/v1/courses/${id(c)}/quizzes?per_page=100`),
       enrollments: (c) => list(`/api/v1/courses/${id(c)}/enrollments?user_id=self&per_page=10`),
-      announcements: (c) => list(`/api/v1/courses/${id(c)}/discussion_topics?only_announcements=true&per_page=50`),
+      announcements: (c) => list(`/api/v1/courses/${id(c)}/discussion_topics?only_announcements=true&per_page=100`),
     };
   }
 }

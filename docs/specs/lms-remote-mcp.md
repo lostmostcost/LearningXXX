@@ -37,9 +37,14 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 | 도구 | 하는 일 | LMS에 남는가 |
 |---|---|---|
 | `lms_overview` | 과목별 할 일·마감·출결·성적 요약 | 아니요 |
+| `lms_briefing(from?, to?, fresh?)` | 서울 기준 기간별(기본 오늘~7일, 최대 31일) 마감(`upcoming`), 마감 지난 미제출·미완료(`overdueUnsubmitted`), 확인 필요(`needsCheck`) 브리핑 | 아니요 |
+| `lms_courses(fresh?)` | 수강 과목 ID·이름·LMS 주소·현재 점수와 연결 상태 | 아니요 |
+| `lms_learning_status(courseId?, includeProgress?, fresh?)` | 과목별 주차학습·과제·퀴즈 통계(`summary`)와 전체 항목(`items`) 또는 남은 할 일(`pendingItems`). `includeProgress=true`면 영상 시청 시간(초)을 실시간 조회 | 아니요 |
+| `lms_announcements(courseId?, announcementId?, days?, unreadOnly?, fresh?)` | 최근 공지 목록(작성자·읽음 상태·첨부파일·링크·500자 발췌, `unreadOnly` 필터) 또는 공지 전문(20,000자, `https` 링크 보존) | 아니요 |
 | `lms_changes(since)` | 그 뒤 생긴 공지·과제·자료·성적 변화 | 아니요 |
 | `lms_get(item)` | 공지 본문·과제 안내·자료 텍스트 | 아니요 |
 | `lms_collect_now(course?)` | 지금 다시 수집 | 아니요 |
+| `lms_status` | 마지막 확인 시각·결과·로그인 상태·드라이브·강의 자료 처리 요약 | 아니요 |
 | `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 또는 20MB까지 파일: 드라이브 파일 ID·링크를 주면 서버가 직접 받고, 작은 파일은 base64). 파일은 1MB 조각으로 저장. 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
 | `assignment_drafts(courseId?, draftId?)` | 맡긴 초안 목록·본문 | 아니요 |
 | `assignment_submit(draftId, resubmit?)` | 확인한 초안 제출. 같은 초안은 한 번만, LMS에 제출이 있으면 resubmit 없이 거절. 결과는 `서버/제출 기록.md`와 변화 기록(`submitted`)에 남음 | **예** |

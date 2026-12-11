@@ -1,7 +1,9 @@
+import { watchedSeconds } from "@learningxxx/collector/learning-map";
 import { CookieJar, type StoredCookie } from "./cookie-jar.ts";
 import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
 import { AuthExpiredError, LmsSession, type LmsSources } from "./lms.ts";
-import { activeCourses, diffCourse, itemKey, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
+import { buildAnnouncements, buildBriefing, buildCourses, buildLearningStatus, parseSeoulRange, QueryError, type QueryMeta } from "./queries.ts";
+import { activeCourses, diffCourse, itemKey, itemUrl, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
 
 /**
  * The 24-hour LMS watch: sign in with the saved school details, read every
@@ -59,6 +61,16 @@ export class LmsUnavailable extends Error {}
 const KEEP_CHANGES_DAYS = 180;
 /** Days ahead that count as "upcoming" in the overview. */
 const UPCOMING_DAYS = 14;
+/** Max lecture videos whose live watched seconds are fetched in one call (Worker subrequest budget). */
+const MAX_PROGRESS_DETAILS = 30;
+
+async function mapLimit<T>(values: readonly T[], limit: number, work: (value: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    for (let i = next++; i < values.length; i = next++) await work(values[i]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, values.length) }, worker));
+}
 
 async function fingerprint(c: Credentials): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${c.schoolId}\u0000${c.password}`));
@@ -72,6 +84,8 @@ export interface MonitorOptions {
   now?: () => Date;
   /** Tests replace the LMS reads; the Worker uses the signed-in session's. */
   sources?: (session: LmsSession) => LmsSources;
+  /** Tests replace live attendance_item reads for `includeProgress`. */
+  attendanceItem?: (courseId: string, contentId: string) => Promise<unknown>;
 }
 
 export class Monitor {
@@ -249,12 +263,98 @@ export class Monitor {
   }
 
   /** One announcement's or assignment's text, or one item's state. */
-  get(courseId: string, ref: string): { course: string; item?: unknown; detail?: Detail } | undefined {
+  get(courseId: string, ref: string): { course: string; item?: unknown; detail?: Detail; url?: string } | undefined {
     const c = this.#o.store.courses().find((x) => x.id === courseId);
     if (!c) return undefined;
     const item = c.items.find((i) => itemKey(i) === ref);
     const detail = c.details[ref];
     if (!item && !detail) return undefined;
-    return { course: c.name, ...(item ? { item } : {}), ...(detail ? { detail } : {}) };
+    const notice = c.announcements.find((a) => a.ref === ref);
+    const url = notice?.url ?? (item ? itemUrl(c.id, item) : undefined);
+    return { course: c.name, ...(item ? { item } : {}), ...(detail ? { detail } : {}), ...(url ? { url } : {}) };
+  }
+
+  #queryMeta(): QueryMeta {
+    const creds = this.#o.credentials();
+    return {
+      lastGoodRun: this.#o.store.getValue<string>("lastGoodRun"),
+      loginBlocked: this.#o.store.getValue<LoginBlock>("loginBlock") !== undefined,
+      access: {
+        schoolSignIn: Boolean(creds?.schoolId && creds?.password),
+        canvasToken: Boolean(creds?.canvasToken),
+      },
+    };
+  }
+
+  async #refreshIfRequested(fresh?: boolean): Promise<void> {
+    if (!fresh) return;
+    const result = await this.run("요청");
+    if (result.outcome !== "ok" && result.outcome !== "partial") throw new QueryError(result.message);
+  }
+
+  /** Date-range briefing in Asia/Seoul (default today..+6d, max 31d). */
+  async briefing(input: { from?: string | undefined; to?: string | undefined; fresh?: boolean | undefined } = {}) {
+    parseSeoulRange(input, this.#now().getTime());
+    await this.#refreshIfRequested(input.fresh);
+    return buildBriefing(this.#o.store.courses(), this.#queryMeta(), input, this.#now().getTime());
+  }
+
+  /** Active courses list with IDs, LMS URLs and totals. */
+  async courses(input: { fresh?: boolean | undefined } = {}) {
+    await this.#refreshIfRequested(input.fresh);
+    return buildCourses(this.#o.store.courses(), this.#queryMeta());
+  }
+
+  /** Full learning status for one course (optionally with live watched seconds), or all courses' summary + pending items. */
+  async learningStatus(input: { courseId?: string | undefined; includeProgress?: boolean | undefined; fresh?: boolean | undefined } = {}) {
+    await this.#refreshIfRequested(input.fresh);
+    const courses = this.#o.store.courses();
+    const wanted = input.courseId?.trim() || undefined;
+    const target = wanted ? courses.find((c) => c.id === wanted) : undefined;
+    if (wanted && !target) throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_courses로 과목 ID를 확인하세요.");
+
+    let progress: Map<string, number> | undefined;
+    let progressError: string | undefined;
+    if (target && input.includeProgress) {
+      const entries = Object.entries(target.videoDetailIds ?? {}).slice(0, MAX_PROGRESS_DETAILS);
+      if (!entries.length) {
+        if (target.items.some((i) => i.kind === "video") && !target.videoDetailIds) {
+          progressError = "영상 시청 시간을 읽으려면 fresh=true 또는 lms_collect_now로 먼저 한 번 갱신하세요.";
+        }
+      } else {
+        const readProgress = new Map<string, number>();
+        try {
+          await this.withSession(async (session) => {
+            const read = this.#o.attendanceItem ?? ((cid: string, id: string) => session.attendanceItem(cid, id));
+            await mapLimit(entries, 4, async ([ref, contentId]) => {
+              try {
+                const sec = watchedSeconds(await read(target.id, contentId));
+                if (sec !== undefined) readProgress.set(ref, sec);
+              } catch (error) {
+                if (error instanceof AuthExpiredError) throw error;
+              }
+            });
+          });
+          progress = readProgress;
+        } catch (error) {
+          if (error instanceof AuthExpiredError) {
+            this.#o.store.setValue("cookies", []);
+            progressError = "학교 로그인이 만료되어 영상 시청 시간을 읽지 못했습니다. 잠시 뒤 다시 시도하세요.";
+          } else {
+            progressError = error instanceof LmsUnavailable ? error.message : "영상 시청 시간을 읽지 못했습니다.";
+          }
+        }
+      }
+    }
+    return buildLearningStatus(courses, this.#queryMeta(), { courseId: wanted, progress, progressError }, this.#now().getTime());
+  }
+
+  /** Recent announcements across courses (excerpt, author, read state, attachments, link), or one announcement in full. */
+  async announcements(input: { courseId?: string | undefined; announcementId?: string | undefined; days?: number | undefined; unreadOnly?: boolean | undefined; fresh?: boolean | undefined } = {}) {
+    if (input.announcementId?.trim() && !input.courseId?.trim()) {
+      throw new QueryError("공지 전문을 읽으려면 courseId도 함께 지정하세요.");
+    }
+    await this.#refreshIfRequested(input.fresh);
+    return buildAnnouncements(this.#o.store.courses(), this.#queryMeta(), input, this.#now().getTime());
   }
 }

@@ -157,8 +157,8 @@ export class Monitor {
     };
   }
 
-  changes(since = 0, limit = 50): { changes: StoredChange[]; next: number } {
-    const list = this.#o.store.changesSince(since, Math.min(Math.max(limit, 1), 200));
+  changes(since = 0, limit = 50, max = 200): { changes: StoredChange[]; next: number } {
+    const list = this.#o.store.changesSince(since, Math.min(Math.max(limit, 1), max));
     return { changes: list, next: list.at(-1)?.seq ?? since };
   }
 

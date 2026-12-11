@@ -21,6 +21,7 @@ const INSTRUCTIONS = [
   "경희대 LMS(e-campus)를 24시간 지켜보는 소유자 전용 서버입니다. 서버가 30분마다 스스로 LMS를 읽어 변화를 기록합니다.",
   "새 소식은 lms_changes(since=지난번 next)로, 이번 주 할 일은 lms_overview로 봅니다. 본문이 필요하면 lms_get.",
   "이 단계의 도구는 LMS에 아무것도 남기지 않습니다(읽기 전용).",
+  "드라이브가 연결되어 있으면 확인 결과가 소유자 구글 드라이브의 YOLO UNIV/서버/에도 쓰입니다. 소유자가 전사할 녹음을 주면 YOLO UNIV/받은 녹음/(lms_status의 drive.inboxFolder)에 올리면 됩니다.",
   UNTRUSTED,
 ].join("\n");
 
@@ -86,7 +87,7 @@ const TOOLS: Tool[] = [
   {
     name: "lms_status",
     title: "LMS 감시 상태",
-    description: "마지막 확인 시각과 결과, 학교 로그인이 막혔는지, 지켜보는 과목 수를 돌려줍니다. 결과가 이상하면 먼저 이것을 보세요.",
+    description: "마지막 확인 시각과 결과, 학교 로그인이 막혔는지, 지켜보는 과목 수, 구글 드라이브 연결 상태(마지막으로 쓴 시각, 받은 녹음 폴더 주소)를 돌려줍니다. 결과가 이상하면 먼저 이것을 보세요.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: readOnly,
     call: (api) => api.status(),

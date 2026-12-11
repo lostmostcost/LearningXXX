@@ -49,7 +49,7 @@
 
 ## 다음 작업
 
-1. **LMS 원격 MCP·Claude Duet 2단계(구글 드라이브 양방향)** — 소유자 지시. 1단계(읽기·알림)는 [services/lms-mcp](../services/lms-mcp/README.md)로 끝났다: Cloudflare에서 학교 로그인·Canvas(소유자 Canvas 토큰)·LearningX를 30분마다 읽고, Claude 커넥터로 변화·개요·본문을 준다. 다음은 앱과 같은 Drive 구조로 서버 결과를 올리고 Duet이 올린 녹음을 앱이 가져가 전사하는 것. [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
+1. **LMS 원격 MCP·Claude Duet 2단계(구글 드라이브 양방향)** — 소유자 지시. 1단계(읽기·알림)는 [services/lms-mcp](../services/lms-mcp/README.md)로 끝났다: Cloudflare에서 학교 로그인·Canvas(소유자 Canvas 토큰)·LearningX를 30분마다 읽고, Claude 커넥터로 변화·개요·본문을 준다. 2단계 서버 쪽: `/drive/connect`로 소유자 드라이브를 연결하면 확인마다 `YOLO UNIV/서버/`에 변화 기록·LMS 현황·서버 상태를 쓰고 `받은 녹음/` 폴더를 만든다. 남은 것(앱 쪽): `서버/`·`받은 녹음/`을 내 자료로 가져오지 않기, 변화 기록을 Mac 알림으로, `받은 녹음/`을 가져와 전사, 설정에 서버 연결 상태. [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
 2. **배포 준비** — 소유자 결정 필요(공증·업데이트·인텔 Mac).
 3. **구글 드라이브 일반 배포** — 지금은 테스트 모드(등록한 테스트 사용자만, 7일마다 재연결). 모든 학생이 쓰려면 Google 앱 검증과 CASA 보안 평가가 필요하다(소유자 결정).
 

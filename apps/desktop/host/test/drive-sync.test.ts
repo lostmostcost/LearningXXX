@@ -426,3 +426,96 @@ test("assignment directory projects 참고·자료 / AI 초안 / 제출물 / 이
   assert.equal(await engine.restore(state, `assignment:${F_REF}`), true);
   assert.ok(vault.some((f) => f.id === F_REF), "Reference file restored via settings");
 });
+
+test("an assignment file moved in Drive to another assignment folder of the same course is filed there in the app, not moved back", async () => {
+  const T = "2026-12-01T00:00:00Z";
+  const ERD = "66666666-6666-4666-8666-000000000011";
+  const ETC = "66666666-6666-4666-8666-000000000012";
+  const F_A = "77777777-7777-4777-8777-000000000011";
+  const F_B = "77777777-7777-4777-8777-000000000012";
+  const F_C = "77777777-7777-4777-8777-000000000013";
+  const F_D = "77777777-7777-4777-8777-000000000014";
+  const F_SUB = "77777777-7777-4777-8777-000000000015";
+  const manifest = CollectionManifest.parse({
+    schemaVersion: 1, course: { id: C, accountKey: "acct_synthetic01", termId: "122", sourceCourseId: "1", title: "합성개론" },
+    weeks: [{ id: W1, courseId: C, sourceWeekId: "1", label: "1주차", order: 1 }], revision: 1, syncRunId: "44444444-4444-4444-8444-000000000001", generatedAt: T, tombstones: [],
+    items: [],
+  });
+  const file = (id: string, folderId: string, folderTitle: string, role: StoredAssignmentFile["role"], name: string, text: string) =>
+    ({ id, folderId, folderTitle, role, name, title: name, mediaType: "application/pdf", bytes: text.length, sha256: sha(text), storageKey: id, origin: role === "submission" ? "lms_submission" : "student", createdAt: T, updatedAt: T, text }) as StoredAssignmentFile & { text: string; folderTitle: string };
+  const vault = [
+    file(F_A, ETC, "기타 과제", "reference", "팀플 자료.pdf", "a"),
+    file(F_B, ETC, "기타 과제", "reference", "조사.pdf", "b"),
+    file(F_C, ETC, "기타 과제", "reference", "메모.pdf", "c"),
+    file(F_D, ETC, "기타 과제", "reference", "사진.pdf", "d"),
+    file(F_SUB, ERD, "ERD 과제", "submission", "최종제출.pdf", "sub"),
+    file("77777777-7777-4777-8777-000000000016", ERD, "ERD 과제", "reference", "ERD 안내.pdf", "erd"),
+  ];
+  const moves: string[] = [];
+  const inbound: Inbound = {
+    async saveMemo() {}, async clearMemo() { return ""; },
+    async replaceExternal() { throw new Error("unused"); }, async importExternal() { throw new Error("unused"); },
+    async removeExternal() { return undefined; }, async reinstateExternal() {},
+    supported: (name) => /\.(pdf|md|txt)$/i.test(name),
+    async importAssignmentFile() { throw new Error("unused"); },
+    async moveAssignmentFile(_c, fileId, folderTitle, role) {
+      moves.push(`${fileId} ${folderTitle} ${role}`);
+      const f = vault.find((x) => x.id === fileId)!;
+      Object.assign(f, { folderTitle, folderId: folderTitle === "ERD 과제" ? ERD : randomUUID(), role, updatedAt: T });
+    },
+  };
+  const drive = new FakeDrive();
+  const state: SyncState = emptyState("student@example.com", "tag-move");
+  const notices: string[] = [];
+  const engine = new SyncEngine({ drive, inbound, tmpDir: mkdtempSync(join(tmpdir(), "drive-move-")), now: () => new Date(drive.clock), notice: (m) => notices.push(m) });
+  const buildView = () => {
+    const p = projectCourse({ manifest, externals: [], notes: [], termLabel: "2026-2학기", storagePath: () => "", assignmentFiles: vault.map((f) => ({ file: f, folderTitle: f.folderTitle })) });
+    for (const e of p.entries) { const data = Buffer.from(vault.find((f) => e.key === `assignment:${f.id}`)!.text); e.content = () => ({ kind: "bytes", data, mimeType: e.mimeType }); }
+    return { courses: [p], certain: new Set([C]), keepRemote: new Set(["media" as const]) };
+  };
+  const run = () => engine.run(state, buildView(), async () => undefined);
+  await run();
+  const id = (name: string) => drive.byName(name)[0]!.id;
+  const erdDir = drive.files.get(id("ERD 과제"))!.id;
+  const erdRef = drive.files.get(id("ERD 안내.pdf"))!.parents[0]!;
+  const erdSub = drive.files.get(id("최종제출.pdf"))!.parents[0]!;
+  const assignRoot = id("과제");
+
+  // Into another assignment's 참고·자료: the app follows. Into a brand-new folder 과제/중간 발표/AI 초안: a custom folder, role draft.
+  drive.userMove(id("팀플 자료.pdf"), { parent: erdRef });
+  const talk = (await drive.createFolder("중간 발표", assignRoot)).id;
+  const talkDraft = (await drive.createFolder("AI 초안", talk)).id;
+  drive.userMove(id("조사.pdf"), { parent: talkDraft });
+  // Into 제출물, or out of 과제 into the course folder: moved back.
+  drive.userMove(id("메모.pdf"), { parent: erdSub });
+  drive.userMove(id("사진.pdf"), { parent: drive.byName("합성개론")[0]!.id });
+  // A submission moved to 참고·자료: moved back, the app keeps it as a submission.
+  drive.userMove(id("최종제출.pdf"), { parent: erdRef });
+  drive.calls = [];
+  await run();
+  assert.deepEqual(moves.sort(), [`${F_A} ERD 과제 reference`, `${F_B} 중간 발표 draft`].sort());
+  assert.equal(drive.folderOf(id("팀플 자료.pdf")), "참고·자료");
+  assert.equal(drive.files.get(id("팀플 자료.pdf"))!.parents[0], erdRef);
+  assert.equal(drive.files.get(id("조사.pdf"))!.parents[0], talkDraft);
+  assert.equal(drive.files.get(id("메모.pdf"))!.parents[0], drive.files.get(id("사진.pdf"))!.parents[0], "both went back to 기타 과제/참고·자료");
+  assert.equal(drive.files.get(id("최종제출.pdf"))!.parents[0], erdSub);
+  assert.equal(vault.find((f) => f.id === F_SUB)!.role, "submission");
+  assert.ok(!drive.calls.some((c) => c.startsWith("update 팀플 자료.pdf") || c.startsWith("update 조사.pdf")), "the moved files are not moved back");
+  assert.ok(notices.some((n) => n.includes("'팀플 자료.pdf'를 앱에서도 합성개론 › ERD 과제 (참고·자료)로 옮겼습니다")));
+  assert.ok(notices.some((n) => n.includes("'메모.pdf'는 그 자리로 옮길 수 없어")));
+  assert.ok(erdDir);
+
+  // The next sync finds the app and Drive in the same place: nothing moves.
+  drive.calls = [];
+  await run();
+  assert.deepEqual(drive.calls.filter((c) => c.includes(" move")), []);
+
+  // Changed in the app since the last sync: the app's place wins over a move in Drive.
+  Object.assign(vault.find((f) => f.id === F_A)!, { text: "a2", sha256: sha("a2") });
+  const etcRef = drive.files.get(id("메모.pdf"))!.parents[0]!;
+  drive.userMove(id("팀플 자료.pdf"), { parent: etcRef });
+  moves.length = 0;
+  await run();
+  assert.deepEqual(moves, []);
+  assert.equal(drive.files.get(id("팀플 자료.pdf"))!.parents[0], erdRef);
+});

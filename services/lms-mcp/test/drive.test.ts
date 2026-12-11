@@ -92,20 +92,6 @@ test("a revoked sign-in stops pushing until the owner connects again", async () 
   assert.ok(after.connected && !after.expired && !after.error);
 });
 
-test("a small file the app left in 서버/ can be read; none, too big or unconnected gives nothing", async () => {
-  const { drive, sync, store } = setup();
-  assert.equal(await sync.read("앱 신호.json"), undefined);
-  sync.connect("rt", "owner@example.com");
-  await sync.push(files());
-  assert.equal(await sync.read("앱 신호.json"), undefined);
-  drive.add({ name: "앱 신호.json", mimeType: "application/json", parents: [drive.find("YOLO UNIV/서버")!.id], text: "{\"requests\":[]}" });
-  assert.equal(await sync.read("앱 신호.json"), "{\"requests\":[]}");
-  drive.refreshError = "invalid_grant";
-  store.deleteValue("driveAccess");
-  await sync.push(files());
-  assert.equal(await sync.read("앱 신호.json"), undefined, "an expired link reads nothing");
-});
-
 test("a file the owner keeps anywhere in Drive is read by id, within the size limit", async () => {
   const { drive, sync } = setup();
   await assert.rejects(sync.download("f1", 100), /drive\/connect/);

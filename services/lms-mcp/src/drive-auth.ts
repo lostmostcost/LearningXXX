@@ -97,5 +97,5 @@ async function finish(request: Request, env: OwnerAuthEnv, deps: DriveAuthDeps, 
   }
   if (!token.refresh_token) return fail("구글이 오래 쓰는 로그인을 주지 않았습니다. 다시 연결하세요.");
   await deps.connect(token.refresh_token, owner);
-  return page("구글 드라이브를 연결했습니다", "<p>지금 한 번 쓰고, 이후 LMS를 확인할 때마다(30분) 내 드라이브의 <strong>YOLO UNIV/서버/</strong>를 갱신합니다. 이 창은 닫아도 됩니다.</p>");
+  return page("구글 드라이브를 연결했습니다", "<p>지금 한 번 쓰고, 이후 LMS를 수집하거나 자료·초안을 처리할 때마다 내 드라이브의 <strong>YOLO UNIV/서버/</strong>를 갱신합니다. 이 창은 닫아도 됩니다.</p>");
 }

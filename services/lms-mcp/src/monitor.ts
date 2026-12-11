@@ -2,7 +2,7 @@ import { watchedSeconds } from "@learningxxx/collector/learning-map";
 import { CookieJar, type StoredCookie } from "./cookie-jar.ts";
 import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
 import { AuthExpiredError, CanvasTokenError, LmsSession, type LmsSources } from "./lms.ts";
-import { buildAnnouncements, buildBriefing, buildCourses, buildLearningStatus, parseSeoulRange, QueryError, type QueryMeta } from "./queries.ts";
+import { buildAnnouncements, buildBriefing, buildLearningStatus, QueryError, type QueryMeta } from "./queries.ts";
 import { activeCourses, diffCourse, itemKey, itemUrl, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
 
 /**
@@ -313,32 +313,17 @@ export class Monitor {
     };
   }
 
-  async #refreshIfRequested(fresh?: boolean): Promise<void> {
-    if (!fresh) return;
-    const result = await this.run("요청");
-    if (result.outcome !== "ok" && result.outcome !== "partial") throw new QueryError(result.message);
-  }
-
-  /** Date-range briefing in Asia/Seoul (default today..+6d, max 31d). */
-  async briefing(input: { from?: string | undefined; to?: string | undefined; fresh?: boolean | undefined } = {}) {
-    parseSeoulRange(input, this.#now().getTime());
-    await this.#refreshIfRequested(input.fresh);
+  /** Date-range briefing in Asia/Seoul (default today..+6d, max 31d), including courses, lectures to watch and absences. */
+  briefing(input: { from?: string | undefined; to?: string | undefined } = {}) {
     return buildBriefing(this.#o.store.courses(), this.#queryMeta(), input, this.#now().getTime());
   }
 
-  /** Active courses list with IDs, LMS URLs and totals. */
-  async courses(input: { fresh?: boolean | undefined } = {}) {
-    await this.#refreshIfRequested(input.fresh);
-    return buildCourses(this.#o.store.courses(), this.#queryMeta());
-  }
-
   /** Full learning status for one course (optionally with live watched seconds), or all courses' summary + pending items. */
-  async learningStatus(input: { courseId?: string | undefined; includeProgress?: boolean | undefined; fresh?: boolean | undefined } = {}) {
-    await this.#refreshIfRequested(input.fresh);
+  async learningStatus(input: { courseId?: string | undefined; includeProgress?: boolean | undefined } = {}) {
     const courses = this.#o.store.courses();
     const wanted = input.courseId?.trim() || undefined;
     const target = wanted ? courses.find((c) => c.id === wanted) : undefined;
-    if (wanted && !target) throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_courses로 과목 ID를 확인하세요.");
+    if (wanted && !target) throw new QueryError("수강 과목 목록에 없는 과목입니다. lms_briefing으로 과목 ID를 확인하세요.");
 
     let progress: Map<string, number> | undefined;
     let progressError: string | undefined;
@@ -346,7 +331,7 @@ export class Monitor {
       const entries = Object.entries(target.videoDetailIds ?? {}).slice(0, MAX_PROGRESS_DETAILS);
       if (!entries.length) {
         if (target.items.some((i) => i.kind === "video") && !target.videoDetailIds) {
-          progressError = "영상 시청 시간을 읽으려면 fresh=true 또는 lms_collect_now로 먼저 한 번 갱신하세요.";
+          progressError = "영상 시청 시간을 읽으려면 lms_collect_now로 먼저 한 번 갱신하세요.";
         }
       } else {
         const readProgress = new Map<string, number>();
@@ -377,11 +362,7 @@ export class Monitor {
   }
 
   /** Recent announcements across courses (excerpt, author, read state, attachments, link), or one announcement in full. */
-  async announcements(input: { courseId?: string | undefined; announcementId?: string | undefined; days?: number | undefined; unreadOnly?: boolean | undefined; fresh?: boolean | undefined } = {}) {
-    if (input.announcementId?.trim() && !input.courseId?.trim()) {
-      throw new QueryError("공지 전문을 읽으려면 courseId도 함께 지정하세요.");
-    }
-    await this.#refreshIfRequested(input.fresh);
+  announcements(input: { courseId?: string | undefined; announcementId?: string | undefined; days?: number | undefined; unreadOnly?: boolean | undefined } = {}) {
     return buildAnnouncements(this.#o.store.courses(), this.#queryMeta(), input, this.#now().getTime());
   }
 }

@@ -14,6 +14,7 @@ import { SqlStore } from "./sql-store.ts";
 export interface Env extends OwnerAuthEnv {
   KHU_ID?: string;
   KHU_PASSWORD?: string;
+  CANVAS_TOKEN?: string;
   LMS_MONITOR: DurableObjectNamespace<LmsMonitorApi>;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
@@ -34,7 +35,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   #m(): Monitor {
     this.#monitor ??= new Monitor({
       store: new SqlStore(this.ctx.storage.sql),
-      credentials: () => (this.env.KHU_ID && this.env.KHU_PASSWORD ? { schoolId: this.env.KHU_ID, password: this.env.KHU_PASSWORD } : undefined),
+      credentials: () => (this.env.KHU_ID && this.env.KHU_PASSWORD ? { schoolId: this.env.KHU_ID, password: this.env.KHU_PASSWORD, canvasToken: this.env.CANVAS_TOKEN } : undefined),
     });
     return this.#monitor;
   }

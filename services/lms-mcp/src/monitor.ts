@@ -30,6 +30,8 @@ export interface MonitorStore {
 export interface Credentials {
   schoolId: string;
   password: string;
+  /** Optional Canvas access token (Canvas 설정 → 승인된 통합), used for Canvas instead of the cookies. */
+  canvasToken?: string | undefined;
 }
 
 export interface RunResult {
@@ -103,7 +105,7 @@ export class Monitor {
     if (block) store.deleteValue("loginBlock");
 
     const jar = new CookieJar({ saved: store.getValue<StoredCookie[]>("cookies") ?? [], now: () => this.#now().getTime(), ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}) });
-    const session = new LmsSession(jar, { now: () => this.#now().getTime(), trace: (s) => trace.push(s) });
+    const session = new LmsSession(jar, { now: () => this.#now().getTime(), trace: (s) => trace.push(s), canvasToken: credentials.canvasToken });
     const saveJar = () => store.setValue("cookies", jar.toJSON());
     const login = await session.ensureSignedIn(credentials);
     saveJar();

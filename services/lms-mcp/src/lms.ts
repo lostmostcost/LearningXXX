@@ -44,8 +44,16 @@ export class LmsSession {
   readonly #now: () => number;
   readonly #trace: (step: string) => void;
 
-  constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void } = {}) {
+  readonly #canvasToken: string | undefined;
+
+  /**
+   * `canvasToken`: the owner's own Canvas access token, if saved. As in the app
+   * (lms-session.ts createLmsClient), Canvas gets that token or, without one,
+   * only the sign-in cookies; the LearningX token goes to LearningX alone.
+   */
+  constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void; canvasToken?: string | undefined } = {}) {
     this.#jar = jar;
+    this.#canvasToken = options.canvasToken || undefined;
     this.#now = options.now ?? (() => Date.now());
     this.#trace = options.trace ?? (() => undefined);
   }
@@ -66,17 +74,18 @@ export class LmsSession {
     }, credentials.schoolId, credentials.password);
   }
 
-  #authHeaders = async (): Promise<Record<string, string>> => {
+  #learningxHeaders = (): Record<string, string> => {
     const token = this.token();
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
   canvas(): CanvasClient {
-    return new CanvasClient({ getAuthHeaders: this.#authHeaders, fetch: this.#jar.fetch });
+    const token = this.#canvasToken;
+    return new CanvasClient({ getAuthHeaders: async () => (token ? { Authorization: `Bearer ${token}` } : {}), fetch: this.#jar.fetch });
   }
 
   async #learningx(path: string): Promise<unknown> {
-    const response = await this.#jar.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...(await this.#authHeaders()), Accept: "application/json" }, redirect: "manual" });
+    const response = await this.#jar.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...this.#learningxHeaders(), Accept: "application/json" }, redirect: "manual" });
     if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
       await response.body?.cancel();
       throw new AuthExpiredError();

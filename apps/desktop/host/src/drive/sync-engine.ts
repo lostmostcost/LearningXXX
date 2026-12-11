@@ -91,7 +91,7 @@ export interface LocalView {
   keepRemote: ReadonlySet<Category>;
 }
 
-export interface Progress { done: number; current?: string | undefined }
+export interface Progress { done: number; total?: number; current?: string | undefined }
 
 const MAX_IMPORT = 300 * 1024 ** 2;
 const MAX_MEMO_BYTES = 1_000_000;
@@ -101,6 +101,15 @@ export const keyHash = (key: string) => hex(key).slice(0, 32);
 const fpHash = (fp: string) => hex(fp).slice(0, 32);
 const pathOf = (segments: readonly string[]) => segments.join("/");
 const editedTitle = (name: string) => { const ext = extname(name); return `${ext ? name.slice(0, -ext.length) : name} (Drive에서 고침)`; };
+
+/** Korean particle after a name: 받침 decides 은/는, 을/를, 이/가. Names ending in a letter or digit read as 받침-less except for a few sounds. */
+export function josa(name: string, withFinal: string, without: string): string {
+  const base = name.replace(/\.[A-Za-z0-9]{1,5}$/, "").trim();
+  const last = base.at(-1) ?? "";
+  const code = last.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 ? withFinal : without;
+  return /[013678LMNRlmnr]$/.test(last) ? withFinal : without;
+}
 
 export class SyncEngine {
   readonly #drive: DriveClient;
@@ -118,7 +127,8 @@ export class SyncEngine {
 
   async run(state: SyncState, local: LocalView, save: () => Promise<void>, signal?: AbortSignal): Promise<void> {
     this.#done = 0;
-    const step = async (current?: string) => { this.#done++; this.#progress({ done: this.#done, current }); await save(); signal?.throwIfAborted(); };
+    let total: number | undefined;
+    const step = async (current?: string) => { this.#done++; this.#progress({ done: this.#done, current, ...(total ? { total: Math.max(total, this.#done) } : {}) }); await save(); signal?.throwIfAborted(); };
     await mkdir(this.#tmp, { recursive: true, mode: 0o700 });
 
     // 1. The root folder, found again after a reinstall or on a second Mac.
@@ -225,6 +235,10 @@ export class SyncEngine {
     const entries = new Map<string, LocalEntry>();
     for (const course of local.courses) for (const e of course.entries) if (!state.tombstones.includes(e.key)) entries.set(e.key, e);
     const courseName = (courseId: string) => local.courses.find((c) => c.courseId === courseId)?.folder.at(-1) ?? "과목";
+    // How much is left, so the student sees "120 / 591" rather than a count with no end.
+    total = fresh.length + [...entries.keys()].filter((k) => !state.files[k] || entries.get(k)!.fingerprint !== state.files[k]!.fp || edited.has(k)).length
+      + Object.keys(state.files).filter((k) => deleted.has(k) || (!entries.has(k) && local.certain.has(state.files[k]!.courseId) && !local.keepRemote.has(state.files[k]!.category))).length;
+    if (total) this.#progress({ done: 0, total });
     for (const key of Object.keys(state.files)) {
       const s = state.files[key]!, entry = entries.get(key);
       if (deleted.has(key)) {
@@ -280,18 +294,18 @@ export class SyncEngine {
       const path = f.parents.map((p) => folderMap.get(p)).find((p) => p !== undefined) ?? "";
       const segments = path ? path.split("/") : [];
       const course = local.courses.find((c) => c.folder.length <= segments.length && c.folder.every((s, i) => segments[i] === s));
-      if (!course) { state.ignored[f.id] = f.name; this.#notice(`드라이브의 '${f.name}'은 과목 폴더 밖에 있어 가져오지 않았습니다.`); await save(); continue; }
+      if (!course) { state.ignored[f.id] = f.name; this.#notice(`드라이브의 '${f.name}'${josa(f.name, "은", "는")} 과목 폴더 밖에 있어 가져오지 않았습니다.`); await save(); continue; }
       const native = f.mimeType === GOOGLE_DOC;
       const name = native ? `${f.name}.md` : f.name;
-      if (f.mimeType.startsWith("application/vnd.google-apps.") && !native) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'은 구글 문서가 아닌 구글 파일이라 가져오지 않았습니다.`); await save(); continue; }
-      if (!this.#inbound.supported(name) || (f.size ?? 0) > MAX_IMPORT) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'은 앱이 받는 형식(PDF·문서·표·한글·이미지·텍스트, 300MB까지)이 아니라 드라이브에만 둡니다.`); await save(); continue; }
+      if (f.mimeType.startsWith("application/vnd.google-apps.") && !native) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'${josa(f.name, "은", "는")} 구글 문서가 아닌 구글 파일이라 가져오지 않았습니다.`); await save(); continue; }
+      if (!this.#inbound.supported(name) || (f.size ?? 0) > MAX_IMPORT) { state.ignored[f.id] = f.name; this.#notice(`'${f.name}'${josa(f.name, "은", "는")} 앱이 받는 형식(PDF·문서·표·한글·이미지·텍스트, 300MB까지)이 아니라 드라이브에만 둡니다.`); await save(); continue; }
       const weekId = course.weeks.get(segments[course.folder.length] ?? "");
       const own = await this.#download(f, async (file) => this.#inbound.importExternal({ courseId: course.courseId, weekId, path: file, name }));
       const key = `external:${own.resourceId}`;
       state.files[key] = { id: f.id, courseId: course.courseId, category: "external", parent: f.parents[0]!, name: f.name, fp: own.sha256, md5: f.md5, modified: f.modifiedTime, ...(native ? { native: true } : {}) };
       const tagged = await this.#drive.update(f.id, { appProperties: this.#tags(state, key, own.sha256) }).catch(() => undefined);
       if (tagged) state.files[key]!.modified = tagged.modifiedTime;
-      this.#notice(`드라이브에 새로 넣은 '${f.name}'을 ${course.folder.at(-1)}의 직접 추가한 자료로 가져왔습니다.`);
+      this.#notice(`드라이브에 새로 넣은 '${f.name}'${josa(f.name, "을", "를")} ${course.folder.at(-1)}의 직접 추가한 자료로 가져왔습니다.`);
       await step(f.name);
     }
 
@@ -365,7 +379,7 @@ export class SyncEngine {
     const accept = () => Object.assign(s, { md5: remote.md5, modified: remote.modifiedTime });
     if (entry.edit.type === "memo") {
       const memo = entry.edit;
-      if ((remote.size ?? 0) > MAX_MEMO_BYTES) { accept(); this.#notice(`드라이브에서 고친 메모 '${entry.name}'가 너무 길어 앱에 반영하지 않았습니다.`); return; }
+      if ((remote.size ?? 0) > MAX_MEMO_BYTES) { accept(); this.#notice(`드라이브에서 고친 메모 '${entry.name}'${josa(entry.name, "이", "가")} 너무 길어 앱에 반영하지 않았습니다.`); return; }
       const text = await this.#download(remote, async (path) => (await readFile(path, "utf8")).replace(/\r\n/g, "\n"));
       await this.#inbound.saveMemo(entry.courseId, memo.weekId, text);
       Object.assign(s, { fp: hex(text) }); accept();
@@ -377,7 +391,7 @@ export class SyncEngine {
       Object.assign(s, { fp: own.sha256 }); accept();
       return;
     }
-    if (!this.#inbound.supported(entry.name) || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'은 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
+    if (!this.#inbound.supported(entry.name) || (remote.size ?? 0) > MAX_IMPORT) { accept(); this.#notice(`드라이브에서 고친 '${entry.name}'${josa(entry.name, "은", "는")} 앱이 받는 형식이 아니라 드라이브 판을 그대로 둡니다.`); return; }
     // A read-only app file: the edited version becomes the student's own copy, in the same week.
     const own = await this.#download(remote, (path) => this.#inbound.importExternal({ courseId: entry.courseId, weekId: entry.weekId, path, name: entry.name, title: editedTitle(entry.name) }));
     const next = `external:${own.resourceId}`;
@@ -386,7 +400,7 @@ export class SyncEngine {
     await this.#drive.update(s.id, { appProperties: this.#tags(state, next, own.sha256) }).catch(() => undefined);
     if (!state.tombstones.includes(key)) state.tombstones.push(key);
     this.#remember(state, { key, title: entry.title, course: entry.folder[1] ?? "", courseId: entry.courseId, at: this.#now().toISOString(), reason: "replaced" });
-    this.#notice(`드라이브에서 고친 '${entry.name}'을 직접 추가한 자료 '${own.title}'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다.`);
+    this.#notice(`드라이브에서 고친 '${entry.name}'${josa(entry.name, "을", "를")} 직접 추가한 자료 '${own.title}'로 가져왔습니다. 앱의 원래 자료도 그대로 있습니다.`);
   }
 
   async #removedInDrive(state: SyncState, key: string, s: FileState, entry: LocalEntry | undefined, course: string) {
@@ -402,7 +416,7 @@ export class SyncEngine {
       if (!state.tombstones.includes(key)) state.tombstones.push(key);
       this.#remember(state, { key, title, course, courseId: s.courseId, at, reason: "drive-deleted" });
     }
-    this.#notice(`드라이브에서 지운 '${title}'을 앱에서도 뺐습니다. 설정 › 구글 드라이브에서 되살릴 수 있습니다.`);
+    this.#notice(`드라이브에서 지운 '${title}'${josa(title, "을", "를")} 앱에서도 뺐습니다. 설정 › 구글 드라이브에서 되살릴 수 있습니다.`);
   }
 
   /** Past the list's length a tombstone stays (the file is not uploaded again) but can no longer be restored from the list. */

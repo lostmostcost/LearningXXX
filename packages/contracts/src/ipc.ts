@@ -85,7 +85,7 @@ export const DriveSyncStatus = z.object({
   /** Google ended the sign-in (revoked, or expired): connect again. */
   needsReconnect: z.boolean(),
   phase: z.enum(["idle", "connecting", "syncing"]),
-  progress: z.object({ done: z.number().int().nonnegative(), current: z.string().optional() }).optional(),
+  progress: z.object({ done: z.number().int().nonnegative(), total: z.number().int().nonnegative().optional(), current: z.string().optional() }).optional(),
   paused: z.boolean(),
   uploadRecordings: z.boolean(),
   uploadVideos: z.boolean(),

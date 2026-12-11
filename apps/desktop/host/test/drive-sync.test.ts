@@ -265,3 +265,11 @@ test("a file moved out of YOLO UNIV stays where the student put it; the app's co
   assert.equal(drive.byName("내 메모.md").length, 2);
   assert.equal(drive.folderOf(id), "내 드라이브");
 });
+
+test("notices pick the Korean particle from the name's last sound", async () => {
+  const { josa } = await import("../src/drive/sync-engine.ts");
+  assert.equal(josa("테스트", "을", "를"), "를");
+  assert.equal(josa("1주차 실습 안내.pdf", "을", "를"), "를");
+  assert.equal(josa("0001_푸드트랜드_202601.pdf", "을", "를"), "을");
+  assert.equal(josa("내 메모.md", "이", "가"), "가");
+});

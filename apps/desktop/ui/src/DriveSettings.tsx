@@ -14,6 +14,17 @@ const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFi
  * "YOLO UNIV/<학기>/<과목>/<주차>" in Drive, where other devices and a cloud
  * AI can read it. Recordings and lecture videos only when turned on here.
  */
+/** 을/를 after a file name (extension ignored), by the last syllable's 받침. */
+function objectJosa(name: string): string {
+  const last = name.replace(/\.[A-Za-z0-9]{1,5}$/, "").trim().at(-1) ?? "";
+  const code = last.charCodeAt(0);
+  if (code >= 0xac00 && code <= 0xd7a3) return (code - 0xac00) % 28 ? "을" : "를";
+  return /[013678LMNRlmnr]$/.test(last) ? "을" : "를";
+}
+
+/** Above this, Google reports a school's or company's shared pool, not the student's own space: not shown. */
+const POOLED = 50 * 1024 ** 4;
+
 export function DriveSettings() {
   const [status, setStatus] = useState<DriveSyncStatus>();
   const [message, setMessage] = useState('');
@@ -40,13 +51,13 @@ export function DriveSettings() {
   const syncing = status.phase === 'syncing', connecting = status.phase === 'connecting';
   const summary = !status.connected ? '연결 안 됨'
     : status.needsReconnect ? '다시 연결 필요'
-    : syncing ? `동기화 중${status.progress?.done ? ` · ${status.progress.done}개 처리` : ''}`
+    : syncing ? `동기화 중${status.progress?.total ? ` · ${status.progress.done} / ${status.progress.total}개` : status.progress?.done ? ` · ${status.progress.done}개 처리` : ''}`
     : status.paused ? '일시 중지됨'
     : status.lastSyncAt ? `마지막 동기화 ${formatSeoul(status.lastSyncAt)}` : '첫 동기화 대기 중';
 
   return <section className="drive-setting">
     <h3>구글 드라이브 동기화</h3>
-    <p className="meta">{status.connected ? `${status.email ?? '구글 계정'} · ` : ''}{summary}{status.connected ? ` · 파일 ${status.files}개` : ''}{status.storage?.limit ? ` · 드라이브 ${size(status.storage.usage)} / ${size(status.storage.limit)} 사용` : ''}</p>
+    <p className="meta">{status.connected ? `${status.email ?? '구글 계정'} · ` : ''}{summary}{status.connected ? ` · 파일 ${status.files}개` : ''}{status.storage?.limit && status.storage.limit < POOLED ? ` · 드라이브 ${size(status.storage.usage)} / ${size(status.storage.limit)} 사용` : ''}</p>
     {!status.configured ? <p role="alert">이 앱 빌드에는 구글 연결 설정이 아직 없습니다. 배포판에서 쓸 수 있습니다.</p> : null}
     {status.configured && !status.available ? <p role="alert">이 Mac에서 안전한 저장소(키체인)를 쓸 수 없어 구글 로그인을 저장할 수 없습니다.</p> : null}
     {status.needsReconnect ? <p role="alert">구글이 로그인을 끝냈습니다(연결 해제 또는 만료). 다시 연결하면 이어서 동기화합니다.</p> : null}
@@ -85,7 +96,7 @@ export function DriveSettings() {
       </ul>
     </Details>
     {status.removed.length ? <Details title={`드라이브에서 지운 항목 ${status.removed.length}개`}>
-      <ul className="drive-removed">{status.removed.map(r => <li key={r.key}><span>{r.course} · {r.title}<small>{r.reason === 'replaced' ? '드라이브에서 고친 사본으로 대체' : '드라이브에서 지움'} · {formatSeoul(r.at)}</small></span><button disabled={busy} onClick={() => void act(() => invoke('drive.restore', { key: r.key }), `'${r.title}'을 되살렸습니다. 다음 동기화 때 다시 올립니다.`)}>되살리기</button></li>)}</ul>
+      <ul className="drive-removed">{status.removed.map(r => <li key={r.key}><span>{r.course} · {r.title}<small>{r.reason === 'replaced' ? '드라이브에서 고친 사본으로 대체' : '드라이브에서 지움'} · {formatSeoul(r.at)}</small></span><button disabled={busy} onClick={() => void act(() => invoke('drive.restore', { key: r.key }), `'${r.title}'${objectJosa(r.title)} 되살렸습니다. 다음 동기화 때 다시 올립니다.`)}>되살리기</button></li>)}</ul>
     </Details> : null}
     {status.notices.length ? <Details title="최근 동기화 기록">
       <ul className="meta drive-notices">{status.notices.map((n, i) => <li key={`${n.at}-${i}`}>{formatSeoul(n.at)} · {n.text}</li>)}</ul>

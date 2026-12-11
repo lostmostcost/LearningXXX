@@ -78,6 +78,12 @@ export function DriveSettings() {
       <button disabled={busy} onClick={() => setConfirm('disconnect')}>연결 끊기</button>
     </div>}
 
+    {status.connected && status.server ? <div className="drive-server" aria-label="LMS 감시 서버">
+      <p className="meta"><b>LMS 감시 서버</b> · {status.server.checkedAt ? `마지막 확인 ${formatSeoul(status.server.checkedAt)}` : '확인 기록 없음'}{status.server.outcome === 'ok' || status.server.outcome === 'partial' ? ' · 정상' : status.server.message ? ` · ${status.server.message}` : ''}</p>
+      {status.server.loginBlocked ? <p role="alert">학교가 서버에 저장된 학번·비밀번호를 거절해 서버가 확인을 멈췄습니다. 서버 비밀값을 고쳐 주세요.</p> : null}
+      <p className="meta">서버가 드라이브 <b>YOLO UNIV › 서버</b>에 남긴 새 소식은 Mac 알림으로 알려 드립니다.{status.inbox ? ` 드라이브 '받은 녹음'으로 온 녹음 ${status.inbox}개가 과목의 녹음 → '다른 앱으로 녹음한 파일 가져오기'에서 기다립니다.` : ''}</p>
+    </div> : null}
+
     <fieldset className="automation-group" disabled={busy}>
       <legend>녹음·영상 원본 (선택, 용량이 큼)</legend>
       <label className="automation-item"><input type="checkbox" checked={status.uploadRecordings} onChange={e => e.target.checked ? setConfirm('recordings') : void act(() => invoke('drive.configure', { uploadRecordings: false }), '녹음 원본 올리기를 껐습니다. 이미 올린 원본은 드라이브에 남습니다.')} /><span><strong>내 녹음 원본 올리기</strong><small className="meta">전사는 계속 이 Mac에서 합니다. 앱이 이 Mac에서 원본을 정리해도 드라이브의 원본은 남습니다.</small></span></label>

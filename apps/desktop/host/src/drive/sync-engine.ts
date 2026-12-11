@@ -108,6 +108,11 @@ export interface LocalView {
 export interface Progress { done: number; total?: number; current?: string | undefined }
 
 const MAX_IMPORT = 300 * 1024 ** 2;
+/**
+ * Folders right under YOLO UNIV that the owner's LMS server (services/lms-mcp)
+ * writes and the server bridge reads: never the student's own materials.
+ */
+export const SERVER_FOLDERS: ReadonlySet<string> = new Set(["서버", "받은 녹음"]);
 const MAX_MEMO_BYTES = 1_000_000;
 const MAX_REMOVED = 300;
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -254,7 +259,12 @@ export class SyncEngine {
     for (const course of local.courses) for (const e of course.entries) if (!state.tombstones.includes(e.key)) entries.set(e.key, e);
     const courseName = (courseId: string) => local.courses.find((c) => c.courseId === courseId)?.folder.at(-1) ?? "과목";
     // How much is left, so the student sees "120 / 591" rather than a count with no end.
-    total = fresh.length + [...entries.keys()].filter((k) => !state.files[k] || entries.get(k)!.fingerprint !== state.files[k]!.fp || edited.has(k)).length
+    const folderPaths = known();
+    const inServerFolder = (f: RemoteFile) => {
+      const path = f.parents.map((p) => folderPaths.get(p)).find((p) => p !== undefined);
+      return !!path && SERVER_FOLDERS.has(path.split("/")[0]!);
+    };
+    total = fresh.filter((f) => !inServerFolder(f)).length + [...entries.keys()].filter((k) => !state.files[k] || entries.get(k)!.fingerprint !== state.files[k]!.fp || edited.has(k)).length
       + Object.keys(state.files).filter((k) => deleted.has(k) || (!entries.has(k) && local.certain.has(state.files[k]!.courseId) && !local.keepRemote.has(state.files[k]!.category))).length;
     if (total) this.#progress({ done: 0, total });
     for (const key of Object.keys(state.files)) {
@@ -316,6 +326,7 @@ export class SyncEngine {
     for (const f of fresh) {
       const path = f.parents.map((p) => folderMap.get(p)).find((p) => p !== undefined) ?? "";
       const segments = path ? path.split("/") : [];
+      if (segments.length && SERVER_FOLDERS.has(segments[0]!)) continue;
       const course = local.courses.find((c) => c.folder.length <= segments.length && c.folder.every((s, i) => segments[i] === s));
       if (!course) { state.ignored[f.id] = f.name; this.#notice(`드라이브의 '${f.name}'${josa(f.name, "은", "는")} 과목 폴더 밖에 있어 가져오지 않았습니다.`); await save(); continue; }
       const native = f.mimeType === GOOGLE_DOC;

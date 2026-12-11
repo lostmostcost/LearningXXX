@@ -40,6 +40,8 @@ export interface DriveClient {
   startPageToken(): Promise<string>;
   changes(pageToken: string): Promise<{ changes: RemoteChange[]; next?: string | undefined; newStartPageToken?: string | undefined }>;
   tagged(tag: string, pageToken?: string): Promise<{ files: RemoteFile[]; next?: string | undefined }>;
+  /** Files and folders directly in a folder (not trashed). */
+  children(parentId: string): Promise<RemoteFile[]>;
   download(id: string, dest: string, exportAs?: string): Promise<void>;
 }
 
@@ -127,6 +129,18 @@ export class GoogleDrive implements DriveClient {
     if (pageToken) params.set("pageToken", pageToken);
     const r = await this.#json<{ files: RawFile[]; nextPageToken?: string }>(`${API}/files?${params}`);
     return { files: r.files.map(parse), next: r.nextPageToken };
+  }
+  async children(parentId: string) {
+    const out: RemoteFile[] = [];
+    let pageToken: string | undefined;
+    do {
+      const params = new URLSearchParams({ q: `${q(parentId)} in parents and trashed = false`, fields: `nextPageToken,files(${FIELDS})`, pageSize: "1000", spaces: "drive" });
+      if (pageToken) params.set("pageToken", pageToken);
+      const r = await this.#json<{ files: RawFile[]; nextPageToken?: string }>(`${API}/files?${params}`);
+      out.push(...r.files.map(parse));
+      pageToken = r.nextPageToken;
+    } while (pageToken);
+    return out;
   }
   async download(id: string, dest: string, exportAs?: string) {
     const url = exportAs ? `${API}/files/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(exportAs)}` : `${API}/files/${encodeURIComponent(id)}?alt=media`;

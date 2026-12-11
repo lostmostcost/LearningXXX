@@ -120,6 +120,10 @@ export const DriveSyncStatus = z.object({
   /** Files in the Drive folders the app does not take in. */
   ignored: z.number().int().nonnegative(),
   storage: z.object({ usage: z.number().nonnegative(), limit: z.number().nonnegative().optional() }).optional(),
+  /** The owner's LMS server (services/lms-mcp) as its 서버/서버 상태.json in Drive says; absent without one. */
+  server: z.object({ checkedAt: z.string().optional(), lastGoodRun: z.string().optional(), outcome: z.string().max(40).optional(), message: z.string().max(500).optional(), loginBlocked: z.boolean() }).optional(),
+  /** Recordings that came through Drive's 받은 녹음 folder and wait to be imported. */
+  inbox: z.number().int().nonnegative().optional(),
 });
 export type DriveSyncStatus = z.infer<typeof DriveSyncStatus>;
 
@@ -538,10 +542,11 @@ export const IpcChannels = {
    * each (readable, size, duration) and keeps the paths; the screen gets names only.
    */
   "media.chooseAudio": {
-    request: z.object({}),
+    /** `drive_inbox`: the recordings that came through Drive's 받은 녹음 folder instead of a file picker; `courseId` marks those its time suggests for that course. */
+    request: z.object({ source: z.enum(["files", "drive_inbox"]).optional(), courseId: Id.optional() }),
     response: z.object({
       planId: Id.optional(),
-      files: z.array(z.object({ id: Id, name: z.string().max(200), bytes: z.number().int().nonnegative(), durationMs: z.number().int().positive().optional(), startedAt: UtcTimestamp, problem: z.string().max(200).optional() })),
+      files: z.array(z.object({ id: Id, name: z.string().max(200), bytes: z.number().int().nonnegative(), durationMs: z.number().int().positive().optional(), startedAt: UtcTimestamp, problem: z.string().max(200).optional(), suggested: z.boolean().optional() })),
     }),
   },
   /** Copies the chosen files as recordings of the course, each under the week (and lecture) the user set; then transcribed. */

@@ -1,8 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { OAuthProvider, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import { DraftError, draftFiles, Drafts } from "./drafts.ts";
 import { DriveSync } from "./drive.ts";
+import { Rules, rulesFile, SIGNAL_FILE } from "./rules.ts";
 import { handleDriveAuth } from "./drive-auth.ts";
-import { handleMcp, type ToolApi } from "./mcp.ts";
+import { handleMcp, ToolError, type ToolApi } from "./mcp.ts";
 import { Monitor, type RunResult } from "./monitor.ts";
 import { handleOwnerAuth, type OwnerAuthEnv, type OwnerProps } from "./owner-auth.ts";
 import { serverFiles, type Overview, type ServerState } from "./server-files.ts";
@@ -33,7 +35,16 @@ export interface LmsMonitorApi {
   get(courseId: string, ref: string): Promise<unknown>;
   status(): Promise<unknown>;
   connectDrive(refreshToken: string, email: string): Promise<string>;
+  saveDraft(input: Parameters<ToolApi["saveDraft"]>[0]): Promise<Refusable>;
+  drafts(courseId?: string): Promise<unknown>;
+  draft(draftId: string): Promise<unknown>;
+  submit(draftId: string, resubmit: boolean): Promise<Refusable>;
+  rules(): Promise<unknown>;
+  setRules(input: Parameters<ToolApi["setRules"]>[0]): Promise<Refusable>;
 }
+
+/** Error classes do not survive the Durable Object call, so a refusal comes back as a value. */
+type Refusable = { refused: string } | { result: unknown };
 
 /** Changes kept in 서버/변화 기록.jsonl (the monitor keeps 180 days). */
 const LOG_LIMIT = 5000;
@@ -42,6 +53,74 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   #monitor: Monitor | undefined;
   #drive: DriveSync | undefined;
   #store: SqlStore | undefined;
+  #drafts: Drafts | undefined;
+  #rulesStore: Rules | undefined;
+  /** Within one alarm chain the app's signals are read once. */
+  #signalsRead = false;
+
+  #ru(): Rules {
+    this.#rulesStore ??= new Rules({ store: this.#sql(), drafts: this.#dr(), courses: () => this.#sql().courses(), record: (change) => this.#m().record(change) });
+    return this.#rulesStore;
+  }
+
+  async rules() {
+    const r = this.#ru();
+    return { paused: r.paused(), rules: r.list(), dailyLimit: 1, usedToday: r.usedToday(), upcoming: r.plan().map((p) => ({ ruleId: p.rule.id, course: p.rule.course, assignment: p.assignment, dueAt: p.dueAt, sendFrom: p.sendFrom, draftId: p.draft?.id ?? null })) };
+  }
+
+  async setRules(input: Parameters<ToolApi["setRules"]>[0]): Promise<Refusable> {
+    const out = await this.#refusable(() => {
+      const given = [input.add, input.remove, input.paused].filter((x) => x !== undefined).length;
+      if (given !== 1) throw new DraftError("add, remove, paused 중 하나만 주세요.");
+      if (input.paused !== undefined) { this.#ru().setPaused(input.paused); return { paused: input.paused }; }
+      return input.add ? { added: this.#ru().add(input.add) } : { removed: this.#ru().remove(input.remove!) };
+    });
+    console.log(JSON.stringify({ rules: "result" in out ? (input.add ? "추가" : input.remove ? "삭제" : input.paused ? "멈춤" : "다시 켬") : "거절" }));
+    await this.#pushSoon();
+    return out;
+  }
+
+  #dr(): Drafts {
+    this.#drafts ??= new Drafts({
+      store: this.#sql(),
+      courses: () => this.#sql().courses(),
+      withLms: (work) => this.#m().withLms(work),
+      record: (change) => this.#m().record(change),
+    });
+    return this.#drafts;
+  }
+
+  async #refusable(work: () => unknown): Promise<Refusable> {
+    try {
+      return { result: await work() };
+    } catch (error) {
+      if (error instanceof DraftError) return { refused: error.message };
+      throw error;
+    }
+  }
+
+  async #pushSoon(): Promise<void> {
+    if (this.#d().status().connected) await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+
+  async saveDraft(input: Parameters<ToolApi["saveDraft"]>[0]): Promise<Refusable> {
+    const out = await this.#refusable(() => {
+      const d = this.#dr().save(input);
+      return { id: d.id, course: d.course, assignment: d.assignment, kind: d.kind, bytes: d.bytes, dueAt: d.dueAt, next: "소유자가 확인하면 assignment_submit(draftId)으로 제출합니다." };
+    });
+    await this.#pushSoon();
+    return out;
+  }
+
+  async drafts(courseId?: string) { return { drafts: this.#dr().list(courseId) }; }
+  async draft(draftId: string) { return this.#dr().get(draftId); }
+
+  async submit(draftId: string, resubmit: boolean): Promise<Refusable> {
+    const out = await this.#refusable(() => this.#dr().submit(draftId, { resubmit }));
+    console.log(JSON.stringify({ submit: "result" in out ? "제출함" : "거절·실패" }));
+    await this.#pushSoon();
+    return out;
+  }
 
   #sql(): SqlStore {
     this.#store ??= new SqlStore(this.ctx.storage.sql);
@@ -69,11 +148,29 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     // Steps and statuses only (school-login.ts trace): never an id, password or cookie.
     console.log(JSON.stringify({ run: result.reason, outcome: result.outcome, courses: result.courses, changes: result.changes, trace: result.trace }));
     // Drive gets its own invocation (an alarm), so the LMS reads and the Drive writes each stay inside the per-invocation request limit.
-    if (this.#d().status().connected) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    // Rules and Drive run in the alarm, each in its own invocation.
+    if (this.#d().status().connected || this.#ru().list().length) await this.ctx.storage.setAlarm(Date.now() + 1000);
     return result;
   }
 
+  /**
+   * After a check: first at most one rule submission (its own invocation, for
+   * the request limit), then, in the next alarm, the Drive write.
+   */
   async alarm(): Promise<void> {
+    // The app's requests (pause, resume, remove a rule) come first, so a paused rule never fires.
+    if (this.#d().status().connected && !this.#signalsRead) {
+      this.#signalsRead = true;
+      const applied = this.#ru().applySignals(await this.#d().read(SIGNAL_FILE));
+      if (applied.length) console.log(JSON.stringify({ signals: applied }));
+    }
+    const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
+    if (ruled) {
+      console.log(JSON.stringify({ rule: ruled }));
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return;
+    }
+    this.#signalsRead = false;
     console.log(JSON.stringify({ drive: await this.#pushDrive() }));
   }
 
@@ -81,7 +178,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const m = this.#m();
     const s = m.status();
     const state: ServerState = { ...s, lastRun: s.lastRun ? (({ trace: _t, ...rest }) => rest)(s.lastRun) : undefined };
-    return this.#d().push(serverFiles({ overview: m.overview() as unknown as Overview, changes: m.changes(0, LOG_LIMIT, LOG_LIMIT).changes, state }));
+    return this.#d().push([...serverFiles({ overview: m.overview() as unknown as Overview, changes: m.changes(0, LOG_LIMIT, LOG_LIMIT).changes, state }), ...draftFiles(this.#dr()), rulesFile(this.#ru())]);
   }
 
   async connectDrive(refreshToken: string, email: string): Promise<string> {
@@ -98,6 +195,11 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
 }
 
 const monitor = (env: Env): LmsMonitorApi => env.LMS_MONITOR.get(env.LMS_MONITOR.idFromName("owner"));
+
+function unwrap(out: Refusable): unknown {
+  if ("refused" in out) throw new ToolError(out.refused);
+  return out.result;
+}
 
 const apiHandler = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -117,6 +219,12 @@ const apiHandler = {
         if (s.lastRun) delete (s.lastRun as Partial<RunResult>).trace;
         return s;
       },
+      saveDraft: async (input) => unwrap(await m.saveDraft(input)),
+      drafts: (courseId) => m.drafts(courseId),
+      draft: (draftId) => m.draft(draftId),
+      submit: async (draftId, resubmit) => unwrap(await m.submit(draftId, resubmit)),
+      rules: () => m.rules(),
+      setRules: async (input) => unwrap(await m.setRules(input)),
     };
     return handleMcp(request, api);
   },

@@ -1,4 +1,5 @@
 import { CookieJar, type StoredCookie } from "./cookie-jar.ts";
+import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
 import { AuthExpiredError, LmsSession, type LmsSources } from "./lms.ts";
 import { activeCourses, diffCourse, itemKey, kindLabel, readCourse, type Change, type CourseSnapshot, type Detail } from "./snapshot.ts";
 
@@ -52,6 +53,9 @@ interface LoginBlock {
   at: string;
 }
 
+/** The LMS cannot be used for writing now; the message is Korean, for the owner. */
+export class LmsUnavailable extends Error {}
+
 const KEEP_CHANGES_DAYS = 180;
 /** Days ahead that count as "upcoming" in the overview. */
 const UPCOMING_DAYS = 14;
@@ -73,6 +77,7 @@ export interface MonitorOptions {
 export class Monitor {
   readonly #o: MonitorOptions;
   #running: Promise<RunResult> | undefined;
+  #lock: Promise<unknown> = Promise.resolve();
 
   constructor(options: MonitorOptions) {
     this.#o = options;
@@ -83,8 +88,54 @@ export class Monitor {
   }
 
   run(reason: string): Promise<RunResult> {
-    this.#running ??= this.#run(reason).finally(() => { this.#running = undefined; });
+    this.#running ??= this.#exclusive(() => this.#run(reason)).finally(() => { this.#running = undefined; });
     return this.#running;
+  }
+
+  /** One LMS sign-in at a time: a check and a submission never share or race the cookie jar. */
+  #exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#lock.catch(() => undefined).then(work);
+    this.#lock = next;
+    return next;
+  }
+
+  /**
+   * Signs in (the same rules as a check: a refused login is never retried) and
+   * hands `work` the LMS for writing. Throws LmsUnavailable, in Korean, when it cannot.
+   */
+  withLms<T>(work: (http: CanvasHttp) => Promise<T>): Promise<T> {
+    return this.#exclusive(async () => {
+      const credentials = this.#o.credentials();
+      if (!credentials) throw new LmsUnavailable("학교 학번·비밀번호가 Worker 비밀값에 없습니다.");
+      const fp = await fingerprint(credentials);
+      const block = this.#o.store.getValue<LoginBlock>("loginBlock");
+      if (block && block.fingerprint === fp) throw new LmsUnavailable("학교가 저장된 학번·비밀번호를 거절해 서버가 멈춰 있습니다. 비밀값을 고친 뒤 다시 시도하세요.");
+      const { session, saveJar } = this.#session(credentials, []);
+      const login = await session.ensureSignedIn(credentials);
+      saveJar();
+      if (login === "rejected") {
+        this.#o.store.setValue("loginBlock", { fingerprint: fp, at: this.#now().toISOString() } satisfies LoginBlock);
+        throw new LmsUnavailable("학교가 저장된 학번·비밀번호를 거절했습니다. 계정 잠금을 막으려고 멈춥니다.");
+      }
+      if (login !== "signed_in") throw new LmsUnavailable("학교 로그인을 끝내지 못했습니다. 잠시 뒤 다시 시도하세요.");
+      try {
+        return await work(session.canvasHttp());
+      } finally {
+        saveJar();
+      }
+    });
+  }
+
+  #session(credentials: Credentials, trace: string[]) {
+    const { store } = this.#o;
+    const jar = new CookieJar({ saved: store.getValue<StoredCookie[]>("cookies") ?? [], now: () => this.#now().getTime(), ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}) });
+    const session = new LmsSession(jar, { now: () => this.#now().getTime(), trace: (s) => trace.push(s), canvasToken: credentials.canvasToken, ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}) });
+    return { jar, session, saveJar: () => store.setValue("cookies", jar.toJSON()) };
+  }
+
+  /** A line in the change log that did not come from reading the LMS (a submission the server made). */
+  record(change: Change): void {
+    this.#o.store.addChanges([change], this.#now().toISOString());
   }
 
   async #run(reason: string): Promise<RunResult> {
@@ -104,9 +155,7 @@ export class Monitor {
     if (block && block.fingerprint === fp) return result("login_blocked", `학교가 ${block.at}에 이 학번·비밀번호를 거절해 멈춰 있습니다. 비밀번호를 바꿨다면 KHU_PASSWORD 비밀값을 다시 넣으세요(넣으면 다시 시도합니다).`);
     if (block) store.deleteValue("loginBlock");
 
-    const jar = new CookieJar({ saved: store.getValue<StoredCookie[]>("cookies") ?? [], now: () => this.#now().getTime(), ...(this.#o.fetch ? { fetch: this.#o.fetch } : {}) });
-    const session = new LmsSession(jar, { now: () => this.#now().getTime(), trace: (s) => trace.push(s), canvasToken: credentials.canvasToken });
-    const saveJar = () => store.setValue("cookies", jar.toJSON());
+    const { jar, session, saveJar } = this.#session(credentials, trace);
     const login = await session.ensureSignedIn(credentials);
     saveJar();
     if (login === "rejected") {

@@ -13,6 +13,9 @@ import { FOLDER, type DriveClient, type RemoteFile } from "./drive-api.ts";
  *
  * - `YOLO UNIV/서버/변화 기록.jsonl`: new lines become Mac notifications.
  * - `YOLO UNIV/서버/서버 상태.json`: shown in settings (last check, login state).
+ * - `YOLO UNIV/서버/자동 제출 규칙.json`: the server's submission rules, shown in
+ *   settings; the student's pause, resume and remove requests go back in
+ *   `서버/앱 신호.json`, which the server applies at its next check.
  * - `YOLO UNIV/받은 녹음/`: audio put there (by Claude Duet or the student) is
  *   downloaded to this Mac and offered in the course's "가져오기" with the
  *   course its time suggests; once imported it moves to `받은 녹음/가져옴/`.
@@ -26,6 +29,9 @@ export const INBOX_FOLDER = "받은 녹음";
 export const IMPORTED_FOLDER = "가져옴";
 const CHANGE_LOG = "변화 기록.jsonl";
 const SERVER_STATE = "서버 상태.json";
+const RULES_FILE = "자동 제출 규칙.json";
+const SIGNAL_FILE = "앱 신호.json";
+const MAX_REQUESTS = 20;
 /** More than this many new changes at once become one summary notification. */
 const MAX_SINGLE_ALERTS = 4;
 const MAX_LOG_BYTES = 20 * 1024 ** 2;
@@ -38,6 +44,19 @@ const ServerState = z.object({
   lastGoodRun: z.string().optional(),
   loginBlocked: z.boolean().optional(),
 });
+
+const RuleItem = z.object({ id: z.string().max(64), course: z.string().max(200), titleContains: z.string().max(100).optional(), kind: z.enum(["any", "text", "file"]).catch("any"), hoursBefore: z.number().int() });
+
+const RulesFile = z.object({
+  paused: z.boolean().default(false),
+  dailyLimit: z.number().int().nonnegative().default(1),
+  usedToday: z.number().int().nonnegative().default(0),
+  rules: z.array(RuleItem).max(50).default([]),
+  upcoming: z.array(z.object({ course: z.string().max(200), assignment: z.string().max(300), dueAt: z.string(), sendFrom: z.string(), draft: z.string().nullable() })).max(100).default([]),
+  appliedRequests: z.array(z.string()).default([]),
+});
+
+const Request = z.object({ id: z.string(), at: z.string(), action: z.enum(["pause", "resume", "remove"]), ruleId: z.string().optional() });
 
 const InboxEntry = z.object({
   driveId: z.string(),
@@ -58,6 +77,16 @@ const State = z.object({
   logMd5: z.string().optional(),
   stateMd5: z.string().optional(),
   server: z.object({ checkedAt: z.string().optional(), lastGoodRun: z.string().optional(), outcome: z.string().optional(), message: z.string().optional(), loginBlocked: z.boolean() }).optional(),
+  rulesMd5: z.string().optional(),
+  rules: z.object({
+    paused: z.boolean(), dailyLimit: z.number().int(), usedToday: z.number().int(),
+    items: z.array(RuleItem),
+    upcoming: z.array(z.object({ course: z.string(), assignment: z.string(), dueAt: z.string(), sendFrom: z.string(), hasDraft: z.boolean() })),
+    applied: z.array(z.string()),
+  }).optional(),
+  /** This app's requests about the rules (newest last); `signalDirty` until written to Drive. */
+  requests: z.array(Request).default([]),
+  signalDirty: z.boolean().default(false),
   inbox: z.array(InboxEntry).default([]),
   /** Imported here; moved to 받은 녹음/가져옴/ on the next sync. */
   toMove: z.array(z.string()).default([]),
@@ -68,12 +97,22 @@ type State = z.infer<typeof State>;
 
 export interface ServerAlert { title: string; body: string; courseId?: string; section?: "tasks" | "notice" | "media" }
 
+export interface ServerRules {
+  paused: boolean;
+  dailyLimit: number;
+  usedToday: number;
+  items: { id: string; course: string; titleContains?: string | undefined; kind: "any" | "text" | "file"; hoursBefore: number }[];
+  upcoming: { course: string; assignment: string; dueAt: string; sendFrom: string; hasDraft: boolean }[];
+  pending: number;
+}
+
 export interface ServerStatus {
   checkedAt?: string | undefined;
   lastGoodRun?: string | undefined;
   outcome?: string | undefined;
   message?: string | undefined;
   loginBlocked: boolean;
+  rules?: ServerRules | undefined;
 }
 
 export interface ServerBridgeOptions {
@@ -142,7 +181,21 @@ export class ServerBridge {
     renameSync(temp, this.#file);
   }
 
-  status(): ServerStatus | undefined { return this.#state.server; }
+  status(): ServerStatus | undefined {
+    const { server, rules } = this.#state;
+    if (!server && !rules) return undefined;
+    if (!rules) return server;
+    const { applied, ...shown } = rules;
+    const done = new Set(applied);
+    return { ...(server ?? { loginBlocked: false }), rules: { ...shown, items: shown.items.map((r) => ({ ...r })), upcoming: shown.upcoming.map((u) => ({ ...u })), pending: this.#state.requests.filter((r) => !done.has(r.id)).length } };
+  }
+
+  /** Pause, resume or drop a rule: written to 서버/앱 신호.json on the next sync. */
+  request(action: "pause" | "resume" | "remove", ruleId?: string): void {
+    this.#state.requests = [...this.#state.requests, { id: randomUUID(), at: this.#now().toISOString(), action, ...(ruleId ? { ruleId } : {}) }].slice(-MAX_REQUESTS);
+    this.#state.signalDirty = true;
+    this.#save();
+  }
   inbox(): InboxEntry[] { return this.#state.inbox.map((e) => ({ ...e })); }
 
   /** The student imported this file: its Mac copy goes, and the Drive file moves to 가져옴/ on the next sync. */
@@ -161,7 +214,7 @@ export class ServerBridge {
     const top = await drive.children(rootId);
     const folder = (name: string) => top.find((f) => f.mimeType === FOLDER && f.name === name);
     const server = folder(SERVER_FOLDER);
-    if (server) await this.#readServer(drive, await drive.children(server.id));
+    if (server) await this.#readServer(drive, server, await drive.children(server.id));
     signal?.throwIfAborted();
     const inbox = folder(INBOX_FOLDER);
     if (inbox) await this.#readInbox(drive, inbox, signal);
@@ -173,7 +226,28 @@ export class ServerBridge {
     finally { rmSync(temp, { force: true }); }
   }
 
-  async #readServer(drive: DriveClient, files: RemoteFile[]): Promise<void> {
+  async #readServer(drive: DriveClient, folder: RemoteFile, files: RemoteFile[]): Promise<void> {
+    if (this.#state.signalDirty) {
+      const content = { kind: "bytes" as const, data: new TextEncoder().encode(`${JSON.stringify({ format: 1, requests: this.#state.requests }, null, 1)}\n`), mimeType: "application/json" };
+      const existing = files.find((f) => f.name === SIGNAL_FILE);
+      if (existing) await drive.update(existing.id, { content });
+      else await drive.create(SIGNAL_FILE, folder.id, content, { yolo_app_signal: "1" });
+      this.#state.signalDirty = false;
+      this.#save();
+    }
+    const rulesFile = files.find((f) => f.name === RULES_FILE);
+    if (!rulesFile && this.#state.rules) { delete this.#state.rules; delete this.#state.rulesMd5; this.#save(); }
+    if (rulesFile && rulesFile.md5 !== this.#state.rulesMd5 && (rulesFile.size ?? 0) < 1024 ** 2) {
+      let raw: unknown = {};
+      try { raw = JSON.parse(await this.#download(drive, rulesFile)); } catch { /* unreadable: keep what was shown */ }
+      const parsed = RulesFile.safeParse(raw);
+      if (parsed.success) {
+        const r = parsed.data;
+        this.#state.rules = { paused: r.paused, dailyLimit: r.dailyLimit, usedToday: r.usedToday, items: r.rules, upcoming: r.upcoming.map(({ draft, ...u }) => ({ ...u, hasDraft: draft !== null })), applied: r.appliedRequests };
+      }
+      this.#state.rulesMd5 = rulesFile.md5;
+      this.#save();
+    }
     const stateFile = files.find((f) => f.name === SERVER_STATE);
     if (stateFile && stateFile.md5 !== this.#state.stateMd5 && (stateFile.size ?? 0) < 1024 ** 2) {
       const parsed = ServerState.safeParse(JSON.parse(await this.#download(drive, stateFile).catch(() => "{}")) as unknown);

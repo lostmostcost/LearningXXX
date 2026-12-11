@@ -40,9 +40,10 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 | `lms_changes(since)` | 그 뒤 생긴 공지·과제·자료·성적 변화 | 아니요 |
 | `lms_get(item)` | 공지 본문·과제 안내·자료 텍스트 | 아니요 |
 | `lms_collect_now(course?)` | 지금 다시 수집 | 아니요 |
-| `assignment_save_draft(assignment, files)` | 초안을 드라이브 과제 폴더에 저장 | 아니요 |
-| `assignment_submit(assignment, draft)` | 확인한 초안 제출 | **예** |
-| `rules_list` / `rules_set` | 자동 제출 규칙 보기·고치기 | 아니요 |
+| `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 1MB까지 파일). 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
+| `assignment_drafts(courseId?, draftId?)` | 맡긴 초안 목록·본문 | 아니요 |
+| `assignment_submit(draftId, resubmit?)` | 확인한 초안 제출. 같은 초안은 한 번만, LMS에 제출이 있으면 resubmit 없이 거절. 결과는 `서버/제출 기록.md`와 변화 기록(`submitted`)에 남음 | **예** |
+| `rules_list` / `rules_set(add 또는 remove)` | 자동 제출 규칙 보기·추가·삭제. 승인 없는 제출을 켜는 일이라 `rules_set`도 destructive로 표시해 Duet이 승인을 묻는다 | 아니요(제출은 크론이 함) |
 | `lecture_queue(add/list/cancel)` | 강의 재생 대기열 | **예**(출석) |
 | `drive_inbox_add(audio)` | 받은 음성을 `받은 녹음/`에 넣기 | 아니요 |
 
@@ -51,10 +52,12 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 
 ## 자동 제출 규칙
 
-규칙은 드라이브 `YOLO UNIV/서버/자동 제출 규칙.json`에 두고 `rules_set` 또는 앱에서 고친다. 한 규칙의 내용은 다음과 같다.
-- **대상**: 과목, 과제 이름 패턴, 제출 형식(텍스트·파일).
-- **조건**: 초안이 있을 때, 마감 몇 시간 전.
-- **한도**: 하루 최대 몇 건.
+규칙은 Worker(Durable Object)에 두고 `rules_set`으로만 고친다. 드라이브 `YOLO UNIV/서버/자동 제출 규칙.json`은 규칙과 앞으로 낼 과제를 보여 주는 사본이다(고쳐도 반영되지 않음). Mac 앱은 설정 → 구글 드라이브에서 이 파일로 규칙·앞으로 낼 과제·오늘 쓴 건수를 보여 주고, **자동 제출 멈추기·다시 켜기·규칙 지우기**를 `서버/앱 신호.json`(요청마다 id)에 써서 보낸다. 서버는 다음 확인 뒤 알람에서 규칙 제출보다 먼저 읽어 요청마다 한 번 적용하고, 적용한 id를 규칙 파일에 적어 앱이 '서버 반영 대기'를 지운다. 규칙 추가는 Duet(`rules_set`)으로만 한다. 한 규칙의 내용은 다음과 같다.
+- **대상**: 과목, 과제 제목에 들어간 글자(없으면 과목의 모든 과제), 초안 형식(any·text·file).
+- **조건**: 마지막 확인에서 미제출이고 마감 전인 과제에, 보내지 않은 초안이 있고, 마감 `hoursBefore`(1~72)시간 전이 지났을 때. 가장 최근 초안을 낸다.
+- **한도**: 하루(서울 기준) 1건. 실패도 1건으로 센다.
+- **안전장치**: 제출 직전에 LMS를 다시 읽어 이미 제출이 있으면 내지 않는다(규칙은 다시 내지 않는다). 규칙이 한 번 시도한 초안은 다시 시도하지 않는다. 실패·건너뜀은 변화 기록(`submit_skipped`)으로 Mac 앱 알림이 된다.
+- **실행**: 30분 확인 뒤 Durable Object 알람에서 한 건만 시도하고, 드라이브 쓰기는 다음 알람에서 한다(무료 요금제의 호출당 요청 한도).
 
 규칙이 없는 과제는 제출하지 않는다. 제출할 때마다 무엇을 언제 어떤 규칙으로 냈는지 `서버/제출 기록.md`에 남긴다.
 
@@ -68,9 +71,9 @@ Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo
 |---|---|---|
 | `서버/변화 기록.jsonl`(한 줄에 변화 하나, `seq`가 계속 커짐) | Worker | 앱(Mac 알림), Duet |
 | `서버/LMS 현황.md`, `서버/서버 상태.json` | Worker | 사람·AI, 앱(설정 화면) |
-| `서버/자동 제출 규칙.json` | 앱·Duet | Worker |
+| `서버/자동 제출 규칙.json` | Worker(사본) | 앱·사람 |
 | `서버/제출 기록.md`, `서버/강의 재생 기록.md` | Worker | 앱·사람 |
-| `서버/앱 신호.json`(읽음·확인·제출 승인) | 앱 | Worker |
+| `서버/앱 신호.json`(자동 제출 멈춤·다시 켬·규칙 삭제 요청) | 앱 | Worker |
 | `받은 녹음/` | Duet(Worker 경유)·사람 | 앱(가져가 전사 후 옮김) |
 
 ## 코드 위치와 재사용
@@ -79,7 +82,7 @@ Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo
 - 그대로 쓸 수 있는 것(fetch만 씀): `packages/collector`의 `canvas-client.ts`, `learningx.ts`, `changes.ts`, host의 `school-login.ts`.
 - 떼어 내야 하는 것(Node·Electron에 묶임): 수집 저장(`asset-store`, `manifest-store`), 과제 제출(`submissions.ts`), 학습 현황(`lms-status-probe.ts`), 드라이브 키·투영(`drive/projection.ts`). 저장소를 주입받게 바꾸고 앱과 Worker가 같은 코드를 쓴다. 앱 동작은 바꾸지 않는다.
 - 강의 재생은 host `lms-player.ts`의 상태·재생·이어 보기 스크립트를 Puppeteer 페이지에 그대로 넣는다. 배속 스크립트는 쓰지 않는다(1배속).
-- 실험은 소유자 전용이므로 앱 화면 변경은 최소로 한다. 1단계 화면 변화는 없다. 2단계에서 설정 → 구글 드라이브에 "서버 연결됨·마지막 서버 수집"을, 3단계에서 규칙 편집을 더한다.
+- 실험은 소유자 전용이므로 앱 화면 변경은 최소로 한다. 1단계 화면 변화는 없다. 2단계에서 설정 → 구글 드라이브에 "서버 연결됨·마지막 서버 수집"을, 3단계에서 규칙 보기·멈추기·지우기를 더한다.
 
 ## 단계
 

@@ -29,7 +29,7 @@ export function DriveSettings() {
   const [status, setStatus] = useState<DriveSyncStatus>();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<'disconnect' | 'recordings' | 'videos'>();
+  const [confirm, setConfirm] = useState<'disconnect' | 'recordings' | 'videos' | 'resume-rules' | { removeRule: string }>();
   const lock = useRef(false);
   useEffect(() => {
     let alive = true;
@@ -81,6 +81,10 @@ export function DriveSettings() {
     {status.connected && status.server ? <div className="drive-server" aria-label="LMS 감시 서버">
       <p className="meta"><b>LMS 감시 서버</b> · {status.server.checkedAt ? `마지막 확인 ${formatSeoul(status.server.checkedAt)}` : '확인 기록 없음'}{status.server.outcome === 'ok' || status.server.outcome === 'partial' ? ' · 정상' : status.server.message ? ` · ${status.server.message}` : ''}</p>
       {status.server.loginBlocked ? <p role="alert">학교가 서버에 저장된 학번·비밀번호를 거절해 서버가 확인을 멈췄습니다. 서버 비밀값을 고쳐 주세요.</p> : null}
+      {status.server.rules ? <ServerRules rules={status.server.rules} busy={busy}
+        onPause={() => void act(() => invoke('drive.serverRule', { action: 'pause' }), '자동 제출 멈추기를 서버에 보냈습니다. 서버의 다음 확인(30분 안)부터 멈춥니다.')}
+        onResume={() => setConfirm('resume-rules')}
+        onRemove={(id) => setConfirm({ removeRule: id })} /> : null}
       <p className="meta">서버가 드라이브 <b>YOLO UNIV › 서버</b>에 남긴 새 소식은 Mac 알림으로 알려 드립니다.{status.inbox ? ` 드라이브 '받은 녹음'으로 온 녹음 ${status.inbox}개가 과목의 녹음 → '다른 앱으로 녹음한 파일 가져오기'에서 기다립니다.` : ''}</p>
     </div> : null}
 
@@ -110,6 +114,12 @@ export function DriveSettings() {
     </Details> : null}
     {message ? <p className="meta" role="status">{message}</p> : null}
 
+    <ConfirmDialog open={confirm === 'resume-rules'} title="자동 제출을 다시 켤까요?" approve="다시 켜기" busy={busy} onCancel={() => setConfirm(undefined)} onApprove={() => void act(() => invoke('drive.serverRule', { action: 'resume' }), '자동 제출 다시 켜기를 서버에 보냈습니다. 서버의 다음 확인부터 적용됩니다.')}>
+      <p>서버가 규칙에 맞는 과제를 마감 전에 내 확인 없이 LMS에 제출합니다(하루 {status.server?.rules?.dailyLimit ?? 1}건까지). Claude가 쓴 초안이 읽지 않은 채 나갈 수 있습니다.</p>
+    </ConfirmDialog>
+    <ConfirmDialog open={typeof confirm === 'object'} title="이 자동 제출 규칙을 지울까요?" approve="규칙 지우기" busy={busy} onCancel={() => setConfirm(undefined)} onApprove={() => { const id = typeof confirm === 'object' ? confirm.removeRule : ''; void act(() => invoke('drive.serverRule', { action: 'remove', ruleId: id }), '규칙 지우기를 서버에 보냈습니다. 서버의 다음 확인 때 지워집니다.'); }}>
+      <p>서버의 다음 확인(30분 안) 때 지워지고, 그 뒤로 이 규칙으로는 제출하지 않습니다. 맡긴 초안은 그대로 남습니다.</p>
+    </ConfirmDialog>
     <ConfirmDialog open={confirm === 'disconnect'} title="구글 드라이브 연결을 끊을까요?" approve="연결 끊기" busy={busy} onCancel={() => setConfirm(undefined)} onApprove={() => void act(() => invoke('drive.disconnect', {}), '연결을 끊었습니다.')}>
       <p>이 Mac의 구글 로그인을 지우고 동기화를 멈춥니다. 드라이브에 올린 파일과 앱의 자료는 지우지 않습니다. 다시 연결하면 같은 폴더에 이어서 올립니다.</p>
     </ConfirmDialog>
@@ -120,4 +130,24 @@ export function DriveSettings() {
       <p>온라인 강의 영상은 교수님·학교의 저작물입니다. 내 드라이브에 개인 공부용으로만 두고 공유하지 마세요. 영상은 한 편에 수백 MB라 무료 드라이브(15GB)를 빠르게 채울 수 있습니다.</p>
     </ConfirmDialog>
   </section>;
+}
+
+type Rules = NonNullable<NonNullable<DriveSyncStatus['server']>['rules']>;
+const KIND: Record<Rules['items'][number]['kind'], string> = { any: '초안 형식 무관', text: '텍스트 초안만', file: '파일 초안만' };
+
+/** The owner's LMS server rules: what it will hand in without asking, and the switches to stop it. */
+function ServerRules({ rules, busy, onPause, onResume, onRemove }: { rules: Rules; busy: boolean; onPause: () => void; onResume: () => void; onRemove: (id: string) => void }) {
+  return <div className="server-rules" aria-label="서버 자동 제출 규칙">
+    <p className="meta"><b>자동 제출</b> · {rules.paused ? '멈춤' : rules.items.length ? '켜짐' : '규칙 없음'} · 규칙 {rules.items.length}개 · 오늘 {rules.usedToday}/{rules.dailyLimit}건</p>
+    {rules.pending ? <p className="meta" role="status">서버에 보낸 요청 {rules.pending}건이 서버의 다음 확인(30분 안)을 기다립니다.</p> : null}
+    {rules.items.length ? <ul className="server-rule-list">{rules.items.map((r) => <li key={r.id}>
+      <span>{r.course} · {r.titleContains ? `제목에 '${r.titleContains}'` : '모든 과제'} · 마감 {r.hoursBefore}시간 전 · {KIND[r.kind]}</span>
+      <button disabled={busy} onClick={() => onRemove(r.id)}>지우기</button>
+    </li>)}</ul> : null}
+    {rules.upcoming.length ? <ul className="meta server-rule-upcoming">{rules.upcoming.slice(0, 5).map((u, i) => <li key={`${u.assignment}-${i}`}>{u.course} · {u.assignment} — {formatSeoul(u.sendFrom)}부터 {u.hasDraft ? '맡긴 초안을 냄' : '맡긴 초안 없음(내지 않음)'}</li>)}</ul> : null}
+    {rules.items.length || rules.paused ? <div className="drive-actions">{rules.paused
+      ? <button disabled={busy} onClick={onResume}>자동 제출 다시 켜기</button>
+      : <button disabled={busy} onClick={onPause}>자동 제출 멈추기</button>}</div> : null}
+    <p className="meta">규칙 추가는 Claude에게 부탁하세요(rules_set). 이미 제출된 과제는 다시 내지 않습니다.</p>
+  </div>;
 }

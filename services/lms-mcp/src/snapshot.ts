@@ -36,7 +36,7 @@ export interface CourseSnapshot {
   errors: string[];
 }
 
-export type ChangeKind = "new_course" | "announcement" | "new_item" | "due_changed" | "graded" | "absent" | "total_changed" | "item_removed";
+export type ChangeKind = "new_course" | "announcement" | "new_item" | "due_changed" | "graded" | "absent" | "total_changed" | "item_removed" | "submitted" | "submit_skipped";
 
 export interface Change {
   courseId: string;

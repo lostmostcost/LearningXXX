@@ -118,16 +118,29 @@ export async function readAssignment(http: CanvasHttp, courseId: string, assignm
 
 export const extensionOf = (fileName: string) => (/\.([^./\\]+)$/.exec(fileName)?.[1] ?? "").toLowerCase();
 
+/** Why nothing can be handed in now, whatever the form. */
+function closed(a: AssignmentCheck, now: Date): string | undefined {
+  if (a.lockedForUser) return "LMS가 이 과제를 잠가 두었습니다.";
+  if (a.unlockAt && Date.parse(a.unlockAt) > now.getTime()) return "아직 제출 기간이 아닙니다.";
+  if (a.lockAt && Date.parse(a.lockAt) <= now.getTime()) return "제출 기간이 끝났습니다.";
+  return undefined;
+}
+const attemptsUsed = (a: AssignmentCheck) => (a.allowedAttempts !== null && (a.submission.attempt ?? 0) >= a.allowedAttempts ? "제출 가능 횟수를 모두 썼습니다." : undefined);
+
 /** Why a file cannot be handed in now, or undefined when it can. */
 export function cannotSubmit(a: AssignmentCheck, fileName: string, now: Date): string | undefined {
   const ext = extensionOf(fileName);
   if (!a.types.includes("online_upload")) return "이 과제는 파일 제출을 받지 않습니다(LMS에서 직접 제출하세요).";
-  if (a.lockedForUser) return "LMS가 이 과제를 잠가 두었습니다.";
-  if (a.unlockAt && Date.parse(a.unlockAt) > now.getTime()) return "아직 제출 기간이 아닙니다.";
-  if (a.lockAt && Date.parse(a.lockAt) <= now.getTime()) return "제출 기간이 끝났습니다.";
+  const shut = closed(a, now);
+  if (shut) return shut;
   if (a.extensions.length && !a.extensions.includes(ext)) return `허용된 형식이 아닙니다(${a.extensions.join(", ")}).`;
-  if (a.allowedAttempts !== null && (a.submission.attempt ?? 0) >= a.allowedAttempts) return "제출 가능 횟수를 모두 썼습니다.";
-  return undefined;
+  return attemptsUsed(a);
+}
+
+/** Why a text entry cannot be handed in now, or undefined when it can. */
+export function cannotSubmitText(a: AssignmentCheck, now: Date): string | undefined {
+  if (!a.types.includes("online_text_entry")) return "이 과제는 텍스트 입력 제출을 받지 않습니다.";
+  return closed(a, now) ?? attemptsUsed(a);
 }
 
 /** Shown before confirming, but not a reason to refuse: Canvas records the submission as late. */
@@ -184,6 +197,32 @@ export async function submitFile(http: CanvasHttp, input: { courseId: string; as
   if (!ID.test(fileId)) fail("SOURCE_CHANGED", "올린 파일 번호를 받지 못했습니다.");
   // 4. The submission.
   const submitted = await http.request(`${base}/submissions`, { method: "POST", body: new URLSearchParams({ "submission[submission_type]": "online_upload", "submission[file_ids][]": fileId }) });
+  trace?.("submit", submitted.status);
+  await json(submitted, "제출");
+  const after = await readAssignment(http, input.courseId, input.assignmentId);
+  trace?.("verify", (after.submission.attempt ?? 0) > (input.before.submission.attempt ?? 0) ? 200 : 0);
+  if ((after.submission.attempt ?? 0) <= (input.before.submission.attempt ?? 0)) fail("SOURCE_CHANGED", "LMS에서 새 제출을 확인하지 못했습니다. LMS에서 상태를 확인하세요.");
+  return { attempt: after.submission.attempt, submittedAt: after.submission.submittedAt, files: after.submission.files };
+}
+
+/** Plain text as the HTML a text entry holds: paragraphs and line breaks, nothing else. */
+export function textEntryHtml(text: string): string {
+  const escape = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return text.replace(/\r\n?/g, "\n").trim().split(/\n{2,}/).map((p) => `<p>${escape(p).replace(/\n/g, "<br>")}</p>`).join("\n");
+}
+
+/** Hands in a text entry, with the same "already done?" guard as submitFile. */
+export async function submitText(http: CanvasHttp, input: { courseId: string; assignmentId: string; text: string; before: AssignmentCheck; now?: Date; trace?: SubmitTrace }): Promise<SubmitResult> {
+  const { trace } = input;
+  const base = path(input.courseId, input.assignmentId);
+  const current = await readAssignment(http, input.courseId, input.assignmentId, trace);
+  if ((current.submission.attempt ?? 0) > (input.before.submission.attempt ?? 0)) {
+    return { attempt: current.submission.attempt, submittedAt: current.submission.submittedAt, files: current.submission.files };
+  }
+  const problem = cannotSubmitText(current, input.now ?? new Date());
+  if (problem) fail("INVALID_REQUEST", problem);
+  if (!input.text.trim()) fail("INVALID_REQUEST", "제출할 내용이 비어 있습니다.");
+  const submitted = await http.request(`${base}/submissions`, { method: "POST", body: new URLSearchParams({ "submission[submission_type]": "online_text_entry", "submission[body]": textEntryHtml(input.text) }) });
   trace?.("submit", submitted.status);
   await json(submitted, "제출");
   const after = await readAssignment(http, input.courseId, input.assignmentId);

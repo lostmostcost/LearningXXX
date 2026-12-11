@@ -65,7 +65,13 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 
 기존 [드라이브 동기화](../decisions/google-drive-sync.md)는 파일마다 `appProperties`(`ya` 계정 태그, `yk` 파일 키)를 붙이고, 같은 키의 파일을 자기 것으로 받아들인다. Worker도 **같은 키 규칙**으로 LMS 자료·공지·과제 안내를 과목·주차 폴더에 올린다. 그러면 Mac 앱은 같은 파일을 두 번 올리지 않고 그대로 이어 쓴다. 키 규칙은 host 안에 있으므로 1단계에서 공용 패키지로 떼어 낸다.
 
-Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo_server=1`을 붙인다. 앱은 이 폴더를 "내 자료"로 가져오지 않는다. 2단계 첫 PR에서 Worker는 `서버/`와 `받은 녹음/`만 쓰고, LMS 자료 파일은 지금처럼 앱이 올린다(무료 요금제의 실행당 요청 50개 제한).
+Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo_server=1`을 붙인다. 앱은 이 폴더를 "내 자료"로 가져오지 않는다.
+
+**강의 자료 열람과 저장** (`src/materials.ts`, 2026-12-11): 확인 때 LearningX 주차학습에서 열린 강의 자료(영상 제외)와 Canvas 학기 번호(`enrollment_term_id`)를 기록한다. 알람마다 자료 2개씩:
+1. 공식 Commons 뷰어 경로로 원본을 받는다(앱 수집과 같은 `LearningXClient`, 50MB까지).
+2. 앱 태그 목록(`ya`=이 계정)에 없으면 `YOLO UNIV/<학기>/<과목 (분반)>/<NN 주차>/<제목>.<확장자>`에 올린다. 태그는 앱과 같은 계산: 계정 `acct_`+sha256(LMS 주소|Canvas 사용자 번호), 과목 `stableId("course", 계정, 학기 번호, 과목 번호)`, 자료 `asset:stableId("asset", stableId("resource", 과목, "file", "commons:<자료>"), <자료>)`, `yk`=sha256(키) 앞 32자, `yf`=sha256(파일 sha256) 앞 32자. 앱은 같은 태그의 파일을 자기 것으로 받아 제자리로 옮기고 다시 올리지 않는다.
+3. 아직 열람 전인 PDF 자료면 뷰어가 보내는 열람 보고를 보낸다: 빈 본문 `POST /learningx/api/v1/courses/<과목>/sections/0/components/<항목 content_id>/progress/forceSubmit?user_id&user_login&content_id&content_type`, 세션 쿠키만(앱의 숨은 항목 창에서 2026-12-11 기록). 성공하면 변화 기록 `material_viewed`(앱 알림)가 된다.
+자료마다 세 번까지 시도하고, `lms_status`의 `materials`에 목록·저장·열람·포기 수를 보인다.
 
 | 파일 | 쓰는 쪽 | 읽는 쪽 |
 |---|---|---|
@@ -87,7 +93,7 @@ Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo
 ## 단계
 
 1. **읽기·알림**: 해외 IP 학교 로그인 확인 → Worker 수집·변화 기록·MCP 읽기 도구 → Duet 커넥터 연결. LMS에 아무것도 남기지 않는다.
-2. **드라이브 양방향**: 같은 키 규칙으로 자료 올리기, `서버/` 폴더, 앱의 변화 기록 알림, `받은 녹음/` 전사.
+2. **드라이브 양방향**: 같은 키 규칙으로 자료 올리기(강의 자료 열람과 함께), `서버/` 폴더, 앱의 변화 기록 알림, `받은 녹음/` 전사.
 3. **초안·제출**: 초안 저장, 확인 제출, 규칙 제출(처음엔 하루 1건 한도).
 4. **강의 재생**: Browser Rendering 재생·이어 보기·출석 확인(유료 요금제 필요).
 

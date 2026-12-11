@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./canvas-client": "./src/canvas-client.ts",
-    "./learning-map": "./src/learning-map.ts"
+    "./learning-map": "./src/learning-map.ts",
+    "./learningx": "./src/learningx.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

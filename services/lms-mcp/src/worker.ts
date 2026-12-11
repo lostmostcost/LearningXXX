@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { OAuthProvider, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { DraftError, draftFiles, Drafts } from "./drafts.ts";
 import { DriveSync } from "./drive.ts";
+import { Materials } from "./materials.ts";
 import { Rules, rulesFile, SIGNAL_FILE } from "./rules.ts";
 import { handleDriveAuth } from "./drive-auth.ts";
 import { handleMcp, ToolError, type ToolApi } from "./mcp.ts";
@@ -57,6 +58,19 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   #rulesStore: Rules | undefined;
   /** Within one alarm chain the app's signals are read once. */
   #signalsRead = false;
+
+  #materials: Materials | undefined;
+
+  #mat(): Materials {
+    this.#materials ??= new Materials({
+      store: this.#sql(),
+      courses: () => this.#sql().courses(),
+      withSession: (work) => this.#m().withSession(work),
+      drive: this.#d(),
+      record: (change) => this.#m().record(change),
+    });
+    return this.#materials;
+  }
 
   #ru(): Rules {
     this.#rulesStore ??= new Rules({ store: this.#sql(), drafts: this.#dr(), courses: () => this.#sql().courses(), record: (change) => this.#m().record(change) });
@@ -150,7 +164,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     console.log(JSON.stringify({ run: result.reason, outcome: result.outcome, courses: result.courses, changes: result.changes, trace: result.trace }));
     // Drive gets its own invocation (an alarm), so the LMS reads and the Drive writes each stay inside the per-invocation request limit.
     // Rules and Drive run in the alarm, each in its own invocation.
-    if (this.#d().status().connected || this.#ru().list().length) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (this.#d().status().connected || this.#ru().list().length || await this.#mat().pending()) await this.ctx.storage.setAlarm(Date.now() + 1000);
     return result;
   }
 
@@ -168,6 +182,13 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
     const ruled = await this.#ru().runOnce().catch(() => "규칙 제출 확인 실패");
     if (ruled) {
       console.log(JSON.stringify({ rule: ruled }));
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return;
+    }
+    // Lecture files, a few per invocation, until none is left; then the Drive write.
+    const files = await this.#mat().runSome().catch((error: unknown) => ({ tried: 0, more: false, error: error instanceof Error ? error.message : "강의 자료 처리 실패" }));
+    if (files.tried) {
+      console.log(JSON.stringify({ materials: files }));
       await this.ctx.storage.setAlarm(Date.now() + 1000);
       return;
     }
@@ -192,7 +213,7 @@ export class LmsMonitor extends DurableObject<Env> implements LmsMonitorApi {
   async overview() { return this.#m().overview(); }
   async changes(since: number, limit: number) { return this.#m().changes(since, limit); }
   async get(courseId: string, ref: string) { return this.#m().get(courseId, ref); }
-  async status() { return { ...this.#m().status(), drive: this.#d().status() }; }
+  async status() { return { ...this.#m().status(), drive: this.#d().status(), materials: this.#mat().summary() }; }
 }
 
 const monitor = (env: Env): LmsMonitorApi => env.LMS_MONITOR.get(env.LMS_MONITOR.idFromName("owner"));

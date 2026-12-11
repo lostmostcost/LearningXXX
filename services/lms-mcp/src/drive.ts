@@ -4,8 +4,10 @@
  * the Worker writes what it knows into `YOLO UNIV/서버/` of the owner's Drive:
  * the change log the Mac app turns into notifications, a readable summary,
  * and its state. It also keeps a `YOLO UNIV/받은 녹음/` folder for recordings
- * the Mac app takes in and transcribes. The Worker never touches the app's
- * course folders.
+ * the Mac app takes in and transcribes. Into the course folders it only adds
+ * lecture files the app has not put there yet (materials.ts), tagged the way
+ * the app tags its own, so the app takes them over instead of uploading again;
+ * it never changes or removes anything there.
  *
  * Plain fetch to Google only. Every write is one request (multipart upload),
  * and a file whose content did not change is not sent again, so a check stays
@@ -38,6 +40,8 @@ export interface DriveLink {
   error?: string | undefined;
   /** Google refused the refresh token: nothing is tried until the owner connects again. */
   expired?: boolean | undefined;
+  /** Course folders the Worker found or made for lecture files: path under YOLO UNIV → id. */
+  paths?: Record<string, string> | undefined;
 }
 
 export interface DriveFile {
@@ -98,7 +102,7 @@ export class DriveSync {
   /** Saves the owner's Drive sign-in. A new account starts with fresh folders. */
   connect(refreshToken: string, email: string): void {
     const old = this.#store.getValue<DriveLink>(LINK_KEY);
-    const keep = old && old.email === email ? { rootId: old.rootId, serverId: old.serverId, inboxId: old.inboxId, files: old.files } : { files: {} };
+    const keep = old && old.email === email ? { rootId: old.rootId, serverId: old.serverId, inboxId: old.inboxId, files: old.files, paths: old.paths } : { files: {} };
     this.#store.setValue(LINK_KEY, { ...keep, refreshToken, email, connectedAt: this.#now().toISOString() } satisfies DriveLink);
     this.#store.deleteValue(ACCESS_KEY);
   }
@@ -197,6 +201,67 @@ export class DriveSync {
     const bytes = new Uint8Array(await (await this.#call(link, `${API}/files/${encodeURIComponent(id)}?alt=media`)).arrayBuffer());
     if (bytes.byteLength > maxBytes) throw new DriveFailure(`드라이브 파일이 ${Math.round(maxBytes / 1_000_000)}MB보다 큽니다.`);
     return { name: meta.name ?? "", mimeType: meta.mimeType ?? "application/octet-stream", bytes };
+  }
+
+  /** Connected and not expired: lecture files may be written. */
+  usable(): boolean {
+    const link = this.#store.getValue<DriveLink>(LINK_KEY);
+    return !!link && !link.expired;
+  }
+
+  /** The `yk` of every file the app (or the Worker for it) tagged with this account's `ya`. */
+  async taggedKeys(tag: string): Promise<Set<string>> {
+    const link = this.#linked();
+    const out = new Set<string>();
+    let token: string | undefined;
+    do {
+      const params = new URLSearchParams({ q: `appProperties has { key='ya' and value=${quote(tag)} } and trashed = false`, fields: "nextPageToken,files(appProperties)", pageSize: "1000", spaces: "drive" });
+      if (token) params.set("pageToken", token);
+      const page = await (await this.#call(link, `${API}/files?${params}`)).json() as { nextPageToken?: string; files?: { appProperties?: Record<string, string> }[] };
+      for (const f of page.files ?? []) if (f.appProperties?.yk) out.add(f.appProperties.yk);
+      token = page.nextPageToken;
+    } while (token);
+    return out;
+  }
+
+  /**
+   * A new file in `YOLO UNIV/<segments…>` (folders found by name or made),
+   * in one resumable upload. Returns its id.
+   */
+  async addFile(segments: readonly string[], file: { name: string; mimeType: string; bytes: Uint8Array; appProperties: Record<string, string> }): Promise<string> {
+    const link = this.#linked();
+    const save = () => this.#store.setValue(LINK_KEY, link);
+    if (!this.#verified.has("") || !link.rootId) link.rootId = await this.#folder(link, link.rootId, ROOT_FOLDER, "root");
+    this.#verified.add("");
+    link.paths ??= {};
+    let parent = link.rootId;
+    for (let i = 0; i < segments.length; i += 1) {
+      const path = segments.slice(0, i + 1).join("/");
+      const known = link.paths[path];
+      parent = this.#verified.has(path) && known ? known : await this.#folder(link, known, segments[i]!, parent);
+      link.paths[path] = parent;
+      this.#verified.add(path);
+    }
+    save();
+    const start = await this.#call(link, `${UPLOAD}/files?uploadType=resumable&fields=id`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": file.mimeType, "X-Upload-Content-Length": String(file.bytes.byteLength) },
+      body: JSON.stringify({ name: file.name, parents: [parent], mimeType: file.mimeType, appProperties: file.appProperties }),
+    });
+    const session = start.headers.get("location");
+    await start.body?.cancel();
+    if (!session || !session.startsWith(`${UPLOAD}/`)) throw new DriveFailure("드라이브가 올릴 주소를 주지 않았습니다.");
+    const done = await this.#call(link, session, { method: "PUT", headers: { "Content-Type": file.mimeType }, body: file.bytes as Uint8Array<ArrayBuffer> });
+    return (await done.json() as { id: string }).id;
+  }
+
+  readonly #verified = new Set<string>();
+
+  #linked(): DriveLink {
+    const link = this.#store.getValue<DriveLink>(LINK_KEY);
+    if (!link) throw new DriveFailure("구글 드라이브가 연결되어 있지 않습니다.");
+    if (link.expired) throw new DriveFailure("구글 드라이브 연결이 만료됐습니다. 서버 주소 뒤에 /drive/connect를 열어 다시 연결하세요.", true);
+    return link;
   }
 
   async #access(link: DriveLink, force = false): Promise<string> {

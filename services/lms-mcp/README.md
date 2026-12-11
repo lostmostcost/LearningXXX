@@ -12,6 +12,7 @@
 | `src/snapshot.ts` | 과목 읽기와 변화 계산(앱의 학습 현황 계산 `packages/collector/src/learning-map.ts` 사용) |
 | `src/mcp.ts` | MCP 도구: `lms_overview`, `lms_changes`, `lms_get`, `lms_collect_now`, `lms_status`, `assignment_save_draft`, `assignment_drafts`, `assignment_submit`, `rules_list`, `rules_set` |
 | `src/rules.ts` | 자동 제출 규칙: 과목·제목 글자·초안 형식·마감 몇 시간 전. 30분 확인 뒤 알람에서 하루 1건까지, 이미 제출된 과제는 건너뜀. Mac 앱이 `서버/앱 신호.json`으로 보낸 멈춤·다시 켬·삭제를 먼저 적용 |
+| `src/materials.ts` | 강의 자료 열람과 저장: 공식 Commons 경로로 원본을 받고, 앱이 드라이브에 아직 두지 않은 파일은 앱과 같은 태그(`ya`·`yk`·`yf`)로 과목·주차 폴더에 올리며, 열람 전 PDF 자료는 뷰어와 같은 열람 보고(`forceSubmit`)를 보낸다. 알람마다 2개, 자료마다 세 번까지 |
 | `src/drafts.ts` | 과제 초안 보관(텍스트, 20MB까지 파일: 드라이브 파일 ID로 받거나 base64, SQLite에 1MB 조각으로)과 확인 제출. 제출은 앱과 같은 `apps/desktop/host/src/assignment-submit.ts`로 하고, 같은 초안은 한 번만, LMS에 제출이 있으면 `resubmit` 없이 거절 |
 | `src/owner-auth.ts` | `/authorize` 동의 화면과 구글 로그인. `OWNER_EMAIL` 계정만 연결됨 |
 | `src/drive-auth.ts` | `/drive/connect`: 소유자 구글 드라이브 연결(같은 `/callback`을 씀). `OWNER_EMAIL` 계정만 저장 |

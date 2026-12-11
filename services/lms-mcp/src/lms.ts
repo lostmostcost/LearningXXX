@@ -1,7 +1,11 @@
 import { CanvasClient, KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
+import { LearningXClient } from "@learningxxx/collector/learningx";
 import type { CanvasHttp } from "../../../apps/desktop/host/src/assignment-submit.ts";
 import { schoolLogin, type SchoolLoginResult } from "../../../apps/desktop/host/src/school-login.ts";
 import type { CookieJar } from "./cookie-jar.ts";
+
+/** Lecture files the Worker opens and saves; larger ones are the Mac app's. */
+export const MAX_MATERIAL_BYTES = 50_000_000;
 
 /** The LearningX bearer token the school sign-in leaves (about 2 hours). */
 const LEARNINGX_TOKEN = "xn_api_token";
@@ -113,6 +117,34 @@ export class LmsSession {
         return this.#jar.fetch(target.toString(), { method: init.method, ...(init.body ? { body: init.body } : {}), headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) }, redirect: "manual" });
       },
     };
+  }
+
+  /** Commons through the sign-in cookies, as the app downloads lecture files (collector learningx.ts). */
+  materials(): LearningXClient {
+    // A Worker has 128 MB: a larger lecture file is left to the Mac app.
+    return new LearningXClient({ getToken: async () => this.token(), fetch: this.#jar.fetch, maxBytes: MAX_MATERIAL_BYTES });
+  }
+
+  /** The owner's Canvas user id and login id (the student number), for the viewer's report. */
+  async profile(): Promise<{ id: string; login: string | undefined }> {
+    const raw = await this.canvas().getObject("/api/v1/users/self/profile") as { id?: unknown; login_id?: unknown } | null;
+    const id = typeof raw?.id === "number" || typeof raw?.id === "string" ? String(raw.id) : undefined;
+    if (!id) throw new Error("LMS 사용자 정보를 읽지 못했습니다.");
+    return { id, login: typeof raw?.login_id === "string" && raw.login_id ? raw.login_id : undefined };
+  }
+
+  /**
+   * The report the LMS document viewer sends when a lecture file is opened
+   * (seen from the app's hidden item window, 2026-12-11): an empty POST to
+   * `…/sections/0/components/<item>/progress/forceSubmit`, signed in by the
+   * session cookies only. Returns the HTTP status.
+   */
+  async reportViewed(r: { courseId: string; componentId: string; userId: string; login: string; contentId: string; contentType: string }): Promise<number> {
+    const query = new URLSearchParams({ user_id: r.userId, user_login: r.login, content_id: r.contentId, content_type: r.contentType });
+    const url = `${KHU_CANVAS_BASE_URL}/learningx/api/v1/courses/${encodeURIComponent(r.courseId)}/sections/0/components/${encodeURIComponent(r.componentId)}/progress/forceSubmit?${query}`;
+    const response = await this.#jar.fetch(url, { method: "POST", headers: { Accept: "*/*", Origin: new URL(KHU_CANVAS_BASE_URL).origin }, redirect: "manual" });
+    await response.body?.cancel();
+    return response.status;
   }
 
   async #learningx(path: string): Promise<unknown> {

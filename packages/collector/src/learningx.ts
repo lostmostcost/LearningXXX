@@ -41,6 +41,8 @@ export interface LearningXClientOptions {
   getToken: () => Promise<string | undefined>;
   /** Must carry the sign-in session's cookies; Commons downloads rely on them. */
   fetch?: typeof globalThis.fetch;
+  /** Largest file accepted (default 512 MB); the LMS server Worker has far less memory. */
+  maxBytes?: number;
 }
 
 /**
@@ -53,6 +55,7 @@ export class LearningXClient {
   readonly #commons: string;
   readonly #getToken: () => Promise<string | undefined>;
   readonly #fetch: typeof globalThis.fetch;
+  readonly #maxBytes: number;
 
   constructor(options: LearningXClientOptions) {
     const canvas = new URL(options.canvasBaseUrl ?? KHU_CANVAS_BASE_URL);
@@ -62,6 +65,7 @@ export class LearningXClient {
     this.#commons = commons.origin;
     this.#getToken = options.getToken;
     this.#fetch = options.fetch ?? globalThis.fetch;
+    this.#maxBytes = options.maxBytes ?? MAX_BYTES;
   }
 
   /** Weekly modules with each item's content data embedded (one call per course). */
@@ -109,11 +113,12 @@ export class LearningXClient {
       throw collectionError("DOWNLOAD_FAILED", "강의 자료 파일을 받지 못했습니다.", { retryable: response.status >= 500, httpStatus: response.status });
     }
     const declared = Number(response.headers.get("content-length"));
-    if (declared > MAX_BYTES) {
+    if (declared > this.#maxBytes) {
       await response.body.cancel();
       throw collectionError("DOWNLOAD_FAILED", "강의 자료 파일이 너무 큽니다.");
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > this.#maxBytes) throw collectionError("DOWNLOAD_FAILED", "강의 자료 파일이 너무 큽니다.");
     if (!validPayload(bytes, ext)) throw collectionError("DOWNLOAD_FAILED", "받은 내용이 강의 자료 파일이 아니어서 저장하지 않았습니다.", { retryable: true });
     return { bytes, extension: ext };
   }

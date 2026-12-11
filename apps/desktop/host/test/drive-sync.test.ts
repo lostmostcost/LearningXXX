@@ -240,6 +240,8 @@ test("projection: term/course/week folders, notes as Markdown, the student's fil
   assert.deepEqual(p.folder, ["2026-2학기", "합성개론 (02분반)"]);
   assert.deepEqual(p.entries.map((e) => `${e.folder.slice(2).join("/")}|${e.name}|${e.edit.type}`), ["01 1주차|OT.pdf|copy", "01 1주차|내 메모.md|memo", "01 1주차|[녹음 전사] 1강.md|copy", "|강의 계획서.md|copy", "|학습 현황.md|copy", "|과목 정리.md|copy"]);
   assert.equal(p.entries.find((e) => e.key === `learning:${C}`)!.fingerprint, sha("# 현황"));
+  const said = projectCourse({ manifest, externals: [], notes: [{ weekId: W1, kind: "mentions", key: "mentions:w1", title: "강의에서 언급된 과제·시험", text: "- 중간고사" }], termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}` });
+  assert.equal(said.entries[1]!.name, "강의에서 언급된 과제·시험.md");
   // Every key is unique across courses: a second course gets its own course-level files.
   const other = projectCourse({ manifest: { ...manifest, course: { ...manifest.course, id: "77777777-7777-4777-8777-000000000001" } }, externals: [], notes: [], knowledge: "# 다른 과목", syllabus: { text: "x", stable: "x" }, termLabel: "2026-2학기", storagePath: (k) => `/lib/${k}` });
   const keys = new Set(p.entries.map((e) => e.key));

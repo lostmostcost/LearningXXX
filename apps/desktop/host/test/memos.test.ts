@@ -38,6 +38,8 @@ describe("memos", () => {
       assert.equal((await t.memos.get(COURSE, undefined)).text, "주차 없는 메모");
       await assert.rejects(t.memos.get(COURSE, OTHER), /없는 주차/);
       assert.deepEqual((await t.memos.notes(COURSE)).map((n) => [n.weekId, n.kind, n.text]).sort(), [[undefined, "memo", "주차 없는 메모"], [W1, "memo", "where 절 중요"]].sort());
+      // The week-less memo's key names the course, so two courses never share one Drive file.
+      assert.equal((await t.memos.notes(COURSE)).find((n) => n.weekId === undefined)?.key, `memo:none:${COURSE}`);
     } finally { await t.done(); }
   });
 

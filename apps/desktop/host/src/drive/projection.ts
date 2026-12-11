@@ -140,8 +140,9 @@ export function projectCourse(s: CourseSources): CourseProjection {
   for (const note of s.notes) {
     const folder = [...course, weekDir(note.weekId)];
     const memo = note.kind === "memo";
-    const name = place(folder, fileComponent(memo ? "내 메모" : `[${notePrefix(note.kind)}] ${note.title}`), ".md");
-    const key = note.key ?? `note:${note.kind}:${note.weekId ?? "none"}:${sha(note.title).slice(0, 16)}`;
+    // A memo and the week's list of what was said about assignments and exams have one file per week: named plainly.
+    const name = place(folder, fileComponent(memo ? "내 메모" : note.kind === "mentions" ? notePrefix(note.kind) : `[${notePrefix(note.kind)}] ${note.title}`), ".md");
+    const key = note.key ?? `note:${note.kind}:${note.weekId ?? `none:${courseId}`}:${sha(note.title).slice(0, 16)}`;
     const data = Buffer.from(note.text, "utf8");
     entries.push({
       key, courseId, weekId: note.weekId, category: memo ? "memo" : "note", folder, name, title: memo ? "내 메모" : `[${notePrefix(note.kind)}] ${note.title}`,

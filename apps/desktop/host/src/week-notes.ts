@@ -86,7 +86,7 @@ export async function weekNotes(s: WeekNoteSources): Promise<WeekNote[]> {
     byWeek.set(weekId, [...(byWeek.get(weekId) ?? []), m]);
   }
   for (const [weekId, list] of byWeek) {
-    notes.push({ weekId, kind: "mentions", key: `mentions:${weekId ?? "none"}`, title: "강의에서 언급된 과제·시험", text: list.map((m) => `- ${m.title}${m.due ? ` (말한 마감: ${m.due})` : ""}: ${m.detail} — 근거 ${clock(m.startMs)} "${m.quote}"`).join("\n") });
+    notes.push({ weekId, kind: "mentions", key: `mentions:${weekId ?? `none:${s.manifest.course.id}`}`, title: "강의에서 언급된 과제·시험", text: list.map((m) => `- ${m.title}${m.due ? ` (말한 마감: ${m.due})` : ""}: ${m.detail} — 근거 ${clock(m.startMs)} "${m.quote}"`).join("\n") });
   }
   return notes;
 }

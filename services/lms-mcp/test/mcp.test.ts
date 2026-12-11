@@ -12,6 +12,8 @@ const api: ToolApi = {
   drafts: async (courseId) => ({ courseId }),
   draft: async () => undefined,
   submit: async (draftId, resubmit) => { if (!resubmit) throw new ToolError("LMS에 이미 제출이 있습니다."); return { draftId }; },
+  rules: async () => ({ rules: [] }),
+  setRules: async (input) => input,
 };
 const call = (body: unknown, method = "POST") => handleMcp(new Request("https://w.example/mcp", { method, body: method === "POST" ? JSON.stringify(body) : null, headers: { "Content-Type": "application/json" } }), api);
 
@@ -26,10 +28,10 @@ test("notifications get 202, GET gets 405", async () => {
   assert.equal((await call(undefined, "GET")).status, 405);
 });
 
-test("only assignment_submit is marked as changing the LMS", async () => {
+test("submitting and the rules that submit are marked destructive", async () => {
   const res = await (await call({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json() as { result: { tools: { name: string; annotations: { destructiveHint: boolean } }[] } };
-  assert.deepEqual(res.result.tools.map((t) => t.name), ["lms_overview", "lms_changes", "lms_get", "lms_collect_now", "lms_status", "assignment_save_draft", "assignment_drafts", "assignment_submit"]);
-  assert.deepEqual(res.result.tools.filter((t) => t.annotations.destructiveHint).map((t) => t.name), ["assignment_submit"]);
+  assert.deepEqual(res.result.tools.map((t) => t.name), ["lms_overview", "lms_changes", "lms_get", "lms_collect_now", "lms_status", "assignment_save_draft", "assignment_drafts", "assignment_submit", "rules_list", "rules_set"]);
+  assert.deepEqual(res.result.tools.filter((t) => t.annotations.destructiveHint).map((t) => t.name), ["assignment_submit", "rules_set"]);
 });
 
 test("draft tools: arguments are passed as given, refusals are shown, nothing found is an error", async () => {
@@ -53,4 +55,9 @@ test("tool calls: arguments, the untrusted note, not found and failures", async 
   const failed = await text({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "lms_status" } });
   assert.equal(failed.isError, true);
   assert.doesNotMatch(failed.content[0]!.text, /down/, "internal errors are not echoed");
+});
+
+test("rules_set passes one rule as given", async () => {
+  const res = await (await call({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "rules_set", arguments: { add: { courseId: "777", hoursBefore: 6, titleContains: "실습" } } } })).json() as { result: { content: { text: string }[] } };
+  assert.deepEqual(JSON.parse(res.result.content[0]!.text), { add: { courseId: "777", hoursBefore: 6, titleContains: "실습" } });
 });

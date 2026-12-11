@@ -43,7 +43,7 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 | `assignment_save_draft(courseId, assignmentId, text 또는 file)` | 초안을 서버에 맡김(텍스트, 1MB까지 파일). 드라이브 `서버/과제 초안.md`에 보임 | 아니요 |
 | `assignment_drafts(courseId?, draftId?)` | 맡긴 초안 목록·본문 | 아니요 |
 | `assignment_submit(draftId, resubmit?)` | 확인한 초안 제출. 같은 초안은 한 번만, LMS에 제출이 있으면 resubmit 없이 거절. 결과는 `서버/제출 기록.md`와 변화 기록(`submitted`)에 남음 | **예** |
-| `rules_list` / `rules_set` | 자동 제출 규칙 보기·고치기 | 아니요 |
+| `rules_list` / `rules_set(add 또는 remove)` | 자동 제출 규칙 보기·추가·삭제. 승인 없는 제출을 켜는 일이라 `rules_set`도 destructive로 표시해 Duet이 승인을 묻는다 | 아니요(제출은 크론이 함) |
 | `lecture_queue(add/list/cancel)` | 강의 재생 대기열 | **예**(출석) |
 | `drive_inbox_add(audio)` | 받은 음성을 `받은 녹음/`에 넣기 | 아니요 |
 
@@ -52,10 +52,12 @@ LMS ◀──── Cloudflare Worker ◀─────────────
 
 ## 자동 제출 규칙
 
-규칙은 드라이브 `YOLO UNIV/서버/자동 제출 규칙.json`에 두고 `rules_set` 또는 앱에서 고친다. 한 규칙의 내용은 다음과 같다.
-- **대상**: 과목, 과제 이름 패턴, 제출 형식(텍스트·파일).
-- **조건**: 초안이 있을 때, 마감 몇 시간 전.
-- **한도**: 하루 최대 몇 건.
+규칙은 Worker(Durable Object)에 두고 `rules_set`으로만 고친다. 드라이브 `YOLO UNIV/서버/자동 제출 규칙.json`은 규칙과 앞으로 낼 과제를 보여 주는 사본이다(고쳐도 반영되지 않음. 앱에서 고치기는 나중). 한 규칙의 내용은 다음과 같다.
+- **대상**: 과목, 과제 제목에 들어간 글자(없으면 과목의 모든 과제), 초안 형식(any·text·file).
+- **조건**: 마지막 확인에서 미제출이고 마감 전인 과제에, 보내지 않은 초안이 있고, 마감 `hoursBefore`(1~72)시간 전이 지났을 때. 가장 최근 초안을 낸다.
+- **한도**: 하루(서울 기준) 1건. 실패도 1건으로 센다.
+- **안전장치**: 제출 직전에 LMS를 다시 읽어 이미 제출이 있으면 내지 않는다(규칙은 다시 내지 않는다). 규칙이 한 번 시도한 초안은 다시 시도하지 않는다. 실패·건너뜀은 변화 기록(`submit_skipped`)으로 Mac 앱 알림이 된다.
+- **실행**: 30분 확인 뒤 Durable Object 알람에서 한 건만 시도하고, 드라이브 쓰기는 다음 알람에서 한다(무료 요금제의 호출당 요청 한도).
 
 규칙이 없는 과제는 제출하지 않는다. 제출할 때마다 무엇을 언제 어떤 규칙으로 냈는지 `서버/제출 기록.md`에 남긴다.
 
@@ -69,7 +71,7 @@ Worker만 쓰는 것은 `YOLO UNIV/서버/` 아래에 두고 `appProperties.yolo
 |---|---|---|
 | `서버/변화 기록.jsonl`(한 줄에 변화 하나, `seq`가 계속 커짐) | Worker | 앱(Mac 알림), Duet |
 | `서버/LMS 현황.md`, `서버/서버 상태.json` | Worker | 사람·AI, 앱(설정 화면) |
-| `서버/자동 제출 규칙.json` | 앱·Duet | Worker |
+| `서버/자동 제출 규칙.json` | Worker(사본) | 앱·사람 |
 | `서버/제출 기록.md`, `서버/강의 재생 기록.md` | Worker | 앱·사람 |
 | `서버/앱 신호.json`(읽음·확인·제출 승인) | 앱 | Worker |
 | `받은 녹음/` | Duet(Worker 경유)·사람 | 앱(가져가 전사 후 옮김) |

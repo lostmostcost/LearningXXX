@@ -10,9 +10,10 @@ import { seoulTime } from "./server-files.ts";
  * Claude Duet writes a draft for an assignment the server has read and hands it
  * over with `assignment_save_draft`; the server keeps it and shows it in
  * `YOLO UNIV/서버/과제 초안.md`. Only `assignment_submit`, a tool marked
- * destructive so Duet asks the owner first, sends a draft to the LMS. A draft
- * is sent at most once, and an assignment that already has a submission is not
- * submitted again unless the call says so. Rule-based submission is a later step.
+ * destructive so Duet asks the owner first, or a rule the owner registered
+ * (rules.ts) sends a draft to the LMS. A draft is sent at most once, and an
+ * assignment that already has a submission is not submitted again unless a
+ * confirmed call says so.
  */
 
 export const DRAFTS_FILE = "과제 초안.md";
@@ -47,8 +48,9 @@ export interface SubmissionEntry {
   draftId: string;
   course: string;
   assignment: string;
-  how: "확인 제출";
-  outcome: "제출함" | "실패";
+  how: "확인 제출" | "규칙 제출";
+  ruleId?: string;
+  outcome: "제출함" | "실패" | "건너뜀";
   attempt?: number | null;
   message?: string;
 }
@@ -169,15 +171,21 @@ export class Drafts {
     return { ...draft, ...(body?.text !== undefined ? { text: body.text } : {}) };
   }
 
-  async submit(id: string, resubmit = false): Promise<{ draft: DraftInfo; attempt: number | null; submittedAt: string | null; note?: string }> {
+  /** A line in 제출 기록 that submit() did not write itself (a rule that skipped a draft). */
+  note(entry: Omit<SubmissionEntry, "at">): void {
+    this.#o.store.setValue("submissions", [{ at: this.#now().toISOString(), ...entry }, ...this.log()].slice(0, MAX_LOG));
+  }
+
+  async submit(id: string, options: { resubmit?: boolean; ruleId?: string } = {}): Promise<{ draft: DraftInfo; attempt: number | null; submittedAt: string | null; note?: string }> {
+    const resubmit = options.resubmit === true;
+    const how = options.ruleId ? "규칙 제출" as const : "확인 제출" as const;
     const draft = this.list().find((d) => d.id === id);
     const body = this.#o.store.getValue<DraftBody>(`draft:${id}`);
     if (!draft || !body) throw new DraftError("없는 초안입니다. assignment_drafts로 draftId를 확인하세요.");
     if (draft.submitted) throw new DraftError(`이 초안은 ${seoulTime(draft.submitted.at)}에 이미 제출했습니다. 다시 내려면 새 초안을 저장하세요.`);
     const now = this.#now();
     const entry = (outcome: SubmissionEntry["outcome"], extra: Partial<SubmissionEntry>) => {
-      const log = [{ at: this.#now().toISOString(), draftId: id, course: draft.course, assignment: draft.assignment, how: "확인 제출" as const, outcome, ...extra }, ...this.log()].slice(0, MAX_LOG);
-      this.#o.store.setValue("submissions", log);
+      this.note({ draftId: id, course: draft.course, assignment: draft.assignment, how, ...(options.ruleId ? { ruleId: options.ruleId } : {}), outcome, ...extra });
     };
     try {
       const result = await this.#o.withLms(async (http) => {
@@ -197,7 +205,7 @@ export class Drafts {
       const submitted = { at: result.submittedAt ?? this.#now().toISOString(), attempt: result.attempt };
       this.#saveList(this.list().map((d) => (d.id === id ? { ...d, submitted } : d)));
       entry("제출함", { attempt: result.attempt });
-      this.#o.record({ courseId: draft.courseId, courseName: draft.course, kind: "submitted", ref: `assignment:${draft.assignmentId}`, title: draft.assignment, detail: `서버가 초안을 제출함${result.attempt ? ` (${result.attempt}번째)` : ""}` });
+      this.#o.record({ courseId: draft.courseId, courseName: draft.course, kind: "submitted", ref: `assignment:${draft.assignmentId}`, title: draft.assignment, detail: `서버가 초안을 ${how === "규칙 제출" ? "자동 제출 규칙으로 " : ""}제출함${result.attempt ? ` (${result.attempt}번째)` : ""}` });
       return { draft: { ...draft, submitted }, attempt: result.attempt, submittedAt: result.submittedAt, ...(result.late ? { note: result.late } : {}) };
     } catch (error) {
       const why = message(error);
@@ -216,7 +224,7 @@ export function draftFiles(drafts: Drafts): DriveFile[] {
   const out = [
     "# 과제 초안",
     "",
-    "Claude가 서버에 맡긴 과제 초안입니다. 제출은 Claude에게 'assignment_submit'으로 확인 제출을 부탁할 때만 합니다. 이 파일을 고쳐도 초안은 바뀌지 않습니다.",
+    "Claude가 서버에 맡긴 과제 초안입니다. 제출은 Claude에게 확인 제출(assignment_submit)을 부탁하거나, 등록한 자동 제출 규칙에 맞을 때만 합니다. 이 파일을 고쳐도 초안은 바뀌지 않습니다.",
     "",
   ];
   if (!list.length) out.push("아직 초안이 없습니다.");

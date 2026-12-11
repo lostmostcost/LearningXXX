@@ -1059,16 +1059,36 @@ export class AssignmentDirectory {
     return entry;
   }
 
-  /** A file the student moved in Drive to another assignment folder: files it there with the role of its new subfolder. Submissions stay where they are. */
-  async moveFromDrive(courseId: string, fileId: string, folderTitle: string, role: AssignmentFileRole): Promise<void> {
+  /** A file the student moved in Drive to another assignment folder, in this course or another: files it there with the role of its new subfolder. Submissions stay where they are. */
+  async moveFromDrive(courseId: string, fileId: string, folderTitle: string, role: AssignmentFileRole, toCourseId: string = courseId): Promise<void> {
     await this.#requireManifest(courseId);
     const current = await this.#read(this.#file(courseId).file);
     const target = current.files.find((f) => f.id === fileId);
     if (!target) fail("NOT_FOUND", "과제 파일을 찾지 못했습니다.");
     if (target.role === "submission" || role === "submission") fail("INVALID_REQUEST", "제출물은 드라이브에서 옮겨도 앱에서 옮기지 않습니다.");
+    if (toCourseId !== courseId) return this.#moveToCourse(courseId, target, toCourseId, folderTitle, role);
     const folderId = await this.ensureFolderForDrive(courseId, folderTitle);
     if (folderId === target.folderId && role === target.role) return;
     await this.changeFile({ courseId, fileId, folderId, role });
+  }
+
+  /**
+   * The same file moved in Drive to another course's assignment folder: the record goes to that course.
+   * Stored bytes are shared by the account, so only the two course records change.
+   * Files the app keeps in step with the LMS or an AI workspace (sourceKey, LMS attachment) stay in their course.
+   */
+  async #moveToCourse(courseId: string, file: StoredAssignmentFile, toCourseId: string, folderTitle: string, role: AssignmentFileRole): Promise<void> {
+    if (file.sourceKey || file.lmsAttachmentId) fail("INVALID_REQUEST", "LMS나 AI 작업과 이어진 파일은 다른 과목으로 옮기지 않습니다.");
+    await this.#requireManifest(toCourseId);
+    const folderId = await this.ensureFolderForDrive(toCourseId, folderTitle);
+    const moved: StoredAssignmentFile = { ...file, folderId, role, updatedAt: utc(this.#now()) };
+    // Added to the new course first: a crash in between leaves two records, never none.
+    await this.#update(toCourseId, (index) => (
+      index.files.some((f) => f.id === file.id) ? index : { ...index, files: [...index.files, moved] }
+    ));
+    await this.#update(courseId, (index) => ({ ...index, files: index.files.filter((f) => f.id !== file.id) }));
+    this.#o.onChanged?.(toCourseId);
+    this.#o.onChanged?.(courseId);
   }
 
   async replaceFromDrive(courseId: string, fileId: string, path: string): Promise<StoredAssignmentFile> {

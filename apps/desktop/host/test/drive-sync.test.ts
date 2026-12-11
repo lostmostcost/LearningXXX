@@ -481,6 +481,92 @@ test("an assignment file moved in Drive to another assignment folder of the same
   assert.equal(drive.files.get(id("팀플 자료.pdf"))!.parents[0], erdRef);
 });
 
+test("an assignment file moved in Drive to another course's assignment folder goes to that course in the app, and stays there", async () => {
+  const T = "2026-12-01T00:00:00Z";
+  const C2 = "11111111-1111-4111-8111-000000000002";
+  const FINAL = "66666666-6666-4666-8666-000000000021";
+  const SHOOT = "66666666-6666-4666-8666-000000000022";
+  const F_A = "77777777-7777-4777-8777-000000000021";
+  const F_B = "77777777-7777-4777-8777-000000000022";
+  const F_SUB = "77777777-7777-4777-8777-000000000023";
+  const F_THERE = "77777777-7777-4777-8777-000000000024";
+  const manifestOf = (id: string, title: string, src: string) => CollectionManifest.parse({
+    schemaVersion: 1, course: { id, accountKey: "acct_synthetic01", termId: "122", sourceCourseId: src, title },
+    weeks: [], revision: 1, syncRunId: "44444444-4444-4444-8444-000000000001", generatedAt: T, tombstones: [], items: [],
+  });
+  const manifests = [manifestOf(C, "외식메뉴", "1"), manifestOf(C2, "웨스턴", "2")];
+  const file = (id: string, courseId: string, folderId: string, folderTitle: string, role: StoredAssignmentFile["role"], name: string, text: string) =>
+    ({ id, courseId, folderId, folderTitle, role, name, title: name, mediaType: "application/pdf", bytes: text.length, sha256: sha(text), storageKey: id, origin: role === "submission" ? "lms_submission" : "student", createdAt: T, updatedAt: T, text }) as StoredAssignmentFile & { text: string; folderTitle: string; courseId: string };
+  const vault = [
+    file(F_A, C, FINAL, "기말고사자료", "reference", "촬영 일정.pdf", "a"),
+    file(F_B, C, FINAL, "기말고사자료", "reference", "시안.pdf", "b"),
+    file(F_SUB, C, FINAL, "기말고사자료", "submission", "최종제출.pdf", "sub"),
+    file(F_THERE, C2, SHOOT, "기말 촬영", "reference", "촬영 안내.pdf", "there"),
+  ];
+  const moves: string[] = [];
+  const inbound: Inbound = {
+    async saveMemo() {}, async clearMemo() { return ""; },
+    async replaceExternal() { throw new Error("unused"); }, async importExternal() { throw new Error("unused"); },
+    async removeExternal() { return undefined; }, async reinstateExternal() {},
+    supported: (name) => /\.(pdf|md|txt)$/i.test(name),
+    async importAssignmentFile() { throw new Error("unused"); },
+    async moveAssignmentFile(courseId, fileId, folderTitle, role, toCourseId) {
+      moves.push(`${courseId} ${fileId} ${folderTitle} ${role} ${toCourseId ?? "-"}`);
+      const f = vault.find((x) => x.id === fileId)!;
+      Object.assign(f, { courseId: toCourseId ?? courseId, folderTitle, folderId: folderTitle === "기말 촬영" ? SHOOT : randomUUID(), role, updatedAt: T });
+    },
+  };
+  const drive = new FakeDrive();
+  const state: SyncState = emptyState("student@example.com", "tag-cross");
+  const notices: string[] = [];
+  const engine = new SyncEngine({ drive, inbound, tmpDir: mkdtempSync(join(tmpdir(), "drive-cross-")), now: () => new Date(drive.clock), notice: (m) => notices.push(m) });
+  const buildView = () => {
+    const courses = manifests.map((manifest) => {
+      const mine = vault.filter((f) => f.courseId === manifest.course.id);
+      const p = projectCourse({ manifest, externals: [], notes: [], termLabel: "2026-2학기", storagePath: () => "", assignmentFiles: mine.map((f) => ({ file: f, folderTitle: f.folderTitle })) });
+      for (const e of p.entries) { const data = Buffer.from(vault.find((f) => e.key === `assignment:${f.id}`)!.text); e.content = () => ({ kind: "bytes", data, mimeType: e.mimeType }); }
+      return p;
+    });
+    return { courses, certain: new Set([C, C2]), keepRemote: new Set(["media" as const]) };
+  };
+  const run = () => engine.run(state, buildView(), async () => undefined);
+  await run();
+  const id = (name: string) => drive.byName(name)[0]!.id;
+  const shootRef = drive.files.get(id("촬영 안내.pdf"))!.parents[0]!;
+  const westernAssign = drive.files.get(drive.files.get(shootRef)!.parents[0]!)!.parents[0]!;
+  const finalSub = drive.files.get(id("최종제출.pdf"))!.parents[0]!;
+
+  // Into the other course's existing assignment (참고·자료), and into a new folder there with no role subfolder.
+  drive.userMove(id("촬영 일정.pdf"), { parent: shootRef });
+  const fresh = (await drive.createFolder("새 과제", westernAssign)).id;
+  drive.userMove(id("시안.pdf"), { parent: fresh });
+  // A submission never leaves its course.
+  drive.userMove(id("최종제출.pdf"), { parent: shootRef });
+  drive.calls = [];
+  await run();
+  assert.deepEqual(moves.sort(), [`${C} ${F_A} 기말 촬영 reference ${C2}`, `${C} ${F_B} 새 과제 reference ${C2}`].sort());
+  assert.equal(drive.files.get(id("촬영 일정.pdf"))!.parents[0], shootRef);
+  assert.equal(drive.files.get(id("시안.pdf"))!.parents[0], fresh);
+  assert.equal(drive.files.get(id("최종제출.pdf"))!.parents[0], finalSub, "the submission went back");
+  assert.equal(state.files[`assignment:${F_A}`]!.courseId, C2);
+  assert.ok(notices.some((n) => n.includes("'촬영 일정.pdf'을 앱에서도 웨스턴 › 기말 촬영 (참고·자료)로 옮겼습니다")), JSON.stringify(notices));
+  assert.ok(notices.some((n) => n.includes("'최종제출.pdf'은 그 자리로 옮길 수 없어")));
+
+  // The next sync tidies the file put straight into 새 과제 into its 참고·자료, in the new course; then nothing moves.
+  drive.calls = [];
+  moves.length = 0;
+  await run();
+  assert.deepEqual(moves, []);
+  assert.deepEqual(drive.calls.filter((c) => !c.startsWith("changes")), ["folder 참고·자료", "update 시안.pdf move"]);
+  assert.equal(drive.folderOf(drive.files.get(id("시안.pdf"))!.parents[0]!), "새 과제");
+  drive.calls = [];
+  await run();
+  assert.deepEqual(moves, []);
+  assert.deepEqual(drive.calls.filter((c) => !c.startsWith("changes")), [], "nothing is moved, trashed or uploaded twice");
+  assert.equal(drive.byName("촬영 일정.pdf").length, 1);
+  assert.equal(drive.files.get(id("촬영 일정.pdf"))!.trashed ?? false, false);
+});
+
 test("the LMS server's folders (서버, 받은 녹음) are never taken in as the student's files, and raise no notice", async () => {
   const { drive, inbound, state, notices, run } = setup();
   await run([entry("asset:1", "01 1주차", "OT.pdf", "ot")]);

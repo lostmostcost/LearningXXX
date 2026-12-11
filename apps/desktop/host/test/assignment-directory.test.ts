@@ -392,3 +392,42 @@ test("moveFromDrive files a Drive move under the assignment folder of that name 
   await assert.rejects(() => dir.moveFromDrive(COURSE_ID, etc.id, "ERD 실습 과제", "submission"), /제출물/);
   await assert.rejects(() => dir.moveFromDrive(COURSE_ID, randomUUID(), "ERD 실습 과제", "reference"), /찾지 못했습니다/);
 });
+
+test("moveFromDrive to another course moves the record there (bytes shared), keeps submissions and LMS-linked files put", async () => {
+  const COURSE_2 = "11111111-1111-4111-8111-000000000002";
+  const base = mkdtempSync(join(tmpdir(), "assign-cross-"));
+  const libraryRoot = join(base, "library");
+  const first = makeManifest();
+  const second = CollectionManifest.parse(JSON.parse(JSON.stringify(makeManifest())
+    .replaceAll(COURSE_ID, COURSE_2)
+    .replaceAll("22222222-2222-4222-8222-00000000000", "22222222-2222-4222-8222-00000000001")
+    .replaceAll("ERD 실습 과제", "기말 촬영 과제")));
+  const changed: string[] = [];
+  const dir = new AssignmentDirectory({
+    root: join(base, "assignment-files"), libraryRoot, accountKey: () => ACCT_A, store: createDirectoryStore(libraryRoot),
+    manifest: async (courseId) => (courseId === COURSE_ID ? first : courseId === COURSE_2 ? second : undefined),
+    courses: async () => [{ id: COURSE_ID }, { id: COURSE_2 }],
+    choosePaths: async () => undefined, show: async () => {}, onChanged: (c) => changed.push(c),
+  });
+  const srcDir = mkdtempSync(join(tmpdir(), "khu-cross-"));
+  writeFileSync(join(srcDir, "촬영 일정.pdf"), "%PDF-1.4 shoot");
+  writeFileSync(join(srcDir, "시안.pdf"), "%PDF-1.4 draft");
+  const a = await dir.importFromDrive({ courseId: COURSE_ID, folderTitle: "기말고사자료", role: "reference", path: join(srcDir, "촬영 일정.pdf"), name: "촬영 일정.pdf" });
+  const b = await dir.importFromDrive({ courseId: COURSE_ID, folderTitle: "기말고사자료", role: "reference", path: join(srcDir, "시안.pdf"), name: "시안.pdf" });
+  changed.length = 0;
+
+  await dir.moveFromDrive(COURSE_ID, a.id, "기말 촬영 과제", "reference", COURSE_2);
+  await dir.moveFromDrive(COURSE_ID, b.id, "새 과제", "draft", COURSE_2);
+  assert.deepEqual((await dir.workspaceEntries(COURSE_ID)).map((e) => e.id), []);
+  const there = await dir.workspaceEntries(COURSE_2);
+  const at = (fid: string) => { const f = there.find((x) => x.id === fid)!; return `${f.folderTitle}/${f.role}`; };
+  assert.equal(at(a.id), "기말 촬영 과제/reference");
+  assert.equal(at(b.id), "새 과제/draft");
+  assert.equal((await dir.list(COURSE_2)).folders.find((f) => f.title === "새 과제")?.kind, "custom");
+  const resolved = await dir.resolveStoredFile(COURSE_2, a.id);
+  assert.equal(readFileSync(resolved.path, "utf8"), "%PDF-1.4 shoot", "the stored bytes still open from the new course");
+  assert.ok(changed.includes(COURSE_ID) && changed.includes(COURSE_2));
+
+  await assert.rejects(() => dir.moveFromDrive(COURSE_2, a.id, "ERD 실습 과제", "submission", COURSE_ID), /제출물/);
+  await assert.rejects(() => dir.moveFromDrive(COURSE_ID, a.id, "기말 촬영 과제", "reference", COURSE_2), /찾지 못했습니다/);
+});

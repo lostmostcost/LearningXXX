@@ -104,6 +104,11 @@ export class Monitor {
    * hands `work` the LMS for writing. Throws LmsUnavailable, in Korean, when it cannot.
    */
   withLms<T>(work: (http: CanvasHttp) => Promise<T>): Promise<T> {
+    return this.withSession((session) => work(session.canvasHttp()));
+  }
+
+  /** As withLms, with the whole signed-in session (lecture files, the viewer's report). */
+  withSession<T>(work: (session: LmsSession) => Promise<T>): Promise<T> {
     return this.#exclusive(async () => {
       const credentials = this.#o.credentials();
       if (!credentials) throw new LmsUnavailable("학교 학번·비밀번호가 Worker 비밀값에 없습니다.");
@@ -119,7 +124,7 @@ export class Monitor {
       }
       if (login !== "signed_in") throw new LmsUnavailable("학교 로그인을 끝내지 못했습니다. 잠시 뒤 다시 시도하세요.");
       try {
-        return await work(session.canvasHttp());
+        return await work(session);
       } finally {
         saveJar();
       }

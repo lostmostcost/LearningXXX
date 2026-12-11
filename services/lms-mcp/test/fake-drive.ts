@@ -4,6 +4,7 @@ export interface FakeFile { id: string; name: string; mimeType: string; parents:
 export class FakeDrive {
   files = new Map<string, FakeFile>();
   requests: string[] = [];
+  pending = new Map<string, Omit<FakeFile, "id" | "trashed">>();
   refreshError: string | undefined;
   #n = 0;
   #id() { return `f${++this.#n}`; }
@@ -34,7 +35,7 @@ export class FakeDrive {
       return Response.json({ access_token: "at", expires_in: 3600 });
     }
     const id = decodeURIComponent(url.pathname.split("/files/")[1] ?? "");
-    if (url.pathname === "/drive/v3/files" && method === "GET") {
+    if (url.pathname === "/drive/v3/files" && method === "GET" && !(url.searchParams.get("q") ?? "").startsWith("appProperties has")) {
       const q = url.searchParams.get("q") ?? "";
       const name = /name = '([^']*)'/.exec(q)?.[1];
       const parent = /'([^']*)' in parents/.exec(q)?.[1];
@@ -53,6 +54,21 @@ export class FakeDrive {
     if (url.pathname.startsWith("/drive/v3/files/") && method === "GET") {
       const f = this.files.get(id);
       return f ? Response.json({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.mimeType.startsWith("application/vnd.google-apps.") ? undefined : String(new TextEncoder().encode(f.text ?? "").byteLength), trashed: f.trashed, parents: f.parents }) : Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 });
+    }
+    if (url.pathname === "/upload/drive/v3/files" && method === "POST" && url.searchParams.get("uploadType") === "resumable") {
+      const meta = JSON.parse(String(init!.body)) as Omit<FakeFile, "id" | "trashed">;
+      this.pending.set(`s${this.pending.size + 1}`, meta);
+      return new Response(null, { status: 200, headers: { Location: `https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=s${this.pending.size}` } });
+    }
+    if (url.pathname === "/upload/drive/v3/files" && method === "PUT") {
+      const meta = this.pending.get(url.searchParams.get("upload_id") ?? "");
+      if (!meta) return new Response("no session", { status: 404 });
+      const bytes = new Uint8Array(init!.body as Uint8Array);
+      return Response.json({ id: this.add({ ...meta, text: new TextDecoder().decode(bytes) }).id });
+    }
+    if (url.pathname === "/drive/v3/files" && method === "GET" && (url.searchParams.get("q") ?? "").startsWith("appProperties has")) {
+      const tag = /value='([^']*)'/.exec(url.searchParams.get("q")!)?.[1];
+      return Response.json({ files: [...this.files.values()].filter((f) => !f.trashed && f.appProperties?.ya === tag).map((f) => ({ appProperties: f.appProperties })) });
     }
     if (url.pathname.startsWith("/upload/drive/v3/files")) {
       const body = String(init!.body);

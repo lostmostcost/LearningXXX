@@ -1,4 +1,5 @@
 import { gradeOf, mapLearningX, mergeCanvas } from "@learningxxx/collector/learning-map";
+import { LEARNINGX_FILE_TYPES } from "@learningxxx/collector/learningx";
 import type { LearningItem } from "@learningxxx/contracts";
 import { AuthExpiredError, type LmsSources } from "./lms.ts";
 
@@ -34,9 +35,62 @@ export interface CourseSnapshot {
   grade?: { currentScore: number | null; currentGrade: string | null };
   /** Parts that could not be read this time (their previous reading is kept). */
   errors: string[];
+  /** Canvas `enrollment_term_id`, which the app's course id is made from. */
+  termId?: string | undefined;
+  /** LearningX lecture files (materials.ts), from the weekly page. */
+  materials?: MaterialRef[] | undefined;
 }
 
-export type ChangeKind = "new_course" | "announcement" | "new_item" | "due_changed" | "graded" | "absent" | "total_changed" | "item_removed" | "submitted" | "submit_skipped";
+/** One LearningX lecture file: what the viewer and Commons need, and where it sits. */
+export interface MaterialRef {
+  /** The module item's `content_id`: the "component" the viewer reports a view for. */
+  componentId: string;
+  /** The Commons content id of the file. */
+  contentId: string;
+  /** Lower case, as LearningX names it: pdf, pptx, … or the generic "file". */
+  type: string;
+  title: string;
+  moduleItemId?: string | undefined;
+  /** The week (LearningX module title) and its place in the list, from 1. */
+  week?: string | undefined;
+  weekNo: number;
+}
+
+/** Lecture files in LearningX modules that are open, as the app collects them (collector resources.ts). */
+const MATERIAL_TYPES = LEARNINGX_FILE_TYPES;
+
+export function lectureMaterials(modules: readonly unknown[]): MaterialRef[] {
+  const out: MaterialRef[] = [];
+  const seen = new Set<string>();
+  modules.forEach((module, index) => {
+    const m = obj(module);
+    const week = str(m.title)?.trim().slice(0, 200) || undefined;
+    for (const raw of Array.isArray(m.module_items) ? m.module_items : []) {
+      const it = obj(raw);
+      if (str(it.content_type) !== "attendance_item") continue;
+      const data = obj(it.content_data);
+      const icd = obj(data.item_content_data);
+      const type = (str(icd.content_type) ?? "").toLowerCase();
+      if (type !== "file" && !MATERIAL_TYPES.has(type)) continue;
+      const contentId = str(icd.content_id);
+      const componentId = str(it.content_id);
+      if (!contentId || contentId === "not_open" || !/^[\w-]{1,64}$/.test(contentId) || data.opened === false || !componentId || !/^\d+$/.test(componentId) || seen.has(contentId)) continue;
+      seen.add(contentId);
+      out.push({
+        componentId,
+        contentId,
+        type,
+        title: (str(it.title) ?? str(icd.file_name) ?? "강의 자료").slice(0, 200),
+        ...(str(it.module_item_id) ? { moduleItemId: str(it.module_item_id) } : {}),
+        ...(week ? { week } : {}),
+        weekNo: index + 1,
+      });
+    }
+  });
+  return out;
+}
+
+export type ChangeKind = "new_course" | "announcement" | "new_item" | "due_changed" | "graded" | "absent" | "total_changed" | "item_removed" | "submitted" | "submit_skipped" | "material_viewed";
 
 export interface Change {
   courseId: string;
@@ -67,7 +121,7 @@ export function itemKey(item: LearningItem): string {
 const KIND_LABEL: Record<string, string> = { assignment: "과제", quiz: "퀴즈", video: "온라인 강의", live: "실시간 강의", material: "강의 자료", file: "파일", other: "학습 항목" };
 export const kindLabel = (kind: string): string => KIND_LABEL[kind] ?? "학습 항목";
 
-export interface ListedCourse { id: string; name: string }
+export interface ListedCourse { id: string; name: string; termId?: string | undefined }
 
 /** Active student courses, as the app lists them (discovery.ts listActiveCourses). */
 export function activeCourses(raw: readonly unknown[]): ListedCourse[] {
@@ -77,7 +131,8 @@ export function activeCourses(raw: readonly unknown[]): ListedCourse[] {
     const id = str(c.id);
     const name = str(c.name);
     if (!id || !/^\d+$/.test(id) || !name || c.access_restricted_by_date === true || out.some((o) => o.id === id)) continue;
-    out.push({ id, name: name.slice(0, 200) });
+    const termId = str(c.enrollment_term_id);
+    out.push({ id, name: name.slice(0, 200), ...(termId ? { termId } : {}) });
   }
   return out;
 }
@@ -140,6 +195,8 @@ export async function readCourse(sources: LmsSources, course: ListedCourse, prev
     details,
     ...(grade ? { grade } : {}),
     errors,
+    ...(course.termId ?? previous?.termId ? { termId: course.termId ?? previous?.termId } : {}),
+    ...(modules !== undefined ? { materials: lectureMaterials(modules) } : previous?.materials ? { materials: previous.materials } : {}),
   };
 }
 

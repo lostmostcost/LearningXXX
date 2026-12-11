@@ -119,3 +119,23 @@ test("a file the owner keeps anywhere in Drive is read by id, within the size li
   await assert.rejects(sync.download(doc.id, 100), /PDF나 docx/);
   await assert.rejects(sync.download("missing", 100), /찾지 못했습니다/);
 });
+
+test("a lecture file goes into the course's folders under YOLO UNIV, tagged, and the tagged list finds it", async () => {
+  const { drive, sync } = setup();
+  sync.connect("rt", "owner@example.com");
+  const root = drive.add({ name: "YOLO UNIV", mimeType: "application/vnd.google-apps.folder", parents: ["root"] });
+  const term = drive.add({ name: "2026-2학기", mimeType: "application/vnd.google-apps.folder", parents: [root.id] });
+  const tags = { ya: "tag1", yk: "key1", yf: "fp1" };
+  await sync.addFile(["2026-2학기", "논리회로 (02분반)", "01 1주차"], { name: "1장.pdf", mimeType: "application/pdf", bytes: new TextEncoder().encode("%PDF-1.4"), appProperties: tags });
+  const file = drive.find("YOLO UNIV/2026-2학기/논리회로 (02분반)/01 1주차/1장.pdf");
+  assert.ok(file, "the existing term folder is used and the rest made");
+  assert.equal(file.parents.length, 1);
+  assert.equal(drive.find("YOLO UNIV/2026-2학기")!.id, term.id);
+  assert.equal(file.text, "%PDF-1.4");
+  assert.deepEqual(file.appProperties, tags);
+  const before = drive.requests.length;
+  await sync.addFile(["2026-2학기", "논리회로 (02분반)", "01 1주차"], { name: "2장.pdf", mimeType: "application/pdf", bytes: new Uint8Array([1]), appProperties: { ...tags, yk: "key2" } });
+  assert.equal(drive.requests.length - before, 2, "known folders are not looked up again in the same Worker");
+  assert.deepEqual([...await sync.taggedKeys("tag1")].sort(), ["key1", "key2"]);
+  assert.deepEqual([...await sync.taggedKeys("other")], []);
+});

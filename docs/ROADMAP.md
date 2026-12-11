@@ -49,7 +49,7 @@
 
 ## 다음 작업
 
-1. **LMS 원격 MCP·Claude Duet 1단계(읽기·알림)** — 소유자 지시. 학교 로그인이 Cloudflare에서 되는지부터 확인한다. [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
+1. **LMS 원격 MCP·Claude Duet 1단계(읽기·알림)** — 소유자 지시. Worker·MCP 읽기 도구·소유자 로그인은 [services/lms-mcp](../services/lms-mcp/README.md)에 있다. 남은 것: 소유자 비밀값을 넣고 학교 로그인이 Cloudflare에서 되는지 확인, Duet 연결. [설계안](specs/lms-remote-mcp.md) · [결정](decisions/lms-remote-mcp.md)
 2. **배포 준비** — 소유자 결정 필요(공증·업데이트·인텔 Mac).
 3. **구글 드라이브 일반 배포** — 지금은 테스트 모드(등록한 테스트 사용자만, 7일마다 재연결). 모든 학생이 쓰려면 Google 앱 검증과 CASA 보안 평가가 필요하다(소유자 결정).
 

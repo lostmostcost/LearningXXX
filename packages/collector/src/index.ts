@@ -23,3 +23,4 @@ export { createCommonsVideoResolver, KHU_COMMONS_MEDIA_ORIGINS, playerMedia } fr
 export type { CommonsVideoOptions, VideoSource } from "./video-source.ts";
 export { downloadVideo } from "./video-download.ts";
 export type { VideoDownloadInput } from "./video-download.ts";
+export { gradeOf, lectureVideos, mapLearningX, mergeCanvas, utc, VIDEO_CONTENT_TYPES, watchedSeconds } from "./learning-map.ts";

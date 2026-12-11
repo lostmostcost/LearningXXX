@@ -309,6 +309,25 @@ importers:
         specifier: 0.8.181
         version: 0.8.181(@types/node@24.19.2)
 
+  services/lms-mcp:
+    dependencies:
+      '@cloudflare/workers-oauth-provider':
+        specifier: 1.4.0
+        version: 1.4.0
+      '@learningxxx/collector':
+        specifier: workspace:*
+        version: link:../../packages/collector
+      '@learningxxx/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.2
+        version: 24.19.2
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   services/transcriber:
     dependencies:
       '@learningxxx/contracts':
@@ -388,6 +407,9 @@ packages:
   '@babel/runtime@7.29.10':
     resolution: {integrity: sha512-NpugTzbKgGrNe45Ui32cN8vCFFMxVtP/9rtfwv0nP5FRDAjvYBxJcLVpYA9mr1jxP6cnIT7x9LUzuDTbWYYNRA==}
     engines: {node: '>=6.9.0'}
+
+  '@cloudflare/workers-oauth-provider@1.4.0':
+    resolution: {integrity: sha512-NWiN3ixxM+P81fEd5AkBfpV34WgrWu9tLrf5gR6wl6eX6EQTlns/UvE5vRBYmlhtRqla0EFFrE+Mq91ZLeeR7g==}
 
   '@electron-internal/extract-zip@1.0.5':
     resolution: {integrity: sha512-+bqFCP98pLI0Tt0XQo1TmlXtwjWchISndDOxCkEcIuUgXWpBnLyRI+2DU+mesvnMMX6L1XDqYNA0lXNDHd/yiA==}
@@ -2475,6 +2497,8 @@ snapshots:
       zod: 4.6.7
 
   '@babel/runtime@7.29.10': {}
+
+  '@cloudflare/workers-oauth-provider@1.4.0': {}
 
   '@electron-internal/extract-zip@1.0.5': {}
 

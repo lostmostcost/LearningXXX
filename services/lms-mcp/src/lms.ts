@@ -1,0 +1,114 @@
+import { CanvasClient, KHU_CANVAS_BASE_URL } from "@learningxxx/collector/canvas-client";
+import { schoolLogin, type SchoolLoginResult } from "../../../apps/desktop/host/src/school-login.ts";
+import type { CookieJar } from "./cookie-jar.ts";
+
+/** The LearningX bearer token the school sign-in leaves (about 2 hours). */
+const LEARNINGX_TOKEN = "xn_api_token";
+
+/** Same rule as the app (lms-session.ts): a JWT that ends within a minute is already spent. */
+export function tokenUsable(token: string, now = Date.now()): boolean {
+  try {
+    const part = token.split(".")[1] ?? "";
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "="));
+    const { exp } = JSON.parse(json) as { exp?: unknown };
+    return typeof exp !== "number" || exp * 1000 > now + 60_000;
+  } catch {
+    return true; // not a JWT we can read; let the server decide
+  }
+}
+
+export class AuthExpiredError extends Error {
+  constructor() {
+    super("학교 로그인이 만료되었습니다.");
+    this.name = "AuthExpiredError";
+  }
+}
+
+/** The LMS reads the monitor needs; the same calls the app makes (lms-session.ts createLearningSources). */
+export interface LmsSources {
+  courses: () => Promise<unknown[]>;
+  modules: (courseId: string) => Promise<unknown[]>;
+  assignments: (courseId: string) => Promise<unknown[]>;
+  quizzes: (courseId: string) => Promise<unknown[]>;
+  enrollments: (courseId: string) => Promise<unknown[]>;
+  announcements: (courseId: string) => Promise<unknown[]>;
+}
+
+/**
+ * The school sign-in and the LMS, through one cookie jar. The password is
+ * passed in per sign-in and kept nowhere here. One sign-in attempt per call:
+ * a refusal is reported, never retried (account-lockout guard, as in the app).
+ */
+export class LmsSession {
+  readonly #jar: CookieJar;
+  readonly #now: () => number;
+  readonly #trace: (step: string) => void;
+
+  constructor(jar: CookieJar, options: { now?: () => number; trace?: (step: string) => void } = {}) {
+    this.#jar = jar;
+    this.#now = options.now ?? (() => Date.now());
+    this.#trace = options.trace ?? (() => undefined);
+  }
+
+  token(): string | undefined {
+    const value = this.#jar.get(KHU_CANVAS_BASE_URL, LEARNINGX_TOKEN);
+    return value && tokenUsable(value, this.#now()) ? value : undefined;
+  }
+
+  async ensureSignedIn(credentials: { schoolId: string; password: string }): Promise<SchoolLoginResult> {
+    if (this.token()) return "signed_in";
+    this.#jar.clear();
+    return schoolLogin({
+      fetch: this.#jar.fetch,
+      cookie: async (url, name) => this.#jar.get(url, name),
+      signedIn: async () => this.token() !== undefined,
+      trace: this.#trace,
+    }, credentials.schoolId, credentials.password);
+  }
+
+  #authHeaders = async (): Promise<Record<string, string>> => {
+    const token = this.token();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+
+  canvas(): CanvasClient {
+    return new CanvasClient({ getAuthHeaders: this.#authHeaders, fetch: this.#jar.fetch });
+  }
+
+  async #learningx(path: string): Promise<unknown> {
+    const response = await this.#jar.fetch(`${KHU_CANVAS_BASE_URL}/learningx/api/v1/${path}`, { headers: { ...(await this.#authHeaders()), Accept: "application/json" }, redirect: "manual" });
+    if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
+      await response.body?.cancel();
+      throw new AuthExpiredError();
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`LearningX ${response.status}`);
+    }
+    return response.json();
+  }
+
+  sources(): LmsSources {
+    const canvas = this.canvas();
+    const id = encodeURIComponent;
+    const list = async (path: string) => {
+      try {
+        return await canvas.getList(path);
+      } catch (error) {
+        if ((error as { appError?: { code?: string } }).appError?.code === "AUTH_REQUIRED") throw new AuthExpiredError();
+        throw error;
+      }
+    };
+    return {
+      courses: () => list("/api/v1/courses?enrollment_state=active&enrollment_type=student&per_page=100"),
+      modules: async (c) => {
+        const v = await this.#learningx(`courses/${id(c)}/modules?include_detail=true`);
+        return Array.isArray(v) ? v : [];
+      },
+      assignments: (c) => list(`/api/v1/courses/${id(c)}/assignments?include[]=submission&per_page=100`),
+      quizzes: (c) => list(`/api/v1/courses/${id(c)}/quizzes?per_page=100`),
+      enrollments: (c) => list(`/api/v1/courses/${id(c)}/enrollments?user_id=self&per_page=10`),
+      announcements: (c) => list(`/api/v1/courses/${id(c)}/discussion_topics?only_announcements=true&per_page=50`),
+    };
+  }
+}

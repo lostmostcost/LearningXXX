@@ -4,7 +4,8 @@ import pathlib
 import re
 
 root = pathlib.Path(__file__).resolve().parents[1]
-LIVING = ["AGENTS.md", "README.md", "CHANGELOG.md", "docs/ROADMAP.md", "docs/DEVELOPMENT.md"]
+LIVING = ["AGENTS.md", "README.md", "CHANGELOG.md", "docs/ROADMAP.md", "docs/DEVELOPMENT.md",
+          "docs/OPERATIONS.md", "SECURITY.md"]
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 
 problems = []

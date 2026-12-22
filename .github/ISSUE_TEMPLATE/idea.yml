@@ -1,0 +1,21 @@
+name: 개선 제안
+description: 학기 중 반복해서 불편한 일을 알려 주세요.
+title: "[제안] "
+body:
+  - type: markdown
+    attributes:
+      value: 공개 글입니다. 제목과 본문에 개인 정보, 실제 강의 정보, 화면 캡처나 파일을 넣지 마세요.
+  - type: textarea
+    id: need
+    attributes:
+      label: 언제 어떤 일을 하다가 막히나요?
+      description: 얼마나 자주 겪는지, 지금은 어떻게 해결하는지도 알려 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 무엇이 달라지면 도움이 될까요?
+      placeholder: "예) 시간표에서 다음 수업의 자료를 바로 열고 싶어요."
+    validations:
+      required: true

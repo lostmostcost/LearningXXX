@@ -1,0 +1,21 @@
+name: Service review
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 0 * * 1' # 월요일 09:17 KST
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Summarize open work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/service_review.py >> "$GITHUB_STEP_SUMMARY"

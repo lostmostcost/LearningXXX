@@ -76,3 +76,18 @@ test("cross-origin POST to /drive/connect is rejected with 403", async () => {
   assert.equal(crossSite!.status, 403);
   assert.equal(store.m.size, 0);
 });
+
+test("the page's own form, which a browser posts with Origin: null, starts the Google sign-in", async () => {
+  const post = async (headers: Record<string, string>) => {
+    const store = kv();
+    const res = await handleDriveAuth(new Request("https://w.example/drive/connect", { method: "POST", headers }), env, { kv: store.kv, connect: async () => undefined });
+    return { status: res!.status, host: res!.headers.get("location") && new URL(res!.headers.get("location")!).host, states: store.m.size };
+  };
+  const started = { status: 302, host: "accounts.google.com", states: 1 };
+  const refused = { status: 403, host: null, states: 0 };
+  assert.deepEqual(await post({ Origin: "null", "Sec-Fetch-Site": "same-origin" }), started);
+  assert.deepEqual(await post({ Origin: "https://w.example", "Sec-Fetch-Site": "same-origin" }), started);
+  for (const site of ["cross-site", "same-site", "none"]) assert.deepEqual(await post({ Origin: "null", "Sec-Fetch-Site": site }), refused, site);
+  assert.deepEqual(await post({ Origin: "null" }), refused, "null without Sec-Fetch-Site proves nothing");
+  assert.deepEqual(await post({ Origin: "https://evil.example", "Sec-Fetch-Site": "same-origin" }), refused);
+});

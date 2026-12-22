@@ -1,5 +1,11 @@
 # Common environment and collaboration
 
+## 첫 설치와 업데이트 회귀 검사
+
+- `node apps/desktop/host/scripts/app-control-smoke.mjs --fresh`는 빈 대시보드에서 과목 가져오기를 눌러 합성 과목 한 개와 시간표 확인 단계가 나타나는지 검사한다. 결과 폴더의 before-import.png와 after-import.png를 대조한다. 실제 로그인은 하지 않는다.
+- `node apps/desktop/host/scripts/app-control-smoke.mjs --local`은 별도 프로필의 설정 변경과 프로세스 재시작을 검사한다.
+- `node --test apps/desktop/host/test/upgrade.test.ts`는 임시 폴더에서 v1.0.0 형식의 합성 설정과 메모를 읽고 수정한 뒤 별도 사본으로 복원한다. 실제 배포 전에는 [설치 파일과 사용자 환경 검사](OPERATIONS.md)도 진행한다.
+
 ## 앱 변경과 CLI를 함께 개발하는 순서 (WBS-110)
 
 새 기능이나 사용자 동작을 바꾸는 수정은 다음 순서로 진행합니다. 작업 방식은 [AGENTS.md](../AGENTS.md), 명령과 모드 계약은 [SPEC-007](specs/SPEC-007.md)을 따릅니다.

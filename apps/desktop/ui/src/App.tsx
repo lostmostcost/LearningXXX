@@ -49,6 +49,7 @@ import type { PageLocation, SelectedText, SelectionIntent, SelectionRequest } fr
 
 /** `?fixture` shows the synthetic course (WBS-013); otherwise material comes from the host's local library (WBS-012). */
 const FIXTURE_MODE = new URLSearchParams(window.location.search).has("fixture");
+const PRELOADED_FIXTURE = FIXTURE_MODE && !new URLSearchParams(window.location.search).has("fresh");
 const LMS_LAB = new URLSearchParams(window.location.search).has("labTime");
 const IN_APP = window.host !== undefined;
 
@@ -110,7 +111,7 @@ export function App() {
   const courseEpoch=useRef(0);
   const [status, setStatus] = useState(FIXTURE_MODE ? "합성 데이터(fixture) 모드" : "확인 중");
   const [collecting, setCollecting] = useState(false);
-  const [library, setLibrary] = useState<Library | undefined>(FIXTURE_MODE ? buildLibrary(FIXTURE_MANIFEST) : undefined);
+  const [library, setLibrary] = useState<Library | undefined>(PRELOADED_FIXTURE ? buildLibrary(FIXTURE_MANIFEST) : undefined);
   const libraryRef = useRef(library); libraryRef.current = library;
   const [selected, setSelected] = useState<Entry>();
   /** Per-course assignment directory view in the 과제 section (all course assignment files, or a custom folder). */
@@ -119,10 +120,10 @@ export function App() {
   const [preselectSubmitFileId, setPreselectSubmitFileId] = useState<string>();
   /** A downloaded online lecture playing in the viewer instead of a document. */
   const [playing, setPlaying] = useState<MediaAsset>();
-  const [courses, setCourses] = useState<Course[]>(FIXTURE_MODE ? [FIXTURE_MANIFEST.course] : []);
+  const [courses, setCourses] = useState<Course[]>(PRELOADED_FIXTURE ? [FIXTURE_MANIFEST.course] : []);
   const duplicateNames = useMemo(() => duplicateCourseNames(courses), [courses]);
   const activeCourseTitle = library?.course.title;
-  const courseRef = useRef<string | undefined>(FIXTURE_MODE ? FIXTURE_MANIFEST.course.id : undefined);
+  const courseRef = useRef<string | undefined>(PRELOADED_FIXTURE ? FIXTURE_MANIFEST.course.id : undefined);
   const [activeSessionId, setActiveSessionId] = useState<string>();
   const [selectionRequest, setSelectionRequest] = useState<SelectionRequest>();
   const [location, setLocation] = useState<PageLocation>();
@@ -279,7 +280,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (FIXTURE_MODE) return;
+    if (PRELOADED_FIXTURE) return;
     void refresh();
     return onHostPush((push) => {
       if (push.kind !== "collection.progress") return;

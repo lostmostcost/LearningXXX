@@ -1,4 +1,4 @@
-import type { DriveSyncStatus, HostPush, IpcChannel, IpcResponse, Run, RunEvent, Session } from "@learningxxx/contracts";
+import type { SyncRun, DriveSyncStatus, HostPush, IpcChannel, IpcResponse, Run, RunEvent, Session } from "@learningxxx/contracts";
 import { SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, SAMPLE_JOBS, SAMPLE_RECORDINGS } from "./transcript-fixtures.ts";
 import type { Recording } from "@learningxxx/contracts";
 import { syntheticAudio } from "./TranscriptDemo.tsx";
@@ -65,7 +65,7 @@ export function installFakeHost(courseTitle: string): void {
   let fixtureExams: { id: string; weekIds: string[]; markdown: string; generatedAt: string }[] = [];
   let fakeLoginItem = false;
   let fixtureOwnTimes: { day: string; start: string; end: string; place?: string }[] | undefined;
-  const fixtureTimes = () => fresh ? [] : [{ courseId: FIXTURE_MANIFEST.course.id, title: FIXTURE_MANIFEST.course.title, ...(fixtureOwnTimes ? { meetings: fixtureOwnTimes, source: 'manual' } : { meetings: [{ day: '화', start: '09:00', end: '10:15', place: '합성관 101' }], source: 'syllabus' }) }];
+  const fixtureTimes = () => fresh && !collection ? [] : [{ courseId: FIXTURE_MANIFEST.course.id, title: FIXTURE_MANIFEST.course.title, ...(fixtureOwnTimes ? { meetings: fixtureOwnTimes, source: 'manual' } : { meetings: [{ day: '화', start: '09:00', end: '10:15', place: '합성관 101' }], source: 'syllabus' }) }];
   let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true, menuBar: true, classAlerts: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
@@ -98,6 +98,7 @@ export function installFakeHost(courseTitle: string): void {
   }
   // Getting started: `?fresh` is a Mac that just installed the app (no Claude Code, no engine, nothing saved).
   const fresh = new URLSearchParams(window.location.search).has('fresh');
+  let collection: SyncRun | undefined;
   if (fresh) fakeCredentials = { ...fakeCredentials, school: false };
   let fakeClaude: 'ready' | 'not_installed' | 'not_logged_in' = fresh ? 'not_installed' : 'ready';
   let fixtureEngine = fresh || new URLSearchParams(window.location.search).has('engineMissing') ? 'missing' : 'ready';
@@ -191,6 +192,16 @@ export function installFakeHost(courseTitle: string): void {
     };
   };
   const handlers: Partial<Record<IpcChannel, (p: Record<string, unknown>) => Promise<unknown>>> = {
+    "collection.status": () => ok({ current: collection }),
+    "collection.run": () => {
+      const id = crypto.randomUUID();
+      collection = { schemaVersion: 1, id, accountKey: FIXTURE_MANIFEST.course.accountKey,
+        trigger: "manual", scope: "all_courses", startedAt: now(), endedAt: now(), status: "succeeded", errors: [] };
+      push({ kind: "collection.progress", syncRun: collection });
+      return ok({ syncRunId: id });
+    },
+    "library.courses": () => ok({ courses: fresh && !collection ? [] : [FIXTURE_MANIFEST.course] }),
+    "library.manifest": ({ courseId }) => ok({ manifest: (!fresh || collection) && courseId === FIXTURE_MANIFEST.course.id ? FIXTURE_MANIFEST : undefined }),
     'assignment.open': assignmentState,
     'assignment.state': assignmentState,
     'assignment.files': (p) => ok(vaultList(String(p.courseId))),
@@ -347,7 +358,7 @@ export function installFakeHost(courseTitle: string): void {
     "media.translation": (p) => ok(fakeTranslations.has(`${String(p.transcriptId)}.${String(p.language)}`) ? { texts: fakeTranslations.get(`${String(p.transcriptId)}.${String(p.language)}`) } : {}),
     "media.translate": async (p) => { await new Promise((r) => setTimeout(r, 500)); const t = [SAMPLE_TRANSCRIPT, ...fakeCorrections].find((x) => x.id === p.transcriptId)!; const texts = t.segments.map((seg) => `[${String(p.language)}] ${seg.text}`); fakeTranslations.set(`${t.id}.${String(p.language)}`, texts); return ok({ texts, untranslated: 0 }); },
     // WBS-073: a synthetic queue — one transcription running, one waiting behind it, one download.
-    "media.queue": () => ok({ transcriptionPaused: false, items: [
+    "media.queue": () => ok({ transcriptionPaused: false, items: fresh ? [] : [
       { kind: "transcription", id: "11111111-1111-4111-8111-0000000000c1", courseId: FIXTURE_MANIFEST.course.id, courseTitle: "합성 다른 과목", title: "합성 동영상 강의", status: "running", progress: 0.49 },
       { kind: "transcription", id: "11111111-1111-4111-8111-0000000000c2", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 새 녹음", status: "queued", ahead: 1 },
       { kind: "download", id: "11111111-1111-4111-8111-0000000000c3", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 2차시 강의", status: "running", progress: 0.2 },

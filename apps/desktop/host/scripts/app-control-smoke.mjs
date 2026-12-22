@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 const output = mkdtempSync(join(tmpdir(), 'learningxxx-agent-smoke-'));
 const mode = process.argv.includes('--local') ? 'local' : 'fixture';
 const flow = process.argv.includes('--assist') ? 'assist' : 'debug';
-const child = spawn(process.execPath, [fileURLToPath(new URL('./app-control.mjs', import.meta.url)), '--mode', mode, '--flow', flow, '--out', output, '--profile', join(output, 'profile')], { stdio: ['pipe', 'pipe', 'inherit'] });
+const fresh = process.argv.includes('--fresh');
+if (fresh && (mode !== 'fixture' || flow !== 'debug')) throw new Error('--fresh requires fixture debug mode');
+const child = spawn(process.execPath, [fileURLToPath(new URL('./app-control.mjs', import.meta.url)), '--mode', mode, '--flow', flow, '--fixture', fresh ? 'fresh' : 'default', '--out', output, '--profile', join(output, 'profile')], { stdio: ['pipe', 'pipe', 'inherit'] });
 const reader = createInterface({ input: child.stdout });
 let pending, snapshot;
 const messages = [], buffered = [], checks = [];
@@ -66,7 +68,16 @@ try {
     checks.push('Debug refuses navigation shortcuts');
     await command({ op: 'snapshot' });
   }
-  if (mode === 'fixture' && flow === 'debug') {
+  if (fresh) {
+    await until(s => s.controls.some(c => c.name === '과목 가져오기'));
+    assert(!snapshot.text.includes('수강 과목 1개를 가져왔습니다'));
+    await command({ op: 'render', name: 'before-import' });
+    await click('과목 가져오기');
+    await until(s => s.text.includes('수강 과목 1개를 가져왔습니다') && s.controls.some(c => c.name === '맞아요'));
+    await command({ op: 'render', name: 'after-import' });
+    checks.push('Fresh install starts empty and imports one synthetic course through the getting started card');
+  }
+  if (!fresh && mode === 'fixture' && flow === 'debug') {
     // WBS-119: dashboard → one touch → confirm the plan → background run → done; a dismissed plan starts nothing.
     // First-run card: the timetable read from the syllabus is confirmed with the card's own button, which closes the card.
     await until(s => s.text.includes('시간표 확인') && s.controls.some(c => c.name === '맞아요'));
@@ -151,7 +162,7 @@ try {
     await until(s => s.text.includes('학습을 마치지 않은 온라인 강의가 없습니다.'));
     checks.push('Dashboard lecture queue: speed and background toggle picked, list confirmed, cancel starts nothing, run finishes, nothing left after');
   }
-  if (mode === 'fixture') {
+  if (!fresh && mode === 'fixture') {
     if (flow === 'assist') {
       const catalog = (await command({ op: 'catalog' })).navigation;
       assert.equal(catalog.courses[0].title, '합성 과목 (디지털 논리 예제)');
@@ -407,7 +418,7 @@ try {
       await until(s => s.text.includes('2주차 (보강) 녹음의 전사 예제입니다.'));
       checks.push('Narrow media page uses a single scrollable column; week/source selectors and transcript remain reachable');
     }
-  } else {
+  } else if (mode === 'local') {
     assert(!snapshot.controls.some(c => c.name === '앱 수정'));
     assert(!snapshot.text.includes('합성 데이터'));
     assert(snapshot.text.includes('NATIVE_REQUIRED'));

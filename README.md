@@ -88,6 +88,16 @@ Apple Silicon Mac, macOS 13 이상, 로그인된 Claude Code가 필요합니다.
 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**가 필요합니다. 설치·데이터 위치·백업·한계는
 [v1.0.0 릴리스 문서](docs/releases/v1.0.0.md)에 있습니다.
 
+### 업데이트 전 확인
+
+[공개 배포 페이지](https://github.com/lostmostcost/LearningXXX/releases/tag/v1.0.0)의 파일과 SHA256SUMS.txt를 함께 받으세요. 같은 이름의 개발용 설치 파일도 내용이 다를 수 있습니다. DMG와 체크섬 파일을 받은 폴더에서 아래 명령을 실행하면 DMG만 확인합니다.
+
+```sh
+grep '  YOLO-UNIV-1.0.0-arm64.dmg$' SHA256SUMS.txt | shasum -a 256 -c -
+```
+
+`YOLO-UNIV-1.0.0-arm64.dmg: OK`가 나오지 않으면 설치를 멈추세요. 실행 중인 앱은 완전히 종료하고 [기존 데이터 백업](docs/releases/v1.0.0.md#데이터-위치-백업과-복구)을 먼저 하세요. 백업에는 로그인 정보가 포함될 수 있어 공유하지 마세요.
+
 ## 직접 실행하기
 
 **필요한 것:** Apple Silicon Mac, Node 24.22.2, pnpm 12.14.0, 로그인된 [Claude Code](https://claude.com/claude-code) 구독, 경희대 LMS 계정.

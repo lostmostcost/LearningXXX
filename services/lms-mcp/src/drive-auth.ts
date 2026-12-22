@@ -48,7 +48,10 @@ export async function handleDriveAuth(request: Request, env: OwnerAuthEnv, deps:
   if (request.method !== "POST") return new Response("허용하지 않는 요청입니다.", { status: 405 });
   const origin = request.headers.get("Origin");
   const fetchSite = request.headers.get("Sec-Fetch-Site");
-  if ((origin && origin !== url.origin) || fetchSite === "cross-site") {
+  // page() sends Referrer-Policy: no-referrer, so the browser posts our own form with "Origin: null".
+  // Sandboxed or foreign pages can send null too; Sec-Fetch-Site, which no page can set, tells them apart.
+  const sameOrigin = !origin || origin === url.origin || (origin === "null" && fetchSite === "same-origin");
+  if (!sameOrigin || fetchSite === "cross-site") {
     return page("요청을 거절했습니다", "<p>다른 사이트에서는 드라이브 연결을 시작할 수 없습니다.</p>", undefined, 403);
   }
   const state = crypto.randomUUID().replace(/-/g, "");

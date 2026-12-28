@@ -23,5 +23,5 @@ test('debug refuses shortcuts; assist permits navigation only, without mutation 
   assert.throws(() => parseAgentCommand({ op: 'navigate', section: 'home' }), /ASSIST_ONLY/);
   assert.equal(parseAgentCommand({ op: 'navigate', section: 'info' }, 'assist').section, 'info');
   assert.equal(parseAgentCommand({ op: 'catalog' }, 'assist').op, 'catalog');
-  for (const c of [{ op: 'navigate', section: ['home'] }, { op: 'navigate', tab: ['chat'] }, { op: 'navigate', section: 'submit' }, { op: 'navigate', confirm: true }, { op: 'navigate' }, { op: 'navigate', section: 'home', tab: 'chat' }, { op: 'navigate', courseId: '../private' }, { op: 'submit', planId: 'x' }]) assert.throws(() => parseAgentCommand(c, 'assist'));
+  for (const c of [{ op: 'navigate', section: ['home'] }, { op: 'navigate', tab: ['memo'] }, { op: 'navigate', tab: 'chat' }, { op: 'navigate', section: 'submit' }, { op: 'navigate', confirm: true }, { op: 'navigate' }, { op: 'navigate', section: 'home', tab: 'chat' }, { op: 'navigate', courseId: '../private' }, { op: 'submit', planId: 'x' }]) assert.throws(() => parseAgentCommand(c, 'assist'));
 });

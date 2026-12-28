@@ -16,7 +16,7 @@ if (![source, main, icon, join(host, '../ui/dist/index.html')].every(existsSync)
 // A moved worktree can have valid bundles but broken pnpm links. Check the
 // dependencies from the main bundle's location, before publishing a launcher.
 const runtime = createRequire(main);
-const dependencies = ['@anthropic-ai/claude-agent-sdk/core', 'pdfjs-dist/legacy/build/pdf.mjs'];
+const dependencies = ['pdfjs-dist/legacy/build/pdf.mjs'];
 for (const dependency of dependencies) runtime.resolve(dependency);
 const output = join(host, 'build');
 mkdirSync(output, { recursive: true });

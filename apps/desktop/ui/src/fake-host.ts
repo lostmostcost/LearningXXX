@@ -1,54 +1,20 @@
-import type { SyncRun, DriveSyncStatus, HostPush, IpcChannel, IpcResponse, OwnTask, Run, RunEvent, Session } from "@learningxxx/contracts";
+import type { SyncRun, DriveSyncStatus, HostPush, IpcChannel, OwnTask } from "@learningxxx/contracts";
 import { SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, SAMPLE_JOBS, SAMPLE_RECORDINGS } from "./transcript-fixtures.ts";
 import type { Recording } from "@learningxxx/contracts";
 import { syntheticAudio } from "./TranscriptDemo.tsx";
-import { INTENT_LABEL } from "./selection.ts";
 import { FIXTURE_MANIFEST } from "./fixtures.ts";
-import type { ComposerDraft } from "@learningxxx/contracts";
 
 /**
- * Stand-in host for `?fixture` only, so the chat flow can be tried in a plain
- * browser. It answers session and run calls in memory and streams a canned
- * reply; it never runs the CLI or touches files. The real app uses preload.
+ * Stand-in host for `?fixture` only, so the screens can be tried in a plain
+ * browser. It answers in memory and never runs a program or touches files.
+ * The real app uses preload.
  */
 export function installFakeHost(courseTitle: string): void {
-  const sessions: Session[] = [];
-  const staged = new Map<string, { id: string; appSessionId: string; name: string; bytes: number; confirmed: boolean }>();
-  const runs = new Map<string, { run: Run; seq: number; timer?: ReturnType<typeof setInterval> }>();
   const listeners = new Set<(m: unknown) => void>();
   const now = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
   const push = (message: HostPush) => listeners.forEach((l) => l(message));
   const ok = (data: unknown) => Promise.resolve({ ok: true, data });
   const fail = (code: string, message: string) => Promise.resolve({ ok: false, error: { code, message, retryable: false } });
-  const update = (id: string, patch: Partial<Session>) => {
-    const i = sessions.findIndex((s) => s.appSessionId === id);
-    sessions[i] = { ...sessions[i]!, ...patch } as Session;
-    return sessions[i]!;
-  };
-
-  const event = (run: Run, seq: number, type: RunEvent["type"], payload: unknown) =>
-    push({ kind: "run.event", event: { schemaVersion: 1, eventId: crypto.randomUUID(), runId: run.runId, seq, occurredAt: now(), type, payload } as RunEvent });
-
-  type Chat = IpcResponse<'chat.state'>;
-  const chats = new Map<string, Chat>();
-  const chatTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  const sampleOutput = { id: '1'.repeat(32), name: '회로-정리.md', location: '회로-정리.md', where: 'folder', bytes: 105, modifiedAt: now(), kind: 'text', openable: true };
-  const hasOutput = (id: string) => chats.get(id)?.messages.some(m => m.role === 'assistant');
-  const freshChat = (): Chat => ({ messages: [], busy: false, connected: true, error: '', model: 'sonnet', effort: 'default', mode: 'auto', models: [
-    { value: 'sonnet', displayName: 'Sonnet · 합성', supportedEffortLevels: ['low', 'medium', 'high'], supportsAutoMode: true },
-    { value: 'haiku', displayName: 'Haiku · 합성' },
-  ], commands: [{ name: 'compact', description: '대화 문맥 압축', argumentHint: '' }, { name: 'code-review', description: '변경 사항 검토', argumentHint: '' }, { name: 'init', description: 'CLAUDE.md 작성', argumentHint: '' }], permissions: [], totalCost: 0, tokens: 0, sessionId: crypto.randomUUID() });
-  const finishChat = (id: string) => {
-    const chat = chats.get(id)!; clearTimeout(chatTimers.get(id)); chat.busy = false; chat.permissions = [];
-    chat.messages.push({ id: crypto.randomUUID(), role: 'assistant', text: '강의 자료를 함께 살펴볼게요.\n\n**조합 논리회로**는 현재 입력에 따라 출력이 결정되는 회로예요.\n\n- **AND**: 두 입력이 모두 1일 때\n- **OR**: 하나라도 1일 때\n- **NOT**: 입력을 반전\n\n| A | B | AND |\n|---|---|---|\n| 0 | 1 | 0 |\n| 1 | 1 | 1 |\n\nAND의 출력은 $Y = A \\cdot B$, NOR는\n\n$$\nY = \\overline{A + B}\n$$\n\n부품값 $5와 $10은 그대로 보입니다.\n\n```verilog\nassign y = a & b;\n```\n\n다음으로 진리표를 같이 작성해볼까요?\n\n*합성 UI 예제 · 실제 Claude 응답이 아닙니다.*', tools: [{ id: 'fixture-tool', name: 'Read · synthetic.pdf', input: '{"file_path":"/tmp/synthetic.pdf"}' }] });
-    const index = sessions.findIndex(s => s.appSessionId === id);
-    if (sessions[index]?.awaitingTitle) {
-      const { awaitingTitle: _, ...session } = sessions[index];
-      const title = '조합 논리와 진리표';
-      sessions[index] = { ...session, title };
-      push({ kind: 'chat.title', appSessionId: id, title });
-    }
-  };
   const fakeViewed = new Set<string>();
   type FakeStep = { kind: string; courseId: string; courseTitle: string; title: string; ref: string; state: string; message?: string };
   const fakeCatchUp: { plan?: { planId: string; steps: FakeStep[] } | undefined; state: { phase: string; steps: FakeStep[]; startedAt?: string; finishedAt?: string; transcriptionPaused: boolean }; timer?: ReturnType<typeof setTimeout> } = { state: { phase: "idle", steps: [], transcriptionPaused: false } };
@@ -298,21 +264,6 @@ export function installFakeHost(courseTitle: string): void {
     'media.original': async () => ok({ bytes: new Uint8Array(await syntheticAudio().arrayBuffer()), mediaType: 'audio/wav' }),
     'media.retry': () => { fixtureJob = SAMPLE_JOBS[2]!; return ok({}); },
     'media.open': () => ok({}),
-    'chat.open': p => { const id = String(p.appSessionId); if (!chats.has(id)) chats.set(id, freshChat()); chats.get(id)!.connected = true; return ok(structuredClone(chats.get(id))); },
-    'chat.state': p => ok(structuredClone(chats.get(String(p.appSessionId)))),
-    'chat.outputs': p => ok({ files: hasOutput(String(p.appSessionId)) ? [sampleOutput] : [], folder: '합성 작업 폴더' }),
-    'chat.readOutput': p => hasOutput(String(p.appSessionId)) && p.id === sampleOutput.id
-      ? ok({ text: '# 진리표 요약\n\n두 입력이 모두 1이면 AND 출력은 1입니다.' })
-      : fail('INVALID_REQUEST', '이 대화에서 파일을 찾지 못했습니다.'),
-    'chat.configure': p => { const chat = chats.get(String(p.appSessionId))!; if (p.model) { chat.model = String(p.model); chat.effort = 'default'; } if (p.effort) chat.effort = String(p.effort); if (p.mode) chat.mode = String(p.mode); return ok(structuredClone(chat)); },
-    'chat.send': p => { const id = String(p.appSessionId), chat = chats.get(id)!; if (chat.busy) return fail('INVALID_REQUEST', '응답 중입니다.'); chat.messages.push({ id: String(p.requestId), role: 'user', text: String(p.text), tools: [] }); chat.busy = true; if (String(p.text).includes('권한')) chat.permissions.push({ id: crypto.randomUUID(), tool: 'Write', input: { file_path: '/tmp/learningxxx-example.md', content: '합성 예제' } }); else chatTimers.set(id, setTimeout(() => finishChat(id), 650)); return ok(structuredClone(chat)); },
-    'chat.answer': p => { const id = String(p.appSessionId), chat = chats.get(id)!; if (p.allow) finishChat(id); else { chat.permissions = []; chat.busy = false; } return ok(structuredClone(chat)); },
-    'chat.interrupt': p => { const id = String(p.appSessionId), chat = chats.get(id)!; clearTimeout(chatTimers.get(id)); chat.busy = false; chat.permissions = []; return ok(structuredClone(chat)); },
-    'chat.info': p => ok({ text: p.kind === 'usage' ? '5시간 한도: 12% 사용\n주간 한도: 4% 사용\n\n합성 예제입니다.' : p.kind === 'context' ? '문맥 사용량: 3,200 / 200,000 토큰 · 합성 예제' : p.kind === 'skills' ? '/compact — 문맥 압축\n/code-review — 검토' : p.kind === 'mcp' ? '연결된 MCP 서버가 없습니다. (합성)' : '엔진 추정 비용: $0.01 · 구독 청구액이 아님 · 합성' }),
-    'chat.rewind': () => ok({ canRewind: true, filesChanged: ['notes.md'], insertions: 2, deletions: 1 }),
-    'chat.detach': p => { chats.get(String(p.appSessionId))!.connected = false; return ok({}); },
-    "terminal.stage": () => ok({ text: '합성 첨부 경로 예제' }),
-    "session.list": () => ok({ sessions: [...sessions] }),
     // WBS-064: synthetic recording so the recording screen can be checked without a microphone or host.
     "recording.start": (p) => { if (!SYNTHETIC_MIC) return fail('INVALID_REQUEST', '합성 UI 예제에서는 마이크를 사용하지 않습니다.'); fakeRec = { id: crypto.randomUUID(), courseId: String(p.courseId), bytes: 0 }; const recording: Recording = { schemaVersion: 1, id: fakeRec.id, courseId: fakeRec.courseId, title: "합성 녹음", startedAt: now(), status: "recording", ...(p.weekId ? { weekId: String(p.weekId) } : {}), ...(p.lectureSourceId ? { lectureSourceId: String(p.lectureSourceId) } : {}) }; fakeRecordings.push(recording); return ok({ recording }); },
     "recording.chunk": (p) => { if (fakeRec) fakeRec.bytes += (p.pcm as Uint8Array).byteLength; return ok({ savedMs: Math.floor((fakeRec?.bytes ?? 0) / 32) }); },
@@ -459,94 +410,6 @@ export function installFakeHost(courseTitle: string): void {
       const state = fakeWatch.state;
       if (state.phase === "running") { state.phase = "cancelled"; state.finishedAt = now(); for (const x of state.steps) if (x.state === "waiting" || x.state === "running") { x.state = "skipped"; x.message = "중지했습니다."; } }
       return ok(state);
-    },
-    "session.transcript": () => ok({ turns: [] }),
-    "session.create": (p) => {
-      const id = crypto.randomUUID();
-      const session = {
-        appSessionId: id, mode: p.mode, ...(p.engine ? { engine: p.engine } : {}), ...(p.mode === "course" ? { courseId: p.courseId } : {}),
-        workspaceKey: (p.engine === "native" || p.engine === "chat") ? `native-sessions/${id}` : p.mode === "course" ? `courses/${String(p.courseId)}/sessions/${id}` : `sessions/${id}`,
-        title: p.title ?? '새 대화', ...(p.title === undefined && p.engine === 'chat' ? { awaitingTitle: true } : {}),
-        createdAt: now(), lastUsedAt: now(), status: "idle",
-      } as Session;
-      sessions.push(session);
-      return ok({ session });
-    },
-    "session.rename": (p) => {
-      const index = sessions.findIndex(s => s.appSessionId === p.appSessionId);
-      const { awaitingTitle: _, ...session } = sessions[index]!;
-      sessions[index] = { ...session, title: String(p.title) };
-      return ok({ session: sessions[index] });
-    },
-    "session.archive": (p) => {
-      const { archivedAt: _a, ...rest } = sessions.find((s) => s.appSessionId === p.appSessionId)!;
-      const next = (p.archived ? { ...rest, archivedAt: now() } : rest) as Session;
-      sessions[sessions.findIndex(s => s.appSessionId === p.appSessionId)] = next;
-      return ok({ session: next });
-    },
-    "captures.start": (p) => {
-      const item = { id: crypto.randomUUID(), appSessionId: String(p.appSessionId), name: "화면 캡처.png", bytes: 68, mediaType: "image/png", contentHash: "0".repeat(64), provenance: "capture", confirmed: false };
-      staged.set(item.id, item);
-      const preview = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
-      return ok({ capture: { attachment: item, preview } });
-    },
-    "attachments.chooseLocal": (p) => {
-      const item = { id: crypto.randomUUID(), appSessionId: String(p.appSessionId), name: "synthetic.txt", bytes: 42, mediaType: "text/plain", contentHash: "0".repeat(64), provenance: "local_file", confirmed: false };
-      staged.set(item.id, item); return ok({ attachment: item });
-    },
-    "attachments.prepareAsset": (p) => {
-      const item = { id: crypto.randomUUID(), appSessionId: String(p.appSessionId), name: "synthetic.pdf", bytes: 1200, mediaType: "application/pdf", contentHash: "0".repeat(64), provenance: "course_asset", confirmed: false };
-      staged.set(item.id, item); return ok({ attachment: item });
-    },
-    "attachments.confirm": (p) => {
-      const item = staged.get(String(p.attachmentId));
-      if (!item || item.appSessionId !== p.appSessionId) return fail("SCOPE_VIOLATION", "다른 세션의 첨부입니다.");
-      item.confirmed = true; return ok({ attachment: item });
-    },
-    "attachments.remove": (p) => ok({ removed: staged.delete(String(p.attachmentId)) }),
-    "run.start": (p) => {
-      const draft = p.draft as ComposerDraft;
-      const session = sessions.find((s) => s.appSessionId === draft.targetSessionId);
-      if (!session) return fail("NOT_FOUND", "세션을 찾을 수 없습니다.");
-      if ([...runs.values()].some((r) => r.run.appSessionId === session.appSessionId && r.timer)) return fail("RUN_ALREADY_ACTIVE", "이 세션의 응답이 아직 끝나지 않았습니다.");
-      const run = { runId: crypto.randomUUID(), appSessionId: session.appSessionId, requestId: String(p.requestId), startedAt: now(), status: "streaming" } as Run;
-      const words = `(합성 응답 · 실제 번역 아님) ${INTENT_LABEL[draft.intent]} · ${session.mode === "independent" ? "독립 세션이라 과목 자료 없이" : `${courseTitle} 세션에서`} 답합니다: "${(draft.selection?.text ?? draft.text).slice(0, 80)}"`.split(" ");
-      const entry: { run: Run; seq: number; timer?: ReturnType<typeof setInterval> } = { run, seq: 0 };
-      event(run, entry.seq++, "run.started", { appSessionId: session.appSessionId, cliSessionId: crypto.randomUUID(), mode: session.mode, apiKeySource: "none", tools: [], mcpServers: [] });
-      entry.timer = setInterval(() => {
-        const word = words.shift();
-        if (word !== undefined) return event(run, entry.seq++, "text.delta", { text: `${word} ` });
-        clearInterval(entry.timer);
-        delete entry.timer;
-        if (draft.text.includes("실패")) event(run, entry.seq++, "run.failed", { exitCode: 1, error: { code: "USAGE_LIMIT", message: "Claude 구독 사용량 한도에 도달했습니다.", retryable: true } });
-        else event(run, entry.seq++, "run.completed", { exitCode: 0 });
-      }, 120);
-      runs.set(run.runId, entry);
-      update(session.appSessionId, { lastUsedAt: now() });
-      return ok({ run });
-    },
-    // Canned history so the file panel can be tried; nothing touches real files.
-    "files.sessionChanges": (p) => ok({
-      records: sessions.find((s) => s.appSessionId === p.appSessionId)?.mode === "course"
-        ? [{ runId: crypto.randomUUID(), appSessionId: p.appSessionId, recordedAt: now(), snapshotKept: true, externalFolders: [], changes: [
-            { key: "notes/summary.md", change: "created", restorable: true },
-            { key: "notes/week1.md", change: "modified", restorable: true },
-          ] }]
-        : [],
-    }),
-    "files.chooseFolder": (p) => ok({ session: update(String(p.appSessionId), { externalFolders: ["/tmp/synthetic-folder"] }) }),
-    "files.removeFolder": (p) => ok({ session: update(String(p.appSessionId), { externalFolders: [] }) }),
-    "files.restore": () => ok({ restored: ["notes/week1.md", "notes/summary.md"], skipped: [] }),
-    "files.trash": () => ok({ trashed: true }),
-    "run.cancel": (p) => {
-      const entry = runs.get(String(p.runId));
-      if (!entry) return fail("NOT_FOUND", "실행을 찾을 수 없습니다.");
-      if (entry.timer) {
-        clearInterval(entry.timer);
-        delete entry.timer;
-        event(entry.run, entry.seq++, "run.cancelled", { processExited: true, artifactsWritten: [] });
-      }
-      return ok({ run: entry.run });
     },
   };
 

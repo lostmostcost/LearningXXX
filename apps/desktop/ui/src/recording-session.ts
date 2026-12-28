@@ -9,7 +9,7 @@ import workletUrl from "./pcm-worklet.js?url&no-inline";
 /**
  * WBS-102: the one lecture recording of this window, kept outside the course
  * screen. Before, the microphone belonged to the course's recording panel, so
- * choosing another course (for example to open its AI chat) closed the panel
+ * choosing another course closed the panel
  * and silently ended the recording. Now only the stop button, a lost
  * microphone, the Mac sleeping, a full disk, or closing the window/app end it.
  */

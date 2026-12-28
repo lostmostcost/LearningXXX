@@ -8,7 +8,6 @@ import { CanvasClient, CollectionError, collectCourse } from "@learningxxx/colle
 import { createHandlers } from "../src/handlers.ts";
 import { LibraryService } from "../src/library-service.ts";
 import { createRouter } from "../src/router.ts";
-import type { SessionService } from "../src/session-service.ts";
 
 const BASE = "https://lms.example.test";
 const STORAGE = "https://files.example.test";
@@ -174,7 +173,7 @@ test("another account on the same Mac does not see the first account's courses",
 
 test("the library channels pass the contract through the router, bytes included", async () => {
   const { library } = await collected();
-  const router = createRouter(createHandlers({} as SessionService, library, {} as never));
+  const router = createRouter(createHandlers(library));
   const call = (channel: string, payload: unknown) => router({ schemaVersion: SCHEMA_VERSION, channel, payload });
   const courses = await call("library.courses", {});
   assert.ok(courses.ok);

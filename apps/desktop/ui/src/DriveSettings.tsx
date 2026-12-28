@@ -65,7 +65,7 @@ export function DriveSettings() {
     {syncing && status.progress?.current ? <p className="meta">지금: {status.progress.current}</p> : null}
 
     {!status.connected || status.needsReconnect ? <>
-      <p className="meta">내 구글 계정으로 로그인하면 과목마다 강의 자료·공지·과제 안내·전사·정리본·복습 노트·메모·과제 초안·만든 결과물을 내 드라이브의 <b>YOLO UNIV › 학기 › 과목 › 주차</b> 폴더에 올립니다. 다른 기기나 클라우드 AI가 그 폴더를 읽을 수 있습니다. 채팅 기록은 올리지 않습니다. 드라이브 용량은 내 계정의 용량을 씁니다.</p>
+      <p className="meta">내 구글 계정으로 로그인하면 과목마다 강의 자료·공지·과제 안내·전사·정리본·복습 노트·메모·과제 초안·만든 결과물을 내 드라이브의 <b>YOLO UNIV › 학기 › 과목 › 주차</b> 폴더에 올립니다. 다른 기기나 클라우드 AI가 그 폴더를 읽을 수 있습니다. 예전 대화 기록은 올리지 않습니다. 드라이브 용량은 내 계정의 용량을 씁니다.</p>
       <div className="drive-actions">
         <button className="primary-action" disabled={!status.configured || !status.available || connecting} onClick={connect}>{connecting ? '브라우저에서 로그인 중…' : status.needsReconnect ? '구글 계정 다시 연결' : '구글 계정으로 연결'}</button>
         {connecting ? <button onClick={() => void act(() => invoke('drive.cancelConnect', {}))}>취소</button> : null}

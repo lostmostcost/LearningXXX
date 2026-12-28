@@ -15,7 +15,7 @@ const sizeText = (b: number) => (b < 1024 ** 2 ? `${Math.max(1, Math.round(b / 1
  * a file and sees exactly what will be sent; then either submits now or sets
  * "submit N before the deadline if I have not submitted by then". Both ask
  * once more in the app's own dialog before anything is sent; nothing else
- * (the AI chat included) can press it. Resubmitting is a new attempt at the
+ * (the local MCP included) can press it. Resubmitting is a new attempt at the
  * LMS, which keeps the earlier ones.
  */
 export function AssignmentSubmit({ courseId, resourceId, courseTitle, vaultFiles, preselectedFileId, onConsumedPreselect, onSubmitted }: {

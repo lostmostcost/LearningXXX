@@ -121,11 +121,6 @@ try {
     await click('취소');
     await click('취소');
     await command({ op: 'render', name: 'assignment-submission' });
-    await click('채팅 열기');
-    await until(s => s.controls.some(c => c.name === '수업으로 복귀'));
-    await click('수업으로 복귀');
-    assert(snapshot.controls.some(c => c.name === '제출할 파일 고르기'));
-    checks.push('Chat opened from an assignment returns to the same submission tab');
     checks.push('Schedule opens the matching assignment, moves through its files and submission, cancels the fixture file choice');
 
     await click('학기 현황');
@@ -183,7 +178,6 @@ try {
       assert.equal(result.shortcutsUsed, 2, 'failed navigation attempts remain marked too');
       assert(snapshot.text.includes('불 대수 기초')); assert(snapshot.controls.some(c => c.name === '메모 닫기'));
       const evidence = await command({ op: 'render', name: 'assist-navigation' }); assert.equal(evidence.evidence.flow, 'assist'); assert.equal(evidence.evidence.shortcutsUsed, 2);
-      await command({ op: 'navigate', tab: 'chat' });
       await command({ op: 'navigate', section: 'home' });
       checks.push('Assist opens course/material/tool without menu steps and labels shortcut evidence');
     }
@@ -208,75 +202,30 @@ try {
     const layer = snapshot.controls.find(c => c.selectableText);
     const phrase = layer.selectableText.trim().slice(0, 15);
     await command({ op: 'selectText', target: layer.id, text: phrase });
-    assert.equal(find('쉽게 설명').disabled, false);
+    assert(!snapshot.controls.some(c => c.name === '쉽게 설명' || c.name === '채팅 열기'), 'AI is asked in the student\'s own Claude Code, not in the app');
     checks.push('Real pdf.js text selected; disabled page boundary respected');
     await click('다음 쪽');
     await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     if (snapshot.controls.some(c => c.name === '메모 닫기')) await click('메모 닫기');
-    if (snapshot.controls.some(c => c.name === '채팅 열기')) await click('채팅 열기');
-    await click('대화 시작');
-    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    assert.equal(find('메시지 전송').disabled, true);
-    await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '진리표를 설명해 주세요 · CLI 합성 검증' });
-    assert.equal(find('메시지 전송').disabled, false);
-    await click('메시지 전송');
-    await click('수업으로 복귀');
-    await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     await click('오늘');
-    await command({ op: 'wait', ms: 200 });
-    await click('채팅 열기');
-    await until(s => s.text.includes('실제 Claude 응답이 아닙니다'));
-    await until(s => s.controls.some(c => c.name === '조합 논리와 진리표'));
-    await until(s => s.controls.some(c => c.name === '미리보기'));
-    await click('미리보기');
-    assert(snapshot.text.includes('두 입력이 모두 1이면 AND 출력은 1입니다.'));
-    await command({ op: 'render', name: 'chat-result-preview' });
-    // KaTeX output replaces the TeX source; the money text stays as written.
-    assert(snapshot.text.includes('$5와 $') && !/\$Y|\$\$|\\cdot|\\overline/.test(snapshot.text), 'math renders, money stays text (WBS-122)');
-    checks.push('Conversation created, React input updated; response retained across close and Home navigation; math rendered (WBS-122)');
-    await click('수업으로 복귀');
-    assert(snapshot.controls.some(c => c.name === '오늘'));
     await click('수업으로 복귀');
     await until(s => s.controls.some(c => c.selectableText && c.ready && c.page === '2'));
     checks.push('Return restores the originating screen and PDF page (WBS-138)');
-    await click('채팅 열기');
-    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    const rendered = await command({ op: 'render', name: 'pdf-chat' });
+    const rendered = await command({ op: 'render', name: 'pdf-page' });
     assert.equal(rendered.evidence.flow, flow);
     if (flow === 'debug') { assert.equal(rendered.evidence.shortcutsUsed, 0); assert.equal(rendered.evidence.evidenceUse, 'user-journey-verification'); }
-    const png = readFileSync(join(output, 'pdf-chat.png')); assert(png.length > 10_000);
-    assert.match(readFileSync(join(output, 'pdf-chat.json'), 'utf8'), /"mode": "fixture"/);
-    await click('새 일반 대화');
-    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled) && s.text.includes('아직 만든 파일이 없습니다.'));
-    assert(!snapshot.text.includes('회로-정리.md'));
-    await click('대화 보관');
-    await click('보관한 대화 포함');
-    await click(/^새 대화.*보관됨$/);
-    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '/rename 나의 일반 대화' });
-    await click('메시지 전송');
-    await until(s => s.controls.some(c => c.name === '나의 일반 대화'));
-    await click('조합 논리와 진리표');
-    await until(s => s.text.includes('회로-정리.md') && s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    checks.push('Course and general conversations stay distinct; fixture auto-title, archive/reopen, manual rename and per-session result preview');
+    const png = readFileSync(join(output, 'pdf-page.png')); assert(png.length > 10_000);
+    assert.match(readFileSync(join(output, 'pdf-page.json'), 'utf8'), /"mode": "fixture"/);
     if (process.argv.includes('--layout')) {
-      await command({ op: 'fill', target: find('Claude에게 메시지').id, text: '닫아도 유지할 채팅 초안' });
-      await click('수업으로 복귀');
-      assert(!snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
-      for (const [name, label] of [['오늘','오늘'], ['강의 정보','강의 정보'], ['복습·시험','복습·시험'], ['과제','과제'], ['공지','공지'], ['녹음·전사','녹음·전사'], ['강의 자료','강의 자료']]) {
-        if (name === '강의 정보') await click('수업으로 복귀');
+      for (const name of ['강의 정보', '복습·시험', '과제', '공지', '녹음·전사', '강의 자료']) {
         await click(name);
         if (name === '복습·시험') {
           // What an earlier version made stays readable; new notes come from the student's Claude Code.
           assert(snapshot.text.includes('중간고사 준비하자') && snapshot.text.includes('전에 앱에서 만든 노트'), snapshot.text);
           await command({ op: 'render', name: 'study-tab' });
         }
-        await click('채팅 열기');
-        assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
-        assert(snapshot.text.replace(/\s+/g, ' ').includes(`현재 화면 · ${label}`), snapshot.text);
-        await click('수업으로 복귀');
       }
-      checks.push('Global chat on all six screens; draft and conversation retained; screen context follows navigation');
+      checks.push('All six course screens open');
       await click('메모 열기');
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled));
       await command({ op: 'fill', target: find('메모').id, text: '레이아웃 검증 메모 · 주차별 자동 저장' });
@@ -291,9 +240,7 @@ try {
       const firstWeek = find('메모 주차').options.find(o => o.name === '1주차');
       await command({ op: 'select', target: find('메모 주차').id, value: firstWeek.value });
       await until(s => s.controls.some(c => c.name === '메모' && !c.disabled && c.value === '레이아웃 검증 메모 · 주차별 자동 저장'));
-      await click('채팅 열기');
-      assert(!snapshot.controls.some(c => c.name === '메모'));
-      assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
+      await click('오늘');
       await click('수업으로 복귀');
       assert.equal(find('메모').value, '레이아웃 검증 메모 · 주차별 자동 저장');
       await command({ op: 'focus', target: find('학습 도구 너비 조절').id });
@@ -348,7 +295,7 @@ try {
       await command({ op: 'wait', ms: 300 });
       await click('앱 정리본(Claude)');
       await until(s => s.text.includes('합성 UI 예제 문서입니다.'));
-      // WBS-125: the note is Markdown as a chat answer (no "## " or "$…$" left as text).
+      // WBS-125: the note is Markdown (no "## " or "$…$" left as text).
       assert(snapshot.text.includes('불 대수') && !snapshot.text.includes('## 불 대수') && !/\$Y|\\cdot|\*\*핵심/.test(snapshot.text), 'readable note rendered as Markdown');
       await command({ op: 'render', name: 'readable-note-opened' });
       await click('앱 정리본(Claude)');
@@ -369,36 +316,25 @@ try {
       checks.push('Independent memo toggles, autosave, week separation, retained text; combined recording/transcript page and original selection');
       if (flow === 'assist') {
         await command({ op: 'navigate', section: 'home' });
-        await command({ op: 'navigate', tab: 'chat' });
-        assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
-        await command({ op: 'navigate', section: 'media', tab: 'chat' });
-        assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 녹음·전사'));
-        await click('수업으로 복귀');
-        checks.push('Assist supports the new media screen without bypassing sends or native permission');
+        await command({ op: 'navigate', section: 'media' });
+        assert(snapshot.controls.some(c => c.name === '녹음·전사 주차'));
+        checks.push('Assist supports the media screen without bypassing native permission');
       }
       await click('강의 자료');
       await until(s => s.controls.some(c => c.selectableText && c.ready));
       await command({ op: 'wait', ms: 300 });
-      await click('채팅 열기');
     }
     await command({ op: 'resize', width: 700, height: 600 });
-    await click('대화 목록');
-    await click('조합 논리와 진리표');
-    await until(s => s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    await click('결과물');
-    await until(s => s.controls.some(c => c.name === '미리보기'));
-    await click('미리보기');
-    await command({ op: 'render', name: 'narrow-results' });
-    await click('수업으로 복귀');
-    assert(!snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
+    await click('메모 열기');
+    await until(s => s.controls.some(c => c.name === '메모' && !c.disabled));
+    assert(!snapshot.controls.some(c => c.selectableText), 'the memo takes the single column');
+    await command({ op: 'render', name: 'narrow-memo' });
+    await click('메모 닫기');
     await until(s => s.controls.some(c => c.selectableText && c.ready));
-    await click('채팅 열기');
-    assert(snapshot.controls.some(c => c.name === 'Claude에게 메시지'));
     await command({ op: 'key', key: 'F6' });
-    await command({ op: 'render', name: 'narrow-chat' });
-    checks.push('Narrow global tool toggle restores material; F6; background PNG with metadata');
+    await command({ op: 'render', name: 'narrow-page' });
+    checks.push('Narrow memo toggle restores the material; F6; background PNG with metadata');
     if (process.argv.includes('--layout')) {
-      await click('수업으로 복귀');
       await click('녹음·전사');
       await click('녹음·가져오기');
       assert(snapshot.controls.some(c => c.name === '녹음 시작'));
@@ -419,18 +355,12 @@ try {
     assert(!snapshot.controls.some(c => c.name === '앱 수정'));
     assert(!snapshot.text.includes('합성 데이터'));
     assert(snapshot.text.includes('NATIVE_REQUIRED'));
-    await click('채팅 열기');
-    assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
-    await click('수업으로 복귀');
     if (flow === 'assist') {
-      await command({ op: 'navigate', section: 'media', tab: 'chat' });
-      assert(snapshot.text.includes('현재 화면 · 녹음·전사'));
-      await click('수업으로 복귀');
+      await command({ op: 'navigate', section: 'media' });
       assert(snapshot.text.includes('과목을 선택한 뒤 녹음·전사를 확인하세요.'));
       await command({ op: 'navigate', section: 'home' });
-      await command({ op: 'navigate', tab: 'chat' });
-      assert(snapshot.text.replace(/\s+/g, ' ').includes('현재 화면 · 오늘'));
-      await click('수업으로 복귀');
+      await command({ op: 'navigate', tab: 'memo' });
+      assert(snapshot.text.includes('과목을 선택하면 메모할 수 있습니다'));
       checks.push('Global tools and assist navigation work without a selected course; tool-only intent preserves Home');
     }
     await click('설정');

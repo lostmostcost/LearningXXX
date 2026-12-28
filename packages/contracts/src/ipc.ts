@@ -1,14 +1,11 @@
 import { z } from "zod";
 import { ArtifactFile, MadeArtifact } from './artifacts.ts';
-import { RunChanges } from "./files.ts";
 import { AccountKey, Id, SchemaVersion, UtcTimestamp } from "./common.ts";
 import { OwnTask } from "./todos.ts";
 import { AppError } from "./errors.ts";
-import { RunEvent } from "./events.ts";
 import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo, WatchPlan, WatchRate, WatchState } from "./learning.ts";
 import { AutomationSettings, ImportedDocKind, LectureMention, LectureSourceId, PdfTranslationSkip, PreferredLanguage, MAX_CORRECTION_SEGMENTS, MAX_SEGMENT_TEXT, MediaAsset, Recording, Transcript, TranscriptionJob } from "./media.ts";
 import { CollectionManifest, Course, SyncRun } from "./lms.ts";
-import { ChatTurn, ComposerDraft, PreparedAttachment, Run, Session } from "./sessions.ts";
 
 /** WBS-100: screen theme. "system" follows the macOS appearance (the default and the earlier behaviour). */
 export const ThemePreference = z.enum(["system", "light", "dark"]);
@@ -29,7 +26,6 @@ export type CredentialStatus = z.infer<typeof CredentialStatus>;
  * The host re-validates every request with the same schema; renderer-side
  * validation is a convenience, not a security boundary.
  */
-const TerminalId = z.string().uuid();
 /** WBS-085/107: class times per course and where they came from (entered, the syllabus, course.md). */
 const TimetableCourses = z.object({ courses: z.array(z.object({ courseId: Id, title: z.string(), meetings: z.array(CourseMeeting), source: z.enum(["manual", "syllabus", "course_md", "none"]) })) });
 /** WBS-081: a file a conversation made (in its folder, or written elsewhere by its file tools). */
@@ -38,6 +34,11 @@ export const ChatOutput = z.object({
   bytes: z.number().int().nonnegative(), modifiedAt: z.string(), kind: z.enum(["text", "pdf", "image", "other"]), openable: z.boolean(),
 });
 export type ChatOutput = z.infer<typeof ChatOutput>;
+/** A conversation held in an earlier version of the app; read only. */
+export const OldChat = z.object({ id: Id, title: z.string(), courseTitle: z.string().optional(), lastUsedAt: z.string() });
+export type OldChat = z.infer<typeof OldChat>;
+export const OldChatMessage = z.object({ role: z.enum(["user", "assistant"]), text: z.string() });
+export type OldChatMessage = z.infer<typeof OldChatMessage>;
 const AssignmentScope = z.object({ courseId: Id, assignmentId: Id });
 export const AssignmentFileRole = z.enum(["reference", "draft", "submission"]);
 export type AssignmentFileRole = z.infer<typeof AssignmentFileRole>;
@@ -59,13 +60,6 @@ export const AssignmentFileView = z.object({
   createdAt: UtcTimestamp, updatedAt: UtcTimestamp,
 });
 export type AssignmentFileView = z.infer<typeof AssignmentFileView>;
-export const ConversationState = z.object({
-  messages: z.array(z.object({ id: z.string(), role: z.enum(['user', 'assistant', 'system']), text: z.string(), tools: z.array(z.object({ id: z.string(), name: z.string(), input: z.string() })) })),
-  busy: z.boolean(), connected: z.boolean(), error: z.string(), model: z.string(), effort: z.string(), mode: z.string(),
-  models: z.array(z.object({ value: z.string(), resolvedModel: z.string().optional(), displayName: z.string(), supportedEffortLevels: z.array(z.string()).optional(), supportsAutoMode: z.boolean().optional() })),
-  commands: z.array(z.object({ name: z.string(), description: z.string(), argumentHint: z.string() })),
-  permissions: z.array(z.object({ id: z.string(), tool: z.string(), input: z.record(z.string(), z.unknown()) })), totalCost: z.number(), tokens: z.number(), sessionId: z.string(),
-});
 /** Getting started: the official Claude Code on this Mac, as the student needs it. */
 export const ClaudeReadiness = z.object({
   state: z.enum(["ready", "not_installed", "not_logged_in", "blocked", "failed"]),
@@ -156,21 +150,14 @@ export const IpcChannels = {
   'stt.status': { request: z.object({ refresh: z.boolean().optional() }), response: SttStatus },
   'stt.prepare': { request: z.object({}), response: SttStatus },
   'stt.cancel': { request: z.object({}), response: SttStatus },
-  /** WBS-081: files the conversation made; a text one can be read in the app, any listed one shown in Finder or opened. */
-  'chat.outputs': { request: z.object({ appSessionId: TerminalId }), response: z.object({ files: z.array(ChatOutput), folder: z.string() }) },
-  'chat.readOutput': { request: z.object({ appSessionId: TerminalId, id: ChatOutput.shape.id }), response: z.object({ text: z.string() }) },
-  'chat.showOutput': { request: z.object({ appSessionId: TerminalId, id: ChatOutput.shape.id, how: z.enum(["open", "reveal"]) }), response: z.object({}) },
-  'chat.open': { request: z.object({ appSessionId: TerminalId }), response: ConversationState },
-  'chat.state': { request: z.object({ appSessionId: TerminalId }), response: ConversationState },
-  /** `viewing` (WBS-082): what the user has open, so the course chat looks at that week's material first. */
-  'chat.send': { request: z.object({ appSessionId: TerminalId, requestId: TerminalId, text: z.string().trim().min(1).max(100000), viewing: z.object({ week: z.string().max(200).optional(), title: z.string().max(300).optional(), page: z.number().int().positive().optional() }).optional() }), response: ConversationState },
-  'chat.configure': { request: z.object({ appSessionId: TerminalId, model: z.string().max(200).optional(), effort: z.string().max(30).optional(), mode: z.string().max(30).optional() }), response: ConversationState },
-  'chat.answer': { request: z.object({ appSessionId: TerminalId, permissionId: TerminalId, allow: z.boolean(), answers: z.record(z.string(), z.string()).optional() }), response: ConversationState },
-  'chat.interrupt': { request: z.object({ appSessionId: TerminalId }), response: ConversationState },
-  'chat.info': { request: z.object({ appSessionId: TerminalId, kind: z.enum(['context', 'cost', 'usage', 'mcp', 'skills']) }), response: z.object({ text: z.string() }) },
-  'chat.rewind': { request: z.object({ appSessionId: TerminalId, messageId: TerminalId, preview: z.boolean() }), response: z.object({ canRewind: z.boolean(), error: z.string().optional(), filesChanged: z.array(z.string()).optional(), insertions: z.number().optional(), deletions: z.number().optional(), skippedLinks: z.number().optional() }) },
-  'chat.detach': { request: z.object({ appSessionId: TerminalId }), response: z.object({}) },
-  "terminal.stage": { request: z.object({ appSessionId: TerminalId, attachmentId: TerminalId }), response: z.object({ text: z.string() }) },
+  /** Conversations from when the app had its own chat, and the files they made. */
+  "chats.list": { request: z.object({}), response: z.object({ chats: z.array(OldChat) }) },
+  "chats.read": { request: z.object({ id: Id }), response: z.object({ messages: z.array(OldChatMessage), files: z.array(ChatOutput), folder: z.string() }) },
+  "chats.readFile": { request: z.object({ id: Id, fileId: ChatOutput.shape.id }), response: z.object({ text: z.string() }) },
+  "chats.showFile": { request: z.object({ id: Id, fileId: ChatOutput.shape.id, how: z.enum(["open", "reveal"]) }), response: z.object({}) },
+  /** Copies of course material that only the app's own chat read; the student may delete them. */
+  "chats.copies": { request: z.object({}), response: z.object({ bytes: z.number().int().nonnegative() }) },
+  "chats.removeCopies": { request: z.object({}), response: z.object({ freedBytes: z.number().int().nonnegative() }) },
   "collection.run": {
     request: z.object({ scope: z.enum(["course", "all_courses"]), courseId: Id.optional() }),
     response: z.object({ syncRunId: Id }),
@@ -374,95 +361,6 @@ export const IpcChannels = {
   "submit.schedule": { request: z.object({ planId: Id, minutesBefore: z.number().int().min(1).max(10080) }), response: z.object({ ruleId: Id, at: z.string() }) },
   "submit.rules": { request: z.object({}), response: z.object({ rules: z.array(z.object({ id: Id, courseId: Id, resourceId: Id, title: z.string(), fileName: z.string(), at: z.string(), state: z.enum(["waiting", "submitting", "done", "already", "failed", "cancelled"]), message: z.string().optional(), finishedAt: z.string().optional() })) }) },
   "submit.cancelRule": { request: z.object({ ruleId: Id }), response: z.object({}) },
-  "session.create": {
-    request: z.discriminatedUnion("mode", [
-      z.object({ mode: z.literal("course"), courseId: Id, engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200).optional() }),
-      // No courseId field at all: the browsing course cannot be passed in.
-      z.strictObject({ mode: z.literal("independent"), engine: z.enum(["structured", "native", "chat"]).optional(), title: z.string().min(1).max(200).optional() }),
-    ]).refine(value => value.engine === "chat" || !!value.title, { message: "title is required outside Claude chat" }),
-    response: z.object({ session: Session }),
-  },
-  "session.list": {
-    request: z.object({ courseId: Id.optional(), includeArchived: z.boolean() }),
-    response: z.object({ sessions: z.array(Session) }),
-  },
-  "session.rename": {
-    request: z.object({ appSessionId: Id, title: z.string().min(1).max(200) }),
-    response: z.object({ session: Session }),
-  },
-  /** What this session's chat showed before, oldest first, including runs cut off by a quit. */
-  "session.transcript": {
-    request: z.object({ appSessionId: Id }),
-    response: z.object({ turns: z.array(ChatTurn) }),
-  },
-  "session.archive": {
-    request: z.object({ appSessionId: Id, archived: z.boolean() }),
-    response: z.object({ session: Session }),
-  },
-  "captures.start": {
-    request: z.object({ appSessionId: Id }),
-    response: z.object({ capture: z.object({ attachment: PreparedAttachment, preview: z.instanceof(Uint8Array) }).optional() }),
-  },
-  "attachments.chooseLocal": {
-    request: z.object({ appSessionId: Id }),
-    response: z.object({ attachment: PreparedAttachment.optional() }),
-  },
-  "attachments.prepareAsset": {
-    request: z.object({ appSessionId: Id, courseId: Id, assetId: Id }),
-    response: z.object({ attachment: PreparedAttachment }),
-  },
-  "attachments.confirm": {
-    request: z.object({ appSessionId: Id, attachmentId: Id }),
-    response: z.object({ attachment: PreparedAttachment }),
-  },
-  "attachments.remove": {
-    request: z.object({ appSessionId: Id, attachmentId: Id }),
-    response: z.object({ removed: z.boolean() }),
-  },
-  "run.start": {
-    request: z.object({
-      requestId: Id,
-      draft: ComposerDraft,
-      /**
-       * PNG of the page in `draft.viewing`, drawn by the viewer, so the AI can
-       * look at slides that are mostly pictures. Used for course sessions
-       * only; not kept in the transcript.
-       */
-      viewingImage: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 8_000_000, "page image too large").optional(),
-    }),
-    response: z.object({ run: Run }),
-  },
-  /** Opens the system folder picker in the host; the renderer never names a path. */
-  "files.chooseFolder": {
-    request: z.object({ appSessionId: Id }),
-    response: z.object({ session: Session }),
-  },
-  "files.removeFolder": {
-    request: z.object({ appSessionId: Id, folder: z.string().min(1) }),
-    response: z.object({ session: Session }),
-  },
-  "files.changes": {
-    request: z.object({ runId: Id }),
-    response: z.object({ changes: RunChanges.optional() }),
-  },
-  /** Every recorded change in a session, newest first, including runs cut off by a quit. */
-  "files.sessionChanges": {
-    request: z.object({ appSessionId: Id }),
-    response: z.object({ records: z.array(RunChanges) }),
-  },
-  "files.restore": {
-    request: z.object({ runId: Id }),
-    response: z.object({ restored: z.array(z.string()), skipped: z.array(z.string()) }),
-  },
-  /** Moves one file to the macOS Trash after the host asks the user, showing its path. */
-  "files.trash": {
-    request: z.object({ appSessionId: Id, runId: Id, key: z.string().min(1) }),
-    response: z.object({ trashed: z.boolean() }),
-  },
-  "run.cancel": {
-    request: z.object({ runId: Id }),
-    response: z.object({ run: Run }),
-  },
   /**
    * REQ-007 (WBS-023). The host checks microphone permission and free space,
    * then the renderer captures 16 kHz mono PCM and sends it in chunks.
@@ -584,8 +482,6 @@ export type IpcResponse<C extends IpcChannel> = z.infer<(typeof IpcChannels)[C][
 
 /** Host → renderer push messages. */
 export const HostPush = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("run.event"), event: RunEvent }),
-  z.object({ kind: z.literal("chat.title"), appSessionId: Id, title: z.string().min(1).max(200) }),
   z.object({ kind: z.literal("collection.progress"), syncRun: SyncRun }),
   /** The host stopped a recording on its own (sleep, low disk): the renderer stops capturing. */
   z.object({ kind: z.literal("recording.stopped"), recording: Recording, asset: MediaAsset.optional() }),

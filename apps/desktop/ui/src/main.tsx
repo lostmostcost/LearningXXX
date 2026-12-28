@@ -7,7 +7,7 @@ import { FIXTURE_MANIFEST } from "./fixtures.ts";
 import { TranscriptDemo } from "./TranscriptDemo.tsx";
 import "./styles.css";
 
-// `?fixture` in a plain browser: an in-memory host so the chat flow can be tried. Never inside the app.
+// `?fixture` in a plain browser: an in-memory host so the screens can be tried. Never inside the app.
 if (new URLSearchParams(window.location.search).has("fixture") && window.host === undefined) installFakeHost(FIXTURE_MANIFEST.course.title);
 
 const clock = new URLSearchParams(window.location.search).get("labTime");
@@ -22,5 +22,4 @@ createRoot(root).render(
 );
 
 import "./semester.css";
-import "./chat-workspace.css";
 import "./timetable.css";

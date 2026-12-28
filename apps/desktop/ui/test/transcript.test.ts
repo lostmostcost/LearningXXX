@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MediaAsset, Recording, Transcript, TranscriptionJob } from "@learningxxx/contracts";
-import { downloadView, excerptFor, jobView, mediaTime, playbackRange, versionsFor } from "../src/transcript-model.ts";
+import { downloadView, jobView, mediaTime, playbackRange, versionsFor } from "../src/transcript-model.ts";
 import { MEDIA_COURSE_ID, SAMPLE_MEDIA, SAMPLE_RECOVERED_MEDIA, SAMPLE_VIDEO, SAMPLE_RECORDINGS, SAMPLE_JOBS, SAMPLE_TRANSCRIPT, SAMPLE_CORRECTED } from "../src/transcript-fixtures.ts";
 
 test("fixture metadata conforms to the merged media contracts", () => {
@@ -69,26 +69,4 @@ test("timestamp seeks use seconds and stop at actual duration", () => {
   assert.equal(mediaTime(3661000), "1:01:01");
   assert.equal(mediaTime(10000), "0:10");
   assert.equal(mediaTime(NaN), "—");
-});
-
-test("only explicit rows are copied, deduplicated and kept in timeline order", () => {
-  const result = excerptFor(SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, [2, 0, 2], MEDIA_COURSE_ID);
-  assert.ok(result.ok);
-  assert.deepEqual(result.excerpt.segments.map((s) => s.startMs), [0, 6000]);
-  assert.ok(!result.excerpt.text.includes("선택하지 않은"));
-  assert.equal(result.excerpt.sourceAssetId, SAMPLE_MEDIA.id);
-  assert.equal(result.excerpt.transcriptId, SAMPLE_TRANSCRIPT.id);
-  result.excerpt.segments[0]!.text = "new draft";
-  assert.notEqual(SAMPLE_TRANSCRIPT.segments[0]!.text, "new draft");
-});
-
-test("course/source changes and invalid or empty selections cannot reuse a previous excerpt", () => {
-  assert.deepEqual(excerptFor(SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, [0], "other-course"), { ok: false, reason: "wrong_course" });
-  assert.deepEqual(excerptFor(SAMPLE_MEDIA, { ...SAMPLE_TRANSCRIPT, sourceAssetId: "other" }, [0], MEDIA_COURSE_ID), { ok: false, reason: "wrong_source" });
-  assert.deepEqual(excerptFor(SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, [], MEDIA_COURSE_ID), { ok: false, reason: "no_selection" });
-  for (const indices of [[-1], [0.5], [99]]) assert.deepEqual(excerptFor(SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, indices, MEDIA_COURSE_ID), { ok: false, reason: "invalid_selection" });
-  const blank = { ...SAMPLE_TRANSCRIPT, segments: [{ startMs: 0, endMs: 1, text: "  " }] };
-  assert.deepEqual(excerptFor(SAMPLE_MEDIA, blank, [0], MEDIA_COURSE_ID), { ok: false, reason: "empty" });
-  const oversized = { ...blank, segments: [{ startMs: 0, endMs: 1, text: "x".repeat(20000) }] };
-  assert.deepEqual(excerptFor(SAMPLE_MEDIA, oversized, [0], MEDIA_COURSE_ID), { ok: false, reason: "too_large" });
 });

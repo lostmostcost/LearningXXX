@@ -138,9 +138,8 @@ def check_claude(binary):
         hint = f"; PATH has {on_path} but app cannot rely on PATH" if on_path else ""
         return FAIL, "official CLI not found at known absolute paths" + hint
     _, out = run([binary, "--version"])
-    verified = TOOLCHAIN["claude_cli"]["verified"]
-    if version_tuple(out) != version_tuple(verified):
-        return WARN, f"{binary} {out} (isolation verified on {verified}; rerun spikes/cli/isolation.py)"
+    if not version_tuple(out):
+        return WARN, f"{binary} did not report a version"
     return PASS, f"{binary} {out}"
 
 

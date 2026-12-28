@@ -37,7 +37,7 @@ const NO_LECTURES: readonly Lecture[] = [];
  * every chunk and confirms the original when recording stops. Each recording
  * is filed under a week and, optionally, one of its lectures (WBS-065).
  * WBS-102: the capture itself lives in recording-session.ts, so leaving this
- * course (another course, its AI chat) keeps the recording going.
+ * course (another course, the memo) keeps the recording going.
  */
 export function RecordingPanel({ courseId, mode = "capture", onMode, view = "recording", onOpenCourse, weeks = NO_WEEKS, lectures = NO_LECTURES, status, selectedAssetId, onSelectAsset, onChanged }: RecordingPanelProps) {
   const session = useRecordingSession();

@@ -6,11 +6,9 @@ import { FIXTURE_MANIFEST, loadFixtureAsset } from "./fixtures.ts";
 import { invoke, onHostPush } from "./host-api.ts";
 import { onAssistNavigation, type AssistNavigation } from './assist-navigation.ts';
 import { isNarrow, nextPanel, readToolsWidth, TOOLS_WIDTH_KEY, workspacePanels } from "./layout.ts";
-import type { Panel, WorkspaceSection, WorkspaceTools } from "./layout.ts";
-import { screenContextLabel, screenViewing, type ScreenContext } from './screen-context.ts';
+import type { Panel, WorkspaceSection } from "./layout.ts";
 import { Dashboard, Icon, entriesOf } from "./StudyUI.tsx";
 import brandLogo from "../../../../assets/branding/yolo-univ-logo.png";
-import { RichChatPanel } from "./RichChatPanel.tsx";
 import { AssignmentPanel, type AssignmentTab } from "./AssignmentPanel.tsx";
 import { AssignmentVaultPanel, AssignmentVaultSidebar, useAssignmentVault } from "./AssignmentVault.tsx";
 import { MadeVideos } from './MadeVideos.tsx';
@@ -43,9 +41,7 @@ import { HIDDEN_EVENT, readHidden } from "./hidden-todos.ts";
 import { ThemeToggle } from "./ThemeControls.tsx";
 import { syncStatusText } from "./sync-status.ts";
 import { Viewer } from "./Viewer.tsx";
-import type { PageSnapshot } from "./PdfView.tsx";
 import type { PdfCopyLoader } from "./PdfTranslation.tsx";
-import type { PageLocation, SelectedText, SelectionIntent, SelectionRequest } from "./selection.ts";
 
 /** `?fixture` shows the synthetic course (WBS-013); otherwise material comes from the host's local library (WBS-012). */
 const FIXTURE_MODE = new URLSearchParams(window.location.search).has("fixture");
@@ -79,27 +75,11 @@ export function App() {
   const [home,setHome]=useState(true);
   const [semester, setSemester] = useState<SemesterPage>('home');
   const [section,setSection]=useState<WorkspaceSection>("book");
-  const [tools, setTools] = useState<WorkspaceTools>({ chat: false, memo: false });
-  const toolsOpen = tools.memo;
-  const chatReturn = useRef<HTMLElement>(null);
-  const openTool = (tool: keyof WorkspaceTools) => {
-    if (tool === 'chat' && !tools.chat) {
-      chatReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    }
-    setTools(value => tool === 'memo' ? { chat: false, memo: true } : { ...value, chat: true });
-  };
-  const closeChat = () => {
-    setTools(value => ({ ...value, chat: false }));
-    requestAnimationFrame(() => {
-      const origin = chatReturn.current;
-      (origin?.isConnected && origin.getClientRects().length ? origin : document.getElementById('toggle-chat'))?.focus();
-    });
-  };
+  const [memoOpen, setMemoOpen] = useState(false);
   const toggleMemo = () => {
-    setTools(value => ({ ...value, memo: !value.memo }));
+    setMemoOpen(value => !value);
     document.getElementById('toggle-memo')?.focus();
   };
-  useEffect(() => { if (tools.chat) document.getElementById('chat-return')?.focus(); }, [tools.chat]);
   const [weekIndex,setWeekIndex]=useState(0);
   // WBS-082: the course summary (course.md) open in the viewer instead of a material.
   const [knowledgeOpen,setKnowledgeOpen]=useState(false);
@@ -121,14 +101,8 @@ export function App() {
   const duplicateNames = useMemo(() => duplicateCourseNames(courses), [courses]);
   const activeCourseTitle = library?.course.title;
   const courseRef = useRef<string | undefined>(PRELOADED_FIXTURE ? FIXTURE_MANIFEST.course.id : undefined);
-  const [activeSessionId, setActiveSessionId] = useState<string>();
-  const [selectionRequest, setSelectionRequest] = useState<SelectionRequest>();
-  const [location, setLocation] = useState<PageLocation>();
   const [shownPage, setShownPage] = useState<{ assetId: string; page: number }>();
   const onPage = useCallback((assetId: string, page: number) => setShownPage({ assetId, page }), []);
-  const snapshot = useRef<PageSnapshot | undefined>(undefined);
-  const onSnapshot = useCallback((s: PageSnapshot | undefined) => { snapshot.current = s; }, []);
-  const snapshotPage = useCallback(() => snapshot.current?.() ?? Promise.resolve(undefined), []);
   // Asked from the LMS the first time the week menu opens for a course (IN_APP only: the fixture has no LMS).
   // Also when the recording tools are open: the recording picker lists the week's lectures (WBS-065).
   const lectures=useVideoLectures(IN_APP||FIXTURE_MODE?library?.course.id:undefined,!home&&(section==='media'||section==='book'&&!knowledgeOpen));
@@ -175,7 +149,7 @@ export function App() {
   useEffect(() => { document.title = devLabel ? `YOLO UNIV — ${devLabel}` : "YOLO UNIV"; }, [devLabel]);
   const selectedItem = selected ? itemForResource(learning.status, selected.resource) : undefined;
   // Keep the hidden viewer mounted on Home, while exposing only the actual
-  // screen's resource to chat, memo and LMS view tracking.
+  // screen's resource to the memo and LMS view tracking.
   const sectionEntry = section === 'book' || section === 'tasks' && selected?.resource.kind === 'assignment' || section === 'notice' && selected?.resource.kind === 'notice' ? selected : undefined;
   const visibleEntry = home ? undefined : sectionEntry;
   const showingResource = section !== 'book' || !knowledgeOpen && !playing;
@@ -221,20 +195,11 @@ export function App() {
   useEffect(() => {
     if (shownPdf && canRecordView(selectedItem, new Date())) void recordView(selectedItem.moduleItemId);
   }, [shownPdf, selectedItem, recordView]);
-  // WBS-082: what is open, sent with each chat message so "이번 주"·"이 자료" mean this.
-  const screenContext = useMemo<ScreenContext>(() => {
-    const resource = section === 'book' && knowledgeOpen ? { title: '과목 요약' }
-      : section === 'book' && playing ? { title: playing.title } : visibleEntry ? { title: visibleEntry.resource.title,
-        ...(shownPdf && shownPage ? { page: shownPage.page } : {}) } : undefined;
-    const week = (visibleEntry?.resource.weekId ? library?.weeks.find(w => w.week.id === visibleEntry.resource.weekId) : library?.weeks[weekIndex])?.week.label;
-    return { section: home ? semester : knowledgeOpen && section === 'book' ? 'review' : section, courseId: library?.course.id, courseTitle: activeCourseTitle ? courseLabel(activeCourseTitle, duplicateNames) : undefined, week, resource };
-  }, [home, semester, section, library, activeCourseTitle, duplicateNames, visibleEntry, weekIndex, knowledgeOpen, playing, shownPdf, shownPage]);
-  const viewing = useMemo(() => screenViewing(screenContext), [screenContext]);
   // WBS-088: after the library is read again (e.g. a file moved week), keep showing the same material.
   useEffect(() => {
     setSelected((current) => current && library ? [...library.notices, ...library.weeks.flatMap((w) => w.entries), ...library.other].find((e) => e.resource.id === current.resource.id) : undefined);
   }, [library]);
-  const panels = workspacePanels(windowWidth, home, section, tools.memo);
+  const panels = workspacePanels(windowWidth, home, section, memoOpen);
   const weekList = useMemo(() => library?.weeks.map((w) => w.week) ?? [], [library]);
 
   const refresh = useCallback(async () => {
@@ -248,7 +213,7 @@ export function App() {
     courseRef.current=loaded.library?.course.id;
   }, []);
 
-  /** Switching courses closes the open material; sessions stay per course in the chat panel. */
+  /** Switching courses closes the open material. */
   /** WBS-102: the top bar's 녹음 중 and the panel's note open the recording course's recording tab. */
   const openRecordingCourse = () => {
     const courseId = recordingSession.snapshot.active?.courseId;
@@ -260,7 +225,7 @@ export function App() {
     setLibrary(undefined);
     const epoch=++courseEpoch.current;
     courseRef.current = courseId;
-    setSelectionRequest(undefined);setShownPage(undefined);setLocation(undefined);snapshot.current=undefined;setWeekIndex(0);setMediaAssetId(undefined);
+    setShownPage(undefined);setWeekIndex(0);setMediaAssetId(undefined);
     setSelected(undefined);
     setTaskVaultView(undefined);
     setAssignmentTab(undefined);
@@ -268,7 +233,6 @@ export function App() {
     setPlaying(undefined);
     setKnowledgeOpen(false);
     
-    setActiveSessionId(undefined);
     const next=FIXTURE_MODE?buildLibrary(FIXTURE_MANIFEST):(await loadLocalLibrary(courseId)).library;
     if(epoch===courseEpoch.current){setLibrary(next);return next;}
     return undefined;
@@ -290,7 +254,6 @@ export function App() {
   openPrepared.current = async ({ courseId, resourceId, fileId }) => {
     const next = await chooseCourse(courseId) ?? (await loadLocalLibrary(courseId)).library, entry = next && entriesOf(next).find((e) => e.resource.id === resourceId);
     if (!entry) { setWatchNotice("준비한 과제를 열지 못했습니다. 과제 메뉴에서 과제를 열고 파일을 골라 주세요."); return; }
-    setTools((value) => ({ ...value, chat: false }));
     selectEntry(entry, next); setSection('tasks');
     setPreselectSubmitFileId(fileId); setAssignmentTab('submit');
   };
@@ -310,14 +273,13 @@ export function App() {
   }, []);
   // Getting started: settings brings the card back; it lives on the dashboard.
   useEffect(() => {
-    const show = () => { setTools(value => ({ ...value, chat: false })); setSemester('home'); setHome(true); };
+    const show = () => { setSemester('home'); setHome(true); };
     window.addEventListener(REOPEN_EVENT, show);
     return () => window.removeEventListener(REOPEN_EVENT, show);
   }, []);
   // Alerts: a clicked macOS alert opens its course at the right place (or the dashboard).
   useEffect(() => onHostPush((push) => {
     if (push.kind !== "app.openCourse") return;
-    setTools(value => ({ ...value, chat: false }));
     if (!push.courseId) { setSemester('home'); setHome(true); return; }
     const id = push.courseId, to = push.section ?? "book";
     if (to === 'media') setMediaMode('capture');
@@ -353,39 +315,14 @@ export function App() {
     <button aria-label={collecting ? "수집 중…" : "자료 수집"} title={collecting ? "수집 중…" : "자료 수집"} onClick={() => void collect()} disabled={collecting}><Icon name="refresh" /><span>{collecting ? "수집 중…" : "자료 수집"}</span></button>
   ) : null;
 
-  const selectAction = (selection: SelectedText, intent: SelectionIntent) => {
-    setSelectionRequest({ id: crypto.randomUUID(), selection: { ...selection }, intent });
-    openTool('chat');
-  };
-  const selectionUsed = useCallback((id: string) => setSelectionRequest((r) => r?.id === id ? undefined : r), []);
-  const openSelection = (selection: SelectedText): boolean => {
-    if (!library) return false;
-    const entries = [...library.notices, ...library.other, ...library.weeks.flatMap((w) => w.entries)];
-    const entry = entries.find((e) => e.assets.some((a) => a.id === selection.assetId));
-    if (!entry) return false;
-    
-    setSelected(entry);
-    setLocation({ id: crypto.randomUUID(), assetId: selection.assetId, page: selection.page ?? 1 });
-    setHome(false); setSection('book');
-    if (narrow) setTools({ chat: false, memo: false });
-    return true;
-  };
-
   const onKeyDown = useCallback(
     (event: KeyboardEvent) => {
       if (event.key !== "F6") return;
       event.preventDefault();
-      if (tools.chat) {
-        const regions = [...document.querySelectorAll<HTMLElement>('[data-chat-focus]')].filter(node => node.getClientRects().length);
-        const index = regions.findIndex(node => node.contains(document.activeElement));
-        const offset = event.shiftKey ? -1 : 1;
-        regions[index < 0 ? 0 : (index + offset + regions.length) % regions.length]?.focus();
-        return;
-      }
       const active = panels.find((p) => refs.current[p]?.contains(document.activeElement));
       refs.current[nextPanel(active, panels, event.shiftKey)]?.focus();
     },
-    [panels, tools.chat],
+    [panels],
   );
   useEffect(() => {
     window.addEventListener("keydown", onKeyDown);
@@ -400,7 +337,7 @@ export function App() {
     );
   const navigateSection = (id: SemesterPage | WorkspaceSection | "review") => {
     setHome(isSemesterPage(id));
-    setTools(value => ({ chat: false, memo: narrow ? false : value.memo }));
+    if (narrow) setMemoOpen(false);
     setTray(false);
     if (isSemesterPage(id)) { setSemester(id); return; }
     
@@ -418,7 +355,7 @@ export function App() {
     // course is selected, just like the top-bar buttons.
     if (!request.courseId && !request.resourceId) {
       if (request.section) navigateSection(request.section);
-      if (request.tab === 'chat' || request.tab === 'memo') openTool(request.tab);
+      if (request.tab === 'memo') setMemoOpen(true);
       if (request.tab === 'recording' || request.tab === 'transcripts') { navigateSection('media'); setMediaMode(request.tab === 'recording' ? 'capture' : 'review'); }
       return { destination: request.section ?? (request.tab === 'recording' || request.tab === 'transcripts' ? 'media' : home ? semester : section), ...(request.tab ? { tab: request.tab } : {}) };
     }
@@ -429,26 +366,26 @@ export function App() {
     if (request.resourceId && !entry) throw new Error('RESOURCE_UNAVAILABLE');
     navigateSection(request.section ?? 'book');
     if (entry) selectEntry(entry, next);
-    if (request.tab === 'chat' || request.tab === 'memo') openTool(request.tab);
+    if (request.tab === 'memo') setMemoOpen(true);
     if (request.tab === 'recording' || request.tab === 'transcripts') { setMediaMode(request.tab === 'recording' ? 'capture' : 'review'); setSection('media'); }
     return { courseId: next.course.id, ...(entry ? { resourceId: entry.resource.id } : {}), ...(request.tab ? { tab: request.tab } : {}) };
   };
   useEffect(() => onAssistNavigation(request => assistHandler.current!(request)), []);
-  const materialViewer = <Viewer courseTitle={activeCourseTitle} separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} loadPdfCopy={loadPdfCopy} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
+  const materialViewer = <Viewer courseTitle={activeCourseTitle} separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} loadPdfCopy={loadPdfCopy} open={openPdfInBrowser} now={now} onPage={onPage}
     empty={library ? <WeekTasks library={library} status={learning.status} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} onSelect={selectEntry} onOpenQuiz={(item) => void openQuiz(item)} /> : undefined} />;
 
   return (
-    <div className={`app study-app semester-app ${narrow ? 'narrow' : ''} ${home ? 'at-home' : ''}${tools.chat ? ' chat-active' : ''}`}>
-      <nav className="semester-nav" aria-label="학기 탐색" inert={tools.chat}>
+    <div className={`app study-app semester-app ${narrow ? 'narrow' : ''} ${home ? 'at-home' : ''}`}>
+      <nav className="semester-nav" aria-label="학기 탐색">
         <img className="semester-brand" src={brandLogo} alt="YOLO UNIV" />
         {semesterPages.map(page => <button key={page.id} aria-current={(home ? semester === page.id : page.id === 'courses') ? 'page' : undefined} onClick={() => navigateSection(page.id)}>
           <Icon name={page.icon}/><span>{page.title}</span>
         </button>)}
-        {home && library && <button className="resume-course" onClick={() => { setHome(false); if (narrow) setTools({chat:false,memo:false}); }}>
+        {home && library && <button className="resume-course" onClick={() => { setHome(false); if (narrow) setMemoOpen(false); }}>
           <Icon name="book"/><span>수업으로 복귀</span>
         </button>}
       </nav>
-      <header className="topbar" inert={tools.chat}>
+      <header className="topbar">
         {LMS_LAB && <small className="build-tag">합성 LMS · {now.toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}</small>}
         <strong className="workspace-title">{home ? semesterPages.find(page => page.id === semester)?.title : activeCourseTitle ? <CourseName title={activeCourseTitle}/> : '과목'}</strong>
         {devLabel && <small className="build-tag" title={buildDetail(build)}>{devLabel}</small>}
@@ -459,12 +396,11 @@ export function App() {
         {IN_APP && !FIXTURE_MODE ? <ThemeToggle /> : null}
         {IN_APP && !FIXTURE_MODE ? <SignInSettings /> : null}
         <div className="global-tool-toggles" role="group" aria-label="학습 도구">
-          <button id="toggle-chat" type="button" aria-label="채팅 열기" aria-controls="global-chat" title="채팅" onClick={() => openTool('chat')}><Icon name="chat"/><span>채팅</span></button>
-          <button id="toggle-memo" type="button" aria-label={tools.memo ? '메모 닫기' : '메모 열기'} aria-pressed={tools.memo} aria-controls="global-memo" title="메모" onClick={toggleMemo}><Icon name="edit"/><span>메모</span></button>
+          <button id="toggle-memo" type="button" aria-label={memoOpen ? '메모 닫기' : '메모 열기'} aria-pressed={memoOpen} aria-controls="global-memo" title="메모" onClick={toggleMemo}><Icon name="edit"/><span>메모</span></button>
         </div>
       </header>
-      <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} inert={tools.chat} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
-      <div className="workspace-main" hidden={narrow && toolsOpen}>
+      <div className={`workspace section-${home ? 'home' : section}${memoOpen ? ' has-tools' : ''}`} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
+      <div className="workspace-main" hidden={narrow && memoOpen}>
       <section className="home-view" aria-label="학기 작업공간" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
       {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry,weekLabel)=>{setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
         if (!next || courseRef.current !== id) return;
@@ -604,8 +540,8 @@ export function App() {
             weeks={weekList} lectures={lectures.rows} status={learning.status} selectedAssetId={mediaAssetId} onSelectAsset={setMediaAssetId} onChanged={recordingsChanged} /> : <p className="empty-tool">과목을 선택한 뒤 녹음·전사를 확인하세요.</p>}
         </>)}
       </div>
-      <aside className="global-tools" aria-label="우측 도구" hidden={!toolsOpen}>
-        {!narrow && toolsOpen ? <ToolsResizer width={toolsWidth} onChange={resizeTools} onReset={resetTools} /> : null}
+      <aside className="global-tools" aria-label="우측 도구" hidden={!memoOpen}>
+        {!narrow && memoOpen ? <ToolsResizer width={toolsWidth} onChange={resizeTools} onReset={resetTools} /> : null}
         {panel('memo', '메모 패널', <>
           <header className="global-tool-heading"><h2 id="global-memo-title">메모</h2><button type="button" aria-label="메모 패널 닫기" onClick={toggleMemo}>×</button></header>
           <div className="global-tool-body" id="global-memo" aria-labelledby="global-memo-title">
@@ -616,17 +552,6 @@ export function App() {
         </>)}
       </aside>
       </div>
-      <section className="chat-workspace" id="global-chat" aria-label="AI 채팅 작업공간" hidden={!tools.chat}>
-        <header className="chat-workspace-bar">
-          <button id="chat-return" data-chat-focus type="button" aria-label="수업으로 복귀" onClick={closeChat}><span aria-hidden="true">←</span> 수업으로 복귀</button>
-          <h1>AI 채팅</h1>
-        </header>
-        {window.host ? <RichChatPanel visible={tools.chat} courses={courses} screenLabel={screenContextLabel(screenContext)} viewing={viewing}
-          selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id}
-          activeId={activeSessionId}
-          onActiveId={setActiveSessionId}
-          selectionRequest={selectionRequest} onSelectionUsed={selectionUsed} /> : <p className="empty-tool">앱 안에서 실행하면 채팅할 수 있습니다.</p>}
-      </section>
     </div>
   );
 }

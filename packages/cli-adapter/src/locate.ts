@@ -2,8 +2,8 @@ import { execFile } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import type { AppError } from "@learningxxx/contracts";
-import { MESSAGES, appError } from "./classify.ts";
-import { VERIFIED_CLI_VERSIONS, childEnv, findForbiddenEnv, parseCliVersion } from "./policy.ts";
+import { MESSAGES, appError } from "./messages.ts";
+import { childEnv, findForbiddenEnv, parseCliVersion } from "./policy.ts";
 
 /**
  * An app opened from Finder does not get the login shell PATH (ADR-002 미검증),
@@ -40,8 +40,6 @@ export function locateCli(env: NodeJS.ProcessEnv, home: string): Located {
 
 export interface CliProbe {
   version: string;
-  /** Independent sessions refuse unverified versions (ADR-002 결정 5). */
-  versionVerified: boolean;
   authMethod: string;
   apiProvider: string;
   subscriptionType?: string;
@@ -57,7 +55,7 @@ const run = (path: string, args: string[], env: NodeJS.ProcessEnv, signal?: Abor
   });
 
 /**
- * Preflight before the first run: installed, version, and logged in with the
+ * Is it installed, which version, and is it logged in with the
  * subscription (`auth status` → claude.ai / firstParty). Sends no model
  * request. Only allowlisted auth fields are kept: e-mail and organization
  * never leave this function.
@@ -65,7 +63,6 @@ const run = (path: string, args: string[], env: NodeJS.ProcessEnv, signal?: Abor
 export async function probeCli(
   path: string,
   env: NodeJS.ProcessEnv,
-  verified: readonly string[] = VERIFIED_CLI_VERSIONS,
   signal?: AbortSignal,
 ): Promise<{ ok: true; probe: CliProbe } | { ok: false; error: AppError }> {
   const cancelled = () => ({ ok: false as const, error: { ...appError('RUN_INTERRUPTED', 'Claude Code 실행 준비를 취소했습니다.'), retryable: true } });
@@ -100,7 +97,7 @@ export async function probeCli(
       }),
     };
   }
-  const probe: CliProbe = { version: parsed, versionVerified: verified.includes(parsed), authMethod, apiProvider };
+  const probe: CliProbe = { version: parsed, authMethod, apiProvider };
   if (typeof auth.subscriptionType === "string") probe.subscriptionType = auth.subscriptionType;
   return { ok: true, probe };
 }

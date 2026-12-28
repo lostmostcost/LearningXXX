@@ -5,7 +5,7 @@ import { createRouter } from "../src/router.ts";
 
 const envelope = (channel: string, payload: unknown = {}) => ({ schemaVersion: SCHEMA_VERSION, channel, payload });
 const router = createRouter({
-  "session.list": async () => ({ sessions: [] }),
+  "chats.list": async () => ({ chats: [] }),
 });
 
 async function code(raw: unknown, handle = router) {
@@ -17,7 +17,7 @@ async function code(raw: unknown, handle = router) {
 }
 
 test("a valid read reaches its handler", async () => {
-  assert.deepEqual(await router(envelope("session.list", { includeArchived: false })), { ok: true, data: { sessions: [] } });
+  assert.deepEqual(await router(envelope("chats.list")), { ok: true, data: { chats: [] } });
 });
 
 test("unknown channels are rejected", async () => {
@@ -34,14 +34,9 @@ test("another schema major asks for an update", async () => {
 
 test("a bad payload never reaches the handler", async () => {
   let called = false;
-  const handle = createRouter({ "session.list": async () => ((called = true), { sessions: [] }) });
-  assert.equal(await code(envelope("session.list", { includeArchived: "yes" }), handle), "INVALID_REQUEST");
+  const handle = createRouter({ "chats.read": async () => ((called = true), { messages: [], files: [], folder: "" }) });
+  assert.equal(await code(envelope("chats.read", { id: "../library" }), handle), "INVALID_REQUEST");
   assert.equal(called, false);
-});
-
-test("an independent session cannot carry a course", async () => {
-  const payload = { mode: "independent", title: "t", courseId: "11111111-1111-4111-8111-000000000001" };
-  assert.equal(await code(envelope("session.create", payload)), "INVALID_REQUEST");
 });
 
 test("channels without an implementation report so", async () => {
@@ -59,8 +54,8 @@ test("internal failures do not leak their text", async () => {
 });
 
 test("a handler reply that breaks the contract is not sent", async () => {
-  const handle = createRouter({ "session.list": async () => ({ sessions: "nope" }) as never });
-  assert.equal(await code(envelope("session.list", { includeArchived: false }), handle), "INTERNAL");
+  const handle = createRouter({ "chats.list": async () => ({ chats: "nope" }) as never });
+  assert.equal(await code(envelope("chats.list"), handle), "INTERNAL");
 });
 
 test("typed collection errors pass through", async () => {

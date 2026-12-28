@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { IpcResponse } from '@learningxxx/contracts';
 
 export type AssignmentScope = { courseId: string; assignmentId: string };
-/** A draft is shown without scripts, network or forms: its HTML came out of a conversation. */
+/** A draft is shown without scripts, network or forms: its HTML was written by an AI. */
 export const DRAFT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
 const Version = z.object({ id: z.string().uuid(), createdAt: z.string(), hash: z.string().regex(/^[0-9a-f]{64}$/), pdf: z.boolean() });
 /** As earlier versions wrote it; fields this version does not use are kept. */

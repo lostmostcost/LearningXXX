@@ -29,11 +29,6 @@ describe("consumer: every valid synthetic fixture parses", () => {
     ["expired/sync-run.json", C.SyncRun],
     ["interrupted/sync-run-partial.json", C.SyncRun],
     ["interrupted/sync-run-interrupted.json", C.SyncRun],
-    ["normal/sessions.json", z.array(C.Session)],
-    ["interrupted/run.json", C.Run],
-    ["normal/events.json", z.array(C.RunEvent)],
-    ["expired/events.json", z.array(C.RunEvent)],
-    ["interrupted/events-cancelled.json", z.array(C.RunEvent)],
     ["normal/media.json#recordings", z.array(C.Recording)],
     ["normal/media.json#assets", z.array(C.MediaAsset)],
     ["normal/media.json#transcripts", z.array(C.Transcript)],
@@ -72,34 +67,12 @@ describe("versioning", () => {
 });
 
 describe("producer → consumer round trip", () => {
-  it("a host-produced event stream survives JSON and passes stream checks", () => {
-    const runId = crypto.randomUUID();
-    let seq = 0;
-    const at = "2026-11-01T00:00:00Z";
-    const base = () => ({ schemaVersion: C.SCHEMA_VERSION, eventId: crypto.randomUUID(), runId, seq: seq++, occurredAt: at });
-    const produced: C.RunEvent[] = [
-      { ...base(), type: "run.started", payload: { appSessionId: crypto.randomUUID(), cliSessionId: crypto.randomUUID(), mode: "independent", apiKeySource: "none", tools: ["Read", "Glob", "Grep"], mcpServers: [] } },
-      { ...base(), type: "text.delta", payload: { text: "hi" } },
-      { ...base(), type: "run.failed", payload: { error: { code: "USAGE_LIMIT", message: "사용량 한도", retryable: true, retryAfter: at } } },
-    ];
-    const consumed = ok(z.array(C.RunEvent), JSON.parse(JSON.stringify(produced)));
-    assert.deepEqual(consumed, produced);
-    assert.deepEqual(C.checkEventStream(consumed), []);
-  });
-
-  it("an independent session cannot hold an external folder", () => {
-    const base = {
-      appSessionId: crypto.randomUUID(), mode: "independent", workspaceKey: `sessions/${crypto.randomUUID()}`, title: "t",
-      createdAt: "2026-11-02T00:00:00Z", lastUsedAt: "2026-11-02T00:00:00Z", status: "idle",
-    };
-    assert.ok(C.Session.safeParse(base).success);
-    assert.equal(C.Session.safeParse({ ...base, externalFolders: ["/tmp/x"] }).success, false);
-  });
-
   it("every IPC channel round-trips a valid request through the host validator", () => {
     const sid = crypto.randomUUID();
     const samples: { [K in C.IpcChannel]: C.IpcRequest<K> } = {
       'artifacts.list': { courseId: sid }, 'artifacts.open': { courseId: sid, id: sid, file: 'pdf', how: 'reveal' },
+      'chats.list': {}, 'chats.read': { id: sid }, 'chats.readFile': { id: sid, fileId: 'a'.repeat(32) }, 'chats.showFile': { id: sid, fileId: 'a'.repeat(32), how: 'reveal' },
+      'chats.copies': {}, 'chats.removeCopies': {},
       'assignment.drafts': { courseId: sid, assignmentId: sid },
       'assignment.showPdf': { courseId: sid, assignmentId: sid, revision: sid, how: 'reveal' },
       'assignment.files': { courseId: sid },
@@ -112,13 +85,6 @@ describe("producer → consumer round trip", () => {
       'assignment.openFile': { courseId: sid, fileId: sid, how: 'open' },
       'assignment.readFile': { courseId: sid, fileId: sid },
       'assignment.syncSubmissions': { courseId: sid },
-      'chat.rewind': { appSessionId: sid, messageId: sid, preview: true },
-      'chat.outputs': { appSessionId: sid }, 'chat.readOutput': { appSessionId: sid, id: 'a'.repeat(32) }, 'chat.showOutput': { appSessionId: sid, id: 'a'.repeat(32), how: 'reveal' },
-      'chat.open': { appSessionId: sid }, 'chat.state': { appSessionId: sid },
-      'chat.send': { appSessionId: sid, requestId: sid, text: 'fixture' }, 'chat.configure': { appSessionId: sid, mode: 'plan' },
-      'chat.answer': { appSessionId: sid, permissionId: sid, allow: false }, 'chat.interrupt': { appSessionId: sid },
-      'chat.info': { appSessionId: sid, kind: 'context' }, 'chat.detach': { appSessionId: sid },
-      'terminal.stage': { appSessionId: sid, attachmentId: sid },
       "collection.run": { scope: "course", courseId: sid },
       "collection.status": {},
       "library.manifest": { courseId: sid },
@@ -146,11 +112,6 @@ describe("producer → consumer round trip", () => {
       "memo.get": { courseId: sid }, "memo.save": { courseId: sid, weekId: sid, text: "메모", base: null }, "memo.apply": { courseId: sid, action: "undo" }, "memo.pageText": { courseId: sid, assetId: sid, page: 1 },
       "course.knowledge": { courseId: sid }, "course.syllabus": { courseId: sid }, "course.refreshSyllabus": { courseId: sid },
       "library.pdfTranslation": { courseId: sid, assetId: sid, language: "ko" },
-      "session.create": { mode: "independent", title: "새 독립 세션" },
-      "session.list": { includeArchived: false },
-      "session.rename": { appSessionId: sid, title: "이름" },
-      "session.archive": { appSessionId: sid, archived: true },
-      "session.transcript": { appSessionId: sid },
       "recording.start": { courseId: sid },
       "recording.chunk": { recordingId: sid, seq: 0, pcm: new Uint8Array(4) },
       "recording.stop": { recordingId: sid },
@@ -190,22 +151,6 @@ describe("producer → consumer round trip", () => {
       "stt.status": {},
       "stt.prepare": {},
       "stt.cancel": {},
-      "captures.start": { appSessionId: sid },
-      "attachments.chooseLocal": { appSessionId: sid },
-      "attachments.prepareAsset": { appSessionId: sid, courseId: sid, assetId: sid },
-      "attachments.confirm": { appSessionId: sid, attachmentId: sid },
-      "attachments.remove": { appSessionId: sid, attachmentId: sid },
-      "run.start": {
-        requestId: crypto.randomUUID(),
-        draft: { text: "", attachmentIds: [], captureIds: [], targetSessionId: sid, intent: "translate_en_ko", selection: { assetId: sid, page: 3, text: "Boolean algebra" } },
-      },
-      "run.cancel": { runId: sid },
-      "files.chooseFolder": { appSessionId: sid },
-      "files.removeFolder": { appSessionId: sid, folder: "/tmp/synthetic" },
-      "files.changes": { runId: sid },
-      "files.sessionChanges": { appSessionId: sid },
-      "files.restore": { runId: sid },
-      "files.trash": { appSessionId: sid, runId: sid, key: "notes/a.md" },
     };
     for (const channel of Object.keys(C.IpcChannels) as C.IpcChannel[]) {
       const schema = C.IpcChannels[channel].request as z.ZodType;
@@ -222,17 +167,6 @@ describe("invariants", () => {
     assert.ok(channel.request.safeParse({ language: "ja" }).success);
     assert.equal(channel.request.safeParse({ theme: "sepia" }).success, false);
     assert.equal(C.IpcChannels["app.preferences"].response.safeParse({ language: "ko", automation: C.DEFAULT_AUTOMATION }).success, false);
-  });
-
-  it("event stream checker catches gaps, foreign runs and events after terminal", () => {
-    const events = load("normal/events.json") as C.RunEvent[];
-    assert.deepEqual(C.checkEventStream(events), []);
-    const gap = events.filter((_, i) => i !== 2);
-    assert.ok(C.checkEventStream(gap).some((p) => p.includes("seq gap")));
-    const after = [...events, { ...events[1]!, seq: events.length }];
-    assert.ok(C.checkEventStream(after).some((p) => p.includes("after terminal")));
-    const foreign = events.map((e, i) => (i === 1 ? { ...e, runId: crypto.randomUUID() } : e));
-    assert.ok(C.checkEventStream(foreign).some((p) => p.includes("another run")));
   });
 
   it("other account's copy of the same LMS course stays a separate course", () => {
@@ -254,18 +188,6 @@ describe("invariants", () => {
     assert.equal(C.CollectionManifest.safeParse(t).success, false);
   });
 
-  it("independent session.create has no way to pass the browsing course", () => {
-    const req = C.IpcChannels["session.create"].request;
-    assert.equal(req.safeParse({ mode: "independent", title: "x", courseId: crypto.randomUUID() }).success, false);
-    assert.equal(req.safeParse({ mode: "course", title: "x" }).success, false);
-  });
-
-  it("translate intent requires a selection; empty drafts are rejected", () => {
-    const sid = crypto.randomUUID();
-    const base = { text: "", attachmentIds: [], captureIds: [], targetSessionId: sid };
-    assert.equal(C.ComposerDraft.safeParse({ ...base, intent: "chat" }).success, false);
-    assert.equal(C.ComposerDraft.safeParse({ ...base, text: "번역해줘", intent: "translate_en_ko" }).success, false);
-  });
 
   it("IPC errors use the shared result envelope", () => {
     const schema = C.ipcResult(z.object({ syncRunId: C.Id }));

@@ -8,22 +8,20 @@ Snapshot: 2026-11-01 · v0.1.0 · Repository copy is authoritative since 2026-11
 
 | 경계 | 책임 | 배치 |
 | --- | --- | --- |
-| Desktop renderer | 자료 뷰어·채팅·세션·녹음 상태 | Mac 앱 UI |
-| Desktop host | 공식 CLI 프로세스·파일 접근·키체인/마이크·IPC | 각자의 Mac |
-| CLI adapter | 실행·이벤트·재개·오류 정규화 | host 내부 |
+| Desktop renderer | 자료 뷰어·과제·메모·녹음 상태 | Mac 앱 UI |
+| Desktop host | 파일 접근·키체인/마이크·IPC·로컬 MCP | 각자의 Mac |
+| CLI adapter | 공식 Claude Code 설치·로그인 확인 | host 내부 |
 | Collector | LMS 인증·파싱·정규화 | Mac host 내부 |
 | STT worker | 원본→전사 job | 엔진 선정 후 Mac 또는 컨테이너 |
 | Contracts | DTO·스키마·오류·버전 fixture | 공통 패키지 |
 
-renderer는 임의 shell 명령을 실행하지 못한다. host에 타입이 있는 요청을 보내고 host가 scope를 확인한다. 수집과 AI 세션 장애를 독립적으로 복구한다.
+renderer는 임의 shell 명령을 실행하지 못한다. host에 타입이 있는 요청을 보내고 host가 scope를 확인한다. 수집·녹음·로컬 MCP의 장애는 서로 독립적으로 복구한다.
 
 ## 저장소 경로와 병렬 경계
-apps/desktop/ui, apps/desktop/host, packages/cli-adapter, packages/collector, services/transcriber, packages/contracts, tests/fixtures, tests/acceptance, infra, docs.
+apps/desktop/ui, apps/desktop/host, packages/cli-adapter, packages/collector, services/transcriber, packages/contracts, tests/fixtures, infra, docs.
 공유 계약·루트 의존성·마이그레이션·CI는 shared 영역으로 직렬화한다. 서로 다른 디렉터리만 수정해도 계약을 바꾸면 충돌하므로 관련 작업을 잠시 멈추고 계약 PR을 먼저 병합한다. 시작할 때 WBS의 경로/잠금 영역을 확인한다.
 
 ## 계약 초안
-CLI: startRun({sessionId?,mode,workspace,inputs,requestId}) → AsyncEvents. resume는 app session과 CLI session을 명시적으로 매핑한다.
-Event envelope: schemaVersion, eventId, runId, occurredAt, type, payload. 타입은 run.started, text.delta, tool.requested, artifact.created, run.completed, run.failed, run.cancelled.
 파일/수집: resource manifest와 asset hash를 버전 관리한다. metadata-only 변경과 binary 변경을 분리한다. 모델의 자유 텍스트를 앱의 명령으로 실행하지 않는다.
 계약 fixture는 실명·학번·쿠키·강의 비공개 내용이 없는 합성 데이터로 만든다.
 

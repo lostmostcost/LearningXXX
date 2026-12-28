@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { CollectionManifest } from "@learningxxx/contracts";
-import { materialLayout, syncMaterials } from "../src/course-materials.ts";
+import { materialLayout } from "../src/course-materials.ts";
 
 const C = "11111111-1111-4111-8111-000000000001";
 const W1 = "22222222-2222-4222-8222-000000000001";
@@ -32,32 +29,4 @@ test("materials are laid out by week with readable, unique, safe names", () => {
     { n: 3, title: "../secret", name: "c.pdf", body: "3" },
   ]));
   assert.deepEqual(layout.map((e) => e.path), ["01 1주차 OT/OT 자료.pdf", "01 1주차 OT/OT 자료 (2).pdf", "00 주차 없음/secret.pdf"]);
-});
-
-test("the folder holds read-only copies of verified originals and drops what left the course", async () => {
-  const root = mkdtempSync(join(tmpdir(), "wbs044-"));
-  const store = join(root, "store");
-  mkdirSync(join(store, "objects"), { recursive: true });
-  const put = (body: string) => writeFileSync(join(store, "objects", sha(body)), body);
-  put("one"); put("two");
-  const dir = join(root, "materials");
-  const source = { path: (k: string) => join(store, k), verify: async (k: string, s: string) => existsSync(join(store, k)) && sha(readFileSync(join(store, k), "utf8")) === s };
-
-  const pageTexts = async (bytes: Uint8Array) => [new TextDecoder().decode(bytes), ""];
-  const first = await syncMaterials(dir, materialLayout(manifest([
-    { n: 1, title: "OT", name: "a.pdf", body: "one", week: W1 },
-    { n: 2, title: "missing", name: "b.pdf", body: "never stored", week: W1 },
-  ])), { ...source, pageTexts });
-  assert.deepEqual(first.map((e) => [e.path, e.textPath]), [["01 1주차 OT/OT.pdf", "01 1주차 OT/OT.pdf.txt"]]);
-  assert.match(readFileSync(join(dir, "01 1주차 OT/OT.pdf.txt"), "utf8"), /=== 1쪽 ===\none/);
-  const ot = join(dir, "01 1주차 OT/OT.pdf");
-  assert.equal(readFileSync(ot, "utf8"), "one");
-  assert.equal(statSync(ot).mode & 0o222, 0, "read-only");
-
-  writeFileSync(join(dir, "stray.md"), "x");
-  const second = await syncMaterials(dir, materialLayout(manifest([{ n: 3, title: "2강", name: "c.pdf", body: "two" }])), source);
-  assert.deepEqual(second.map((e) => e.path), ["00 주차 없음/2강.pdf"]);
-  assert.equal(existsSync(ot), false);
-  assert.equal(existsSync(join(dir, "stray.md")), false);
-  assert.equal(existsSync(join(dir, "01 1주차 OT")), false);
 });

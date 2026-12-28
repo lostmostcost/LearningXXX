@@ -31,7 +31,7 @@ node apps/desktop/host/scripts/app-control.mjs
 {"op":"click","target":"revision:0"}
 ```
 
-매번 새 snapshot의 ID를 사용합니다. 메뉴를 연 뒤 과목을 선택하고, 주차 트레이를 연 뒤 자료를 선택하는 순서를 지킵니다. 빈 전송 버튼이나 닫힌 메뉴를 우회할 수 없습니다. 상태를 다시 읽을 때는 `{"op":"snapshot"}`, 화면 자료가 필요할 때는 `{"op":"render","name":"course-pdf"}`, 끝낼 때는 `{"op":"stop"}`을 보냅니다. 성공한 render 응답의 `evidence.image`에 PNG, 같은 폴더에 JSON 근거가 있습니다.
+매번 새 snapshot의 ID를 사용합니다. 메뉴를 연 뒤 과목을 선택하고, 주차 트레이를 연 뒤 자료를 선택하는 순서를 지킵니다. 비활성 버튼이나 닫힌 메뉴를 우회할 수 없습니다. 상태를 다시 읽을 때는 `{"op":"snapshot"}`, 화면 자료가 필요할 때는 `{"op":"render","name":"course-pdf"}`, 끝낼 때는 `{"op":"stop"}`을 보냅니다. 성공한 render 응답의 `evidence.image`에 PNG, 같은 폴더에 JSON 근거가 있습니다.
 
 ```sh
 # 공개 CLI 사용자 흐름 회귀(합성 데이터만)
@@ -55,7 +55,7 @@ node apps/desktop/host/scripts/app-control.mjs --flow assist
 node apps/desktop/host/scripts/app-control-smoke.mjs --assist
 ```
 
-assist에서 `{"op":"catalog"}`로 과목과 현재 자료 ID를 읽은 뒤 `{"op":"navigate","courseId":"목록의 UUID","resourceId":"자료의 UUID","tab":"memo"}`처럼 바로 이동할 수 있습니다. `section`은 home/schedule/courses/grades/batch/book/info/tasks/notice/media/review, `tab`은 chat/memo/recording/transcripts입니다. debug는 이 두 명령을 거부합니다. assist 결과에는 flow/단축 사용 횟수가 남으며 사용자 여정 검증의 통과 근거로 쓰지 않습니다. 제출·삭제·권한 등은 단축하지 않습니다. 이 CLI는 실행한 세션을 제어하며 기존 일반 앱 채팅에 자동 연결되는 도구 등록은 포함하지 않습니다.
+assist에서 `{"op":"catalog"}`로 과목과 현재 자료 ID를 읽은 뒤 `{"op":"navigate","courseId":"목록의 UUID","resourceId":"자료의 UUID","tab":"memo"}`처럼 바로 이동할 수 있습니다. `section`은 home/schedule/courses/grades/batch/book/info/tasks/notice/media/review, `tab`은 memo/recording/transcripts입니다. debug는 이 두 명령을 거부합니다. assist 결과에는 flow/단축 사용 횟수가 남으며 사용자 여정 검증의 통과 근거로 쓰지 않습니다. 제출·삭제·권한 등은 단축하지 않습니다. 이 CLI는 자신이 실행한 앱만 제어합니다.
 
 기본 `fixture`는 실제 UI 코드와 합성 서비스를 씁니다. 실제 LMS·Claude·녹음 검증과 구분하세요. `local`은 전용 프로필의 실제 host를 씁니다. `--lms-date`의 합성 LMS에서는 녹음도 되며, 마이크 대신 Chromium의 합성 소리를 씁니다. 그 밖의 마이크·파일 선택·학교 로그인·외부 창은 `NATIVE_REQUIRED`로 멈추며 별도 실제 앱 확인이 필요합니다. 일반 앱 프로필을 복사하거나 CLI에 넘기지 마세요. 자세한 명령·증거·제약은 [SPEC-007](specs/SPEC-007.md), 검토/검사 결과는 [WBS-109 리뷰(보관)](archive/pm/reviews/WBS-109.md)에 있습니다.
 
@@ -76,17 +76,10 @@ The devcontainer uses the same read-only source mount for checks; edit source on
 Package checks do not by themselves establish successful real LMS/Claude calls, microphone capture or transcription quality. WBS-109 adds explicit background renderer checks; it does not replace those native/service checks.
 
 ## 전역 패널과 녹음·전사 화면 (WBS-111)
-상단 채팅/메모는 독립 토글이며 닫거나 화면을 옮겨도 채팅 초안과 요청을 유지한다. 녹음·전사는 좌측 버튼의 독립 화면이다. `tab: recording/transcripts` assist 요청은 그 화면의 호환 별칭이며 두 개의 우측 탭을 만들지 않는다. 화면 문맥 표시와 대화 소속은 구분하며 화면 이동으로 세션을 자동 재배정하지 않는다.
+상단 메모는 독립 토글이며 닫거나 화면을 옮겨도 쓰던 글을 유지한다. 녹음·전사는 좌측 버튼의 독립 화면이다. `tab: recording/transcripts` assist 요청은 그 화면의 호환 별칭이며 두 개의 우측 탭을 만들지 않는다.
 
 레이아웃 사용자 흐름 확인: `node apps/desktop/host/scripts/layout-smoke.mjs`, `node apps/desktop/host/scripts/layout-smoke.mjs --assist`. 출력된 private 임시 경로에서 trace와 배경 PNG를 확인한다. fixture는 UI 흐름 증거이며 실제 녹음·전사·Claude 동작의 증거로 쓰지 않는다.
 
-
-## Claude 업데이트와 텍스트 작업 (WBS-113)
-대화 제목을 짓는 단발 작업은 파일 도구 없는 text 프로필을 쓴다. 새로운 CLI 바이너리의 최초 작업에서 합성 호환성을 자동 확인하고 성공 metadata를 `<앱 데이터>/cli-text-compatibility`에 보관한다. 업데이트/바이너리/검사 정책이 바뀌면 자동 재검사한다. 로그인·구독 한도·연결 오류는 별도로 표시하고 검사 실패를 통과로 저장하지 않는다. 최초 확인에는 소량의 구독 사용량과 추가 시간이 들며 앱 시작/업데이트만으로 모델 요청을 보내지 않는다.
-
-`packages/cli-adapter/src/text-compatibility.ts`의 검사 또는 스트림 해석을 바꾸면 TEXT_COMPAT_POLICY revision도 올린다(flags는 해시에 포함). 검증 metadata에 사용자 텍스트·인증/원시 응답을 넣지 않는다. 재확인이 필요하면 해당 private 캐시 JSON만 지울 수 있으며 다음 작업에서 다시 검사한다. legacy independent/app_modify 버전 목록과 기존 G0 증거를 이 캐시로 확장하지 않는다. 일반 SDK/native 채팅의 환경·권한 정책도 별개다.
-
-실제 합성 확인: `node --experimental-strip-types apps/desktop/host/scripts/text-compat-smoke.ts`. 별도 임시 캐시를 사용하며 구독 사용량을 소량 쓴다. API/provider 환경 검사를 우회하지 않는다. 사용자 강의는 보내지 않으며, 결과는 CLI 엔진 확인과 UI fixture 검사로 각각 기록한다.
 
 ## 종강 후 LMS 수집 재현 (WBS-135)
 

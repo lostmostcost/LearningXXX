@@ -54,6 +54,7 @@ try {
   copy('apps/desktop/host/dist/main.cjs');
   copy('apps/desktop/host/dist/mcp-relay.cjs');
   copy('apps/desktop/host/src/preload.cjs');
+  copy('apps/desktop/host/claude-plugin');
   copy('apps/desktop/ui/dist');
   copy('assets/branding/yolo-univ-icon.png');
   copy('assets/branding/yolo-univ-menubarTemplate.png');
@@ -82,7 +83,7 @@ try {
     load.resolve(specifier);
     console.log(`  resolves: ${specifier}`);
   }
-  for (const file of ['apps/desktop/ui/dist/index.html', 'apps/desktop/host/dist/mcp-relay.cjs', 'apps/desktop/host/src/preload.cjs', 'packages/learning-artifacts/src/model.mjs', 'services/transcriber/python/transcribe.py']) {
+  for (const file of ['apps/desktop/ui/dist/index.html', 'apps/desktop/host/dist/mcp-relay.cjs', 'apps/desktop/host/src/preload.cjs', 'apps/desktop/host/claude-plugin/skills/today/SKILL.md', 'packages/learning-artifacts/src/model.mjs', 'services/transcriber/python/transcribe.py']) {
     if (!existsSync(join(stage, file))) throw new Error(`missing in bundle: ${file}`);
   }
 

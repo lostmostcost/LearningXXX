@@ -1,5 +1,5 @@
 import { SCHEMA_VERSION, type AppError, type IpcChannel, type IpcRequest, type IpcResponse, type IpcResult, type Recording } from "@learningxxx/contracts";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { Briefing, BriefingItem } from "../briefing.ts";
 import { seoul } from "../drive/course-docs.ts";
@@ -7,6 +7,7 @@ import { htmlToText } from "../week-notes.ts";
 import type { LocalEntry } from "../drive/projection.ts";
 import type { SaveRequest, Saved } from "../student-files.ts";
 import type { RecordingCommand } from "../recording-remote.ts";
+import { match, parts, toQuery, type Hit } from "./search.ts";
 import { TOOLS, type ToolName } from "./tool-list.ts";
 
 /**
@@ -22,7 +23,8 @@ export interface ToolDeps {
   folder: (courseId: string) => Promise<{ files: FolderFile[]; learning?: string | undefined }>;
   /** A file inside that folder. */
   locate: (path: string) => Promise<{ path: string; relative: string } | undefined>;
-  pdfPages: (bytes: Uint8Array) => Promise<string[]>;
+  /** The text of each page of a PDF; undefined when it cannot be read. */
+  pdfPages: (path: string) => Promise<string[] | undefined>;
   /** Reads every course from the LMS again; answers when it ended, or that it is still running. */
   collect: () => Promise<"done" | "running">;
   recorder: {
@@ -40,6 +42,9 @@ export interface FolderFile { path: string; folder: string; name: string; catego
 export const toolError = (message: string, code: AppError["code"] = "INVALID_REQUEST") => Object.assign(new Error(message), { appError: { code, message, retryable: false } satisfies AppError });
 
 const NOTICE_CHARS = 400;
+/** A first search takes many PDFs apart; what is left is told and done by the next call. */
+const SEARCH_MS = 35_000;
+const names = (list: string[]) => `${list.slice(0, 10).join(", ")}${list.length > 10 ? ` 외 ${list.length - 10}개` : ""}`;
 /** One answer stays below what Claude Code takes from a tool at once (25,000 tokens; Korean is about one token a letter). */
 const MAX_CHARS = 14_000;
 const TEXT = new Set([".md", ".txt", ".html", ".htm", ".csv", ".json", ".py", ".js", ".ts", ".c", ".cpp", ".h", ".java", ".srt", ".vtt", ".tex"]);
@@ -57,21 +62,13 @@ const when = (iso: string | null | undefined) => iso ? seoul(iso) : null;
 const STOPPED: Partial<Record<NonNullable<Recording["stopReason"]>, string>> = { device_lost: "마이크 연결이 끊겨 멈춤", app_closing: "앱이 종료되어 멈춤", sleep: "Mac이 잠자기에 들어가 멈춤", disk_full: "저장 공간이 부족해 멈춤", access_lost: "계정이 바뀌어 멈춤", page_closed: "앱 창이 닫혀 멈춤", crashed: "앱이 갑자기 꺼져 그때까지만 저장됨" };
 
 export function createToolRunner(deps: ToolDeps) {
+  const clock = () => (deps.now?.() ?? new Date()).getTime();
   const invoke = async <C extends IpcChannel>(channel: C, payload: IpcRequest<C>): Promise<IpcResponse<C>> => {
     const result = await deps.handle({ schemaVersion: SCHEMA_VERSION, channel, payload });
     if (!result.ok) throw Object.assign(new Error(result.error.message), { appError: result.error });
     return result.data as IpcResponse<C>;
   };
-  const pdfs = new Map<string, string[]>();
-  /** PDF text of the last few files: a review reads the same lecture many times. */
-  const pagesOf = async (path: string) => {
-    const s = await stat(path), key = `${path}:${s.size}:${s.mtimeMs}`, known = pdfs.get(key);
-    if (known) return known;
-    const pages = await deps.pdfPages(new Uint8Array(await readFile(path))).catch(() => { throw toolError("이 PDF의 글을 읽지 못했습니다(암호가 걸렸거나 손상됨). path의 파일을 직접 열어 보세요."); });
-    pdfs.set(key, pages);
-    if (pdfs.size > 8) pdfs.delete(pdfs.keys().next().value!);
-    return pages;
-  };
+  const pagesOf = async (path: string) => await deps.pdfPages(path) ?? (() => { throw toolError("이 PDF의 글을 읽지 못했습니다(암호가 걸렸거나 손상됨). path의 파일을 직접 열어 보세요."); })();
   /** The course the student means: its id, its name, or a part of the name only one course has. */
   const courseOf = async (asked: string) => {
     const { courses } = await deps.briefing(1);
@@ -171,6 +168,46 @@ export function createToolRunner(deps: ToolDeps) {
       const raw = await readFile(file.path, "utf8"), text = ext === ".html" || ext === ".htm" ? htmlToText(raw) : raw, end = from + MAX_CHARS;
       if (from > 0 && from >= text.length) throw toolError(`이 파일은 ${text.length}자입니다.`);
       return `${head}${text.length > end || from ? `\n전체 ${text.length}자 중 ${from}–${Math.min(end, text.length)}자${text.length > end ? ` (이어서 읽기: from ${end})` : ""}` : ""}\n\n${text.slice(from, end)}`;
+    },
+    search: async ({ query, course, week }: { query: string; course?: string; week?: string }) => {
+      const q = toQuery(query);
+      if (!q.words.length) throw toolError("찾을 낱말을 적어 주세요.");
+      const courses = course === undefined ? (await deps.briefing(1)).courses : [await courseOf(course)], end = clock() + SEARCH_MS;
+      const found: { course: string; file: FolderFile; hits: (Hit & { 쪽?: number; from?: number })[] }[] = [], unread: string[] = [], later: string[] = [];
+      for (const c of courses) {
+        const { files } = await deps.folder(c.courseId);
+        for (const file of files.filter((f) => week === undefined || sameWeek(week, f.week))) {
+          const ext = extname(file.name).toLowerCase(), pdf = ext === ".pdf";
+          if (!pdf && !TEXT.has(ext)) continue;
+          if (pdf && clock() > end) { later.push(file.name); continue; }
+          let places: { text: string; 쪽?: number; from?: number }[];
+          if (pdf) {
+            const pages = await deps.pdfPages(file.path).catch(() => undefined);
+            if (!pages || pages.every((p) => !p)) { unread.push(file.name); continue; }
+            places = pages.map((text, i) => ({ text, 쪽: i + 1 }));
+          } else {
+            const raw = await readFile(file.path, "utf8").catch(() => ""), text = ext === ".html" || ext === ".htm" ? htmlToText(raw) : raw;
+            places = parts(text);
+          }
+          const hits = places.flatMap(({ text, ...where }) => { const hit = match(text, q); return hit ? [{ ...hit, ...where }] : []; });
+          if (hits.length) found.push({ course: c.course, file, hits });
+        }
+      }
+      // Places with every word; only when there is none, those with some of them.
+      const all = found.some((f) => f.hits.some((h) => h.words === q.words.length));
+      const shown = found.map((f) => ({ ...f, hits: f.hits.filter((h) => !all || h.words === q.words.length).sort((a, b) => b.score - a.score) })).filter((f) => f.hits.length)
+        .sort((a, b) => b.hits[0]!.score - a.hits[0]!.score || b.hits.length - a.hits.length);
+      return {
+        검색어: query, ...(all || !shown.length ? {} : { 참고: "모든 낱말이 함께 있는 곳은 없어 일부만 맞는 곳을 보여 준다" }),
+        찾은_곳: shown.slice(0, 12).map((f) => ({
+          ...(course === undefined ? { 과목: f.course } : {}), 파일: f.file.name, ...(f.file.week ? { 주차: f.file.week } : {}), path: f.file.path,
+          내용: f.hits.slice(0, 3).map(({ 쪽, from, text }) => ({ ...(쪽 === undefined ? { from } : { 쪽 }), 글: text })),
+          ...(f.hits.length > 3 ? { 더_있는_곳: f.hits.slice(3, 23).map((h) => h.쪽 ?? h.from).sort((a, b) => a! - b!).join(", ") } : {}),
+        })),
+        ...(shown.length > 12 ? { 더_있는_파일: `${shown.length - 12}개. 과목이나 주차를 좁히거나 낱말을 더 주세요` } : {}),
+        ...(unread.length ? { 글이_없어_못_찾은_PDF: names(unread) } : {}),
+        ...(later.length ? { 아직_안_읽은_PDF: `${names(later)}. 같은 검색을 다시 부르면 이어서 읽는다` } : {}),
+      };
     },
     learning_status: async ({ course, refresh }: { course: string; refresh?: boolean }) => {
       const c = await courseOf(course);

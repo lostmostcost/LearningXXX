@@ -9,7 +9,7 @@ export interface ToolDef { name: string; title: string; description: string; inp
 
 const def = <const N extends string>(d: ToolDef & { name: N }) => d;
 
-const course = z.string().min(1).max(200).describe("과목 이름(일부도 됨) 또는 courseId");
+const course = z.string().min(1).max(200).describe("과목 이름(일부도 됨) 또는 courseId. 학생이 분반을 말했거나 같은 이름이 여럿이면 분반까지 적는다. 예: '논리회로 02분반'");
 
 export const TOOLS = [
   def({
@@ -35,6 +35,11 @@ export const TOOLS = [
       pages: z.string().regex(/^\d+(-\d+)?$/).optional().describe("PDF의 쪽. 예: '5' 또는 '5-12'. 없으면 처음부터"),
       from: z.number().int().min(0).optional().describe("PDF가 아닌 파일에서 읽기 시작할 글자 위치. 앞의 답이 알려 준 값을 쓴다"),
     }),
+  }),
+  def({
+    name: "search", title: "자료에서 찾기", readOnly: true,
+    description: "강의 PDF, 전사문, 정리본, 공지, 과제 안내, 메모에서 낱말을 찾아 파일과 쪽 번호, 앞뒤 글을 준다. 어느 파일에 있는지 모를 때, 여러 주차에 걸친 내용을 모을 때 쓴다. 뜻이 아니라 글자로 찾으므로 핵심 낱말 1~3개만 주고, 없으면 다른 표현이나 영어 용어로 다시 찾는다. 그림 속 글은 찾지 못한다.",
+    input: z.object({ query: z.string().min(1).max(200), course: course.optional(), week: z.string().max(100).optional().describe("주차. 예: '3주차'") }),
   }),
   def({
     name: "learning_status", title: "출석과 학습 현황", readOnly: true,
@@ -112,7 +117,7 @@ export const TOOLS = [
 export type ToolName = (typeof TOOLS)[number]["name"];
 
 export const INSTRUCTIONS = `YOLO UNIV는 이 Mac에 설치된 학생의 학교 공부 앱이다. 이 도구들은 앱이 LMS에서 모은 자료와 학생의 기록을 읽는다.
-- 강의 내용을 물으면 materials로 파일을 찾고 read_material로 읽은 뒤 답한다. 근거가 된 파일 이름과 쪽수를 함께 적는다.
+- 강의 내용을 물으면 materials나 search로 파일을 찾고 read_material로 읽은 뒤 답한다. 근거가 된 파일 이름과 쪽수를 함께 적는다.
 - 녹음은 학생이 말로 시키면 recording_start와 recording_stop으로 한다. 스스로 시작하거나 끝내지 않는다. 전사는 시간이 걸리므로 끝날 때까지 반복해서 확인하지 말고 recording_status로 진행 상황을 알린다.
 - 할 일, 마감, 공지는 today로 시작한다. 시각은 모두 한국 시간이다.
 - 답할 때 앱이 LMS를 읽은 시각이 오래됐으면(하루 이상) 그 시각을 함께 알린다. 제출 여부를 모르는 항목은 모른다고 말한다.

@@ -6,17 +6,18 @@
  * this server and its tools allowed; that uses the student's own plan.
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { pluginFiles } from '../src/mcp/plugin.ts';
 
 const electron = createRequire(import.meta.url)('electron');
-const question = process.argv.includes('--claude') ? process.argv[process.argv.indexOf('--claude') + 1] : undefined;
+const questions = process.argv.flatMap((a, i) => a === '--claude' ? [process.argv[i + 1]] : []);
 const dir = mkdtempSync(join(tmpdir(), 'lx-mcp-')), profile = join(dir, 'profile');
 const relay = fileURLToPath(new URL('../dist/mcp-relay.cjs', import.meta.url));
 const child = spawn(process.execPath, [fileURLToPath(new URL('./app-control.mjs', import.meta.url)), '--mode', 'local', '--lms-date', '2026-09-09T12:00:00+09:00', '--profile', profile, '--out', dir], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -71,6 +72,8 @@ try {
   assert.match((await claude.call('notices', { course: '02분반' })).text, /합성 공지입니다/);
   assert.equal((await claude.call('read_material', { path: '/etc/hosts' })).isError, true);
   assert.equal((await claude.call('materials', { course: '디지털 논리' })).isError, true, 'two sections share this name');
+  const hits = JSON.parse((await claude.call('search', { query: 'truth tables', course: '02분반' })).text);
+  assert(hits.찾은_곳.some((f) => f.파일.endsWith('.pdf') && f.내용[0].쪽), JSON.stringify(hits));
   // Files: a note saved, seen in the app, edited in the folder, and a file prepared for handing in.
   const call = async (name, args) => { const r = await claude.call(name, args); assert.equal(r.isError, false, `${name}: ${r.text}`); return r.text; };
   const here = async () => JSON.parse(await call('materials', { course: '02분반' })).폴더.flatMap((f) => f.파일);
@@ -129,10 +132,30 @@ try {
   await send({ op: 'render', name: 'claude-code-settings' });
   console.log(today.text.slice(0, 1800));
 
-  if (question) {
+  if (questions.length) {
+    // The plugin as the app hands it over. Only its reading tools are allowed by its own flows; --allow adds the others.
+    const plugin = join(dir, 'plugin');
+    for (const [path, text] of await pluginFiles({ source: fileURLToPath(new URL('../claude-plugin', import.meta.url)), version: '0.0.0', command: electron, args: [relay, `--profile=${profile}`], env: { ELECTRON_RUN_AS_NODE: '1' } })) {
+      mkdirSync(dirname(join(plugin, path)), { recursive: true }); writeFileSync(join(plugin, path), text);
+    }
+    console.log(execFileSync('claude', ['plugin', 'validate', plugin], { encoding: 'utf8' }));
+    // Only this server, under the name the plugin gives it: never the connectors of the account on this Mac.
     const config = join(dir, 'mcp.json');
-    writeFileSync(config, JSON.stringify({ mcpServers: { 'yolo-univ': { command: electron, args: [relay, `--profile=${profile}`], env: { ELECTRON_RUN_AS_NODE: '1' } } } }));
-    console.log(`\n== Claude Code ==\n${execFileSync('claude', ['-p', question, '--mcp-config', config, '--strict-mcp-config', '--allowedTools', 'mcp__yolo-univ,Read', '--add-dir', join(profile, 'YOLO UNIV'), '--output-format', 'text'], { cwd: dir, encoding: 'utf8', timeout: 150_000 })}`);
+    writeFileSync(config, JSON.stringify({ mcpServers: { 'plugin_yolo-univ_yolo-univ': JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers['yolo-univ'] } }));
+    // A flow asks once to be used; after that only its reading tools need no question. --allow answers the others too.
+    const allow = ['Read', 'Skill(yolo-univ:*)', ...(process.argv.includes('--allow') ? ['mcp__plugin_yolo-univ_yolo-univ'] : [])].join(',');
+    const asked = (question) => new Promise((resolve, reject) => execFile('claude', ['-p', question, '--plugin-dir', plugin, '--mcp-config', config, '--strict-mcp-config', '--setting-sources', '', '--allowedTools', allow, '--add-dir', join(profile, 'YOLO UNIV'), '--output-format', 'stream-json', '--verbose'],
+      { cwd: dir, timeout: 280_000, maxBuffer: 64 * 1024 * 1024 }, (error, said) => error && !said ? reject(error) : resolve(said)).stdin.end());
+    // At the same time: they share the app, as several Claude Code sessions do.
+    const answers = await Promise.all(questions.map(asked));
+    for (const [n, said] of answers.entries()) {
+      console.log(`\n== Claude Code: ${questions[n]} ==`);
+      for (const line of said.trim().split('\n')) {
+        const m = JSON.parse(line);
+        for (const c of m.message?.content ?? []) if (c.type === 'tool_use') console.log('→', c.name.replace('mcp__plugin_yolo-univ_yolo-univ__', ''), JSON.stringify(c.input).slice(0, 160)); else if (c.type === 'tool_result' && c.is_error) console.log('  ✗', JSON.stringify(c.content).slice(0, 200));
+        if (m.type === 'result') console.log(`\n${m.result}`);
+      }
+    }
   }
 
   await click('연결 끄기'); await until('꺼짐', (s) => s.controls.some((c) => c.name === '연결 켜기'));

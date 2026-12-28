@@ -26,7 +26,7 @@ const Settings = z.object({
   notices: z.array(z.object({ at: z.string(), text: z.string() })).catch([]).default([]),
 });
 type Settings = z.infer<typeof Settings>;
-const Secret = z.object({ refreshToken: z.string().min(1), email: z.string(), needsReconnect: z.boolean().default(false) });
+const Secret = z.object({ refreshToken: z.string().min(1), email: z.string(), needsReconnect: z.boolean().default(false), access: z.enum(["full", "file"]).default("full") });
 type Secret = z.infer<typeof Secret>;
 
 export interface DriveSyncOptions {
@@ -143,7 +143,7 @@ export class DriveSync {
     const state = secret && account ? this.#loadState(account, secret.email) : undefined;
     const bridge = secret && account ? this.#server(account) : undefined;
     return {
-      configured: !!this.#o.client(), available: this.#o.cipher.available(), connected: !!secret, ...(secret?.email ? { email: secret.email } : {}),
+      configured: !!this.#o.client(), available: this.#o.cipher.available(), connected: !!secret, access: secret?.access ?? this.#o.client()?.access ?? "full", ...(secret?.email ? { email: secret.email } : {}),
       needsReconnect: !!secret?.needsReconnect, phase: this.#phase, ...(this.#progress ? { progress: this.#progress } : {}),
       paused: this.#settings.paused, uploadRecordings: this.#settings.uploadRecordings, uploadVideos: this.#settings.uploadVideos,
       ...(state?.lastSyncAt ? { lastSyncAt: state.lastSyncAt } : {}), ...(this.#lastError ? { lastError: this.#lastError } : {}),
@@ -169,7 +169,7 @@ export class DriveSync {
       const about = await (this.#o.drive?.(token) ?? new GoogleDrive(token, this.#o.fetch)).about();
       if (!about.email) throw new DriveError("구글 계정 정보를 읽지 못했습니다. 다시 연결해 주세요.", "other");
       const previous = this.#secret();
-      this.#saveSecret({ refreshToken: tokens.refreshToken, email: about.email, needsReconnect: false });
+      this.#saveSecret({ refreshToken: tokens.refreshToken, email: about.email, needsReconnect: false, access: client.access ?? "full" });
       this.#access = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
       if (previous && previous.refreshToken !== tokens.refreshToken) await revoke(previous.refreshToken, this.#o.fetch).catch(() => undefined);
       this.#storage = about.usage !== undefined ? { usage: about.usage, ...(about.limit ? { limit: about.limit } : {}) } : undefined;

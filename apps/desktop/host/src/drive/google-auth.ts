@@ -11,13 +11,19 @@ import { join } from "node:path";
  * account. Tokens never reach the renderer.
  */
 
-/** Full Drive access: files the student or a cloud AI adds to the course folders come back into the app. */
-export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+/**
+ * `full`: all of Drive, so files the student or a cloud AI adds to the course
+ * folders come back into the app; Google reviews apps that ask for it.
+ * `file`: only what the app made itself, with no such review.
+ */
+export type DriveAccess = "full" | "file";
+export const DRIVE_SCOPES: Record<DriveAccess, string> = { full: "https://www.googleapis.com/auth/drive", file: "https://www.googleapis.com/auth/drive.file" };
+export const DRIVE_SCOPE = DRIVE_SCOPES.full;
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
-export interface OAuthClient { clientId: string; clientSecret?: string | undefined }
+export interface OAuthClient { clientId: string; clientSecret?: string | undefined; /** What sign-in asks for; full when absent. */ access?: DriveAccess | undefined }
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export class DriveAuthError extends Error {
@@ -29,17 +35,19 @@ export class DriveAuthError extends Error {
  * The app's OAuth client (a Google Cloud "Desktop app" client): from the
  * environment, else `google-oauth-client.json` beside the app (Google's own
  * download format `{ "installed": { "client_id", "client_secret" } }` works
- * as is). Not committed to the public repository.
+ * as is). `YOLO_GOOGLE_DRIVE_ACCESS=file`, or `"driveAccess": "file"` in the
+ * file, asks only for the app's own files. Not committed to the public repository.
  */
 export function loadOAuthClient(appRoot: string, env: NodeJS.ProcessEnv = process.env): OAuthClient | undefined {
   const id = env.YOLO_GOOGLE_CLIENT_ID?.trim();
-  if (id) return { clientId: id, ...(env.YOLO_GOOGLE_CLIENT_SECRET?.trim() ? { clientSecret: env.YOLO_GOOGLE_CLIENT_SECRET.trim() } : {}) };
+  const only = (value: unknown) => value === "file" ? { access: "file" as const } : {};
+  if (id) return { ...only(env.YOLO_GOOGLE_DRIVE_ACCESS?.trim()), clientId: id, ...(env.YOLO_GOOGLE_CLIENT_SECRET?.trim() ? { clientSecret: env.YOLO_GOOGLE_CLIENT_SECRET.trim() } : {}) };
   for (const file of [join(appRoot, "google-oauth-client.json"), join(appRoot, "apps/desktop/host/google-oauth-client.json")]) {
     if (!existsSync(file)) continue;
     try {
-      const raw = JSON.parse(readFileSync(file, "utf8")) as { installed?: { client_id?: string; client_secret?: string }; clientId?: string; clientSecret?: string };
+      const raw = JSON.parse(readFileSync(file, "utf8")) as { installed?: { client_id?: string; client_secret?: string }; clientId?: string; clientSecret?: string; driveAccess?: string };
       const clientId = raw.installed?.client_id ?? raw.clientId, clientSecret = raw.installed?.client_secret ?? raw.clientSecret;
-      if (typeof clientId === "string" && clientId.endsWith(".apps.googleusercontent.com")) return { clientId, ...(typeof clientSecret === "string" && clientSecret ? { clientSecret } : {}) };
+      if (typeof clientId === "string" && clientId.endsWith(".apps.googleusercontent.com")) return { ...only(env.YOLO_GOOGLE_DRIVE_ACCESS?.trim() || raw.driveAccess), clientId, ...(typeof clientSecret === "string" && clientSecret ? { clientSecret } : {}) };
     } catch { /* unreadable: not configured */ }
   }
   return undefined;
@@ -57,7 +65,7 @@ const PAGE = (title: string, body: string) => `<!doctype html><meta charset="utf
  * student declines, leaves out the Drive permission, or cancels.
  */
 export async function authorize(input: { client: OAuthClient; openExternal: (url: string) => Promise<void>; fetch?: FetchLike; signal?: AbortSignal; timeoutMs?: number }): Promise<Tokens> {
-  const fetchFn = input.fetch ?? fetch;
+  const fetchFn = input.fetch ?? fetch, wanted = DRIVE_SCOPES[input.client.access ?? "full"];
   const verifier = base64url(randomBytes(48)), challenge = base64url(createHash("sha256").update(verifier).digest()), state = base64url(randomBytes(24));
   let server: Server | undefined;
   try {
@@ -83,7 +91,7 @@ export async function authorize(input: { client: OAuthClient; openExternal: (url
         if (!address || typeof address === "string") { done(new DriveAuthError("로그인 응답을 받을 준비를 하지 못했습니다.", "network")); return; }
         redirectUri = `http://127.0.0.1:${address.port}`;
         const url = new URL(AUTH_URL);
-        for (const [k, v] of Object.entries({ client_id: input.client.clientId, redirect_uri: redirectUri, response_type: "code", scope: DRIVE_SCOPE, code_challenge: challenge, code_challenge_method: "S256", state, access_type: "offline", prompt: "consent", include_granted_scopes: "false" })) url.searchParams.set(k, v);
+        for (const [k, v] of Object.entries({ client_id: input.client.clientId, redirect_uri: redirectUri, response_type: "code", scope: wanted, code_challenge: challenge, code_challenge_method: "S256", state, access_type: "offline", prompt: "consent", include_granted_scopes: "false" })) url.searchParams.set(k, v);
         input.openExternal(url.toString()).catch(() => done(new DriveAuthError("브라우저를 열지 못했습니다.", "network")));
       });
     });
@@ -91,7 +99,7 @@ export async function authorize(input: { client: OAuthClient; openExternal: (url
     const res = await fetchFn(TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body, ...(input.signal ? { signal: input.signal } : {}) }).catch(() => { throw new DriveAuthError("구글에 연결하지 못했습니다. 인터넷 연결을 확인하세요.", "network"); });
     const json = await res.json().catch(() => ({})) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string };
     if (!res.ok || !json.access_token) throw new DriveAuthError(json.error === "invalid_client" ? "앱의 구글 연결 설정이 올바르지 않습니다(개발자 설정)." : "구글 로그인을 마치지 못했습니다. 다시 시도하세요.", json.error === "invalid_client" ? "config" : "denied");
-    if (!json.scope?.split(" ").includes(DRIVE_SCOPE)) { await revoke(json.access_token, fetchFn).catch(() => undefined); throw new DriveAuthError("드라이브 권한을 허용해야 동기화할 수 있습니다. 다시 연결하면서 'Google Drive 파일 보기·수정' 항목을 체크해 주세요.", "scope"); }
+    if (!json.scope?.split(" ").includes(wanted)) { await revoke(json.access_token, fetchFn).catch(() => undefined); throw new DriveAuthError("드라이브 권한을 허용해야 동기화할 수 있습니다. 다시 연결하면서 구글 화면의 드라이브 항목을 체크해 주세요.", "scope"); }
     if (!json.refresh_token) throw new DriveAuthError("구글이 오래 쓰는 로그인을 주지 않았습니다. 다시 연결해 주세요.", "denied");
     return { refreshToken: json.refresh_token, accessToken: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
   } finally {

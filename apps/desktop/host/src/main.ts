@@ -1069,7 +1069,7 @@ app.whenReady().then(async () => {
       }
       // Originals stay in Drive after the app tidies them from this Mac, or after uploading them is turned off.
       const account = library.accountKey();
-      const summary = await briefing().then((b) => summaryFiles(b, courses)).catch(() => undefined);
+      const summary = await briefing().then((b) => summaryFiles(b, courses, driveSync?.status().access)).catch(() => undefined);
       return { courses, certain, ...(summary ? { summary } : {}), keepRemote: new Set<Category>(["media"]), terms: next, ...(account ? { lost: (key: string, courseId: string) => lostRecord(dataRoot, account, key, courseId) } : {}) };
     },
   });

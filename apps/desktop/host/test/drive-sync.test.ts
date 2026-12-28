@@ -657,3 +657,41 @@ test("a transcript deleted in Drive stays deleted there, though the app has no w
   drive.userTrash(drive.byName("[녹음 전사] 1강.md")[0]!.id);
   for (let i = 0; i < 3; i++) { await engine.run(state, local, save); assert.equal(drive.byName("[녹음 전사] 1강.md").length, 0); }
 });
+
+test("with access only to the app's own files: edits, deletions and a reinstall still work; a file put in by hand stays in Drive, unseen", async () => {
+  const { drive, inbound, state, run } = setup();
+  drive.access = "file";
+  const local = () => [entry("memo:w1", "01 1주차", "내 메모.md", inbound.memos.get(W1) ?? "처음", { type: "memo", weekId: W1 }), entry("asset:1", "01 1주차", "OT.pdf", "ot")];
+  await run(local());
+  const week = drive.byName("01 1주차")[0]!.id;
+  const put = drive.userCreate("요약.pdf", week, "ai summary");
+  drive.userEdit(drive.byName("내 메모.md")[0]!.id, "드라이브에서 고침");
+  await run(local());
+  assert.equal(inbound.memos.get(W1), "드라이브에서 고침");
+  assert.ok(!inbound.calls.some((c) => c.startsWith("import")));
+  assert.deepEqual([drive.files.get(put)!.trashed, drive.files.get(put)!.parents], [false, [week]]);
+
+  // A new install (no state) finds the folder and its files again instead of making a second set.
+  const again = emptyState("student@example.com", "tag1");
+  const engine = new SyncEngine({ drive, inbound, tmpDir: mkdtempSync(join(tmpdir(), "drive-")), now: () => new Date(drive.clock), notice: () => undefined });
+  await engine.run(again, view(local()), async () => undefined);
+  assert.equal(again.rootId, state.rootId);
+  assert.deepEqual([drive.byName("YOLO UNIV").length, drive.byName("OT.pdf").length, drive.byName("내 메모.md").length], [1, 1, 1]);
+
+  drive.userTrash(drive.byName("OT.pdf")[0]!.id);
+  await run(local());
+  assert.ok(state.tombstones.includes("asset:1"));
+});
+
+test("with access only to the app's own files: one moved into a folder the student made is left there and uploaded again in place", async () => {
+  const { drive, inbound, run } = setup();
+  drive.access = "file";
+  const local = [entry("asset:1", "01 1주차", "OT.pdf", "ot")];
+  await run(local);
+  const first = drive.byName("OT.pdf")[0]!.id, mine = drive.userCreate("내 폴더", drive.byName("01 1주차")[0]!.id, "", "application/vnd.google-apps.folder");
+  drive.userMove(first, { parent: mine });
+  await run(local);
+  assert.deepEqual(inbound.calls, []);
+  assert.deepEqual(drive.files.get(first)!.parents, [mine]);
+  assert.equal(drive.byName("OT.pdf").filter((f) => !f.trashed).length, 2);
+});

@@ -3,6 +3,7 @@ import type { Briefing, BriefingItem } from "../briefing.ts";
 import { NOTICE_DAYS } from "../briefing.ts";
 import { seoul, table } from "./course-docs.ts";
 import { DriveError, type DriveClient } from "./drive-api.ts";
+import type { DriveAccess } from "./google-auth.ts";
 
 /**
  * 안내.md, 할 일.md and 새 공지.md at the top of `YOLO UNIV`: for an assistant
@@ -19,7 +20,7 @@ const items = (list: readonly BriefingItem[]) => table(["마감", "과목", "할
 /** Text from the LMS, quoted so it cannot be taken for this file's own headings or directions. */
 const quote = (text: string) => text.split("\n").map((l) => `> ${l}`.trimEnd());
 
-export function summaryFiles(b: Briefing, courses: readonly { courseId: string; folder: readonly string[] }[]): SummaryFile[] {
+export function summaryFiles(b: Briefing, courses: readonly { courseId: string; folder: readonly string[] }[], access: DriveAccess = "full"): SummaryFile[] {
   const read = b.courses.map((c) => c.readAt).filter((t): t is string => t !== null).sort();
   const oldest = read[0], unread = b.courses.filter((c) => !c.readAt).map((c) => c.course), problems = b.courses.filter((c) => c.problems.length);
   const stamp = [
@@ -64,7 +65,9 @@ export function summaryFiles(b: Briefing, courses: readonly { courseId: string; 
     "## 지켜 주세요", "",
     "- 시각은 한국 시간입니다. 괄호 안은 같은 시각의 UTC입니다.",
     "- 마감과 제출 상태는 파일에 적힌 '앱이 LMS를 읽은 시각' 기준입니다. 오래됐으면 학생에게 그 시각을 함께 알려 주세요.",
-    "- 과목 폴더의 주차 폴더에 새 파일을 넣으면 앱이 그 주차의 자료로 가져옵니다. 과제 파일은 `과제/<과제명>/참고·자료`에 넣습니다.",
+    access === "file"
+      ? "- 이 폴더에 새로 넣은 파일은 앱이 보지 못합니다. 앱에 자료를 더하는 일은 학생이 앱에서 합니다."
+      : "- 과목 폴더의 주차 폴더에 새 파일을 넣으면 앱이 그 주차의 자료로 가져옵니다. 과제 파일은 `과제/<과제명>/참고·자료`에 넣습니다.",
     "- `앱 데이터` 폴더는 앱이 복구에 쓰는 기록입니다. 열거나 고치지 마세요.",
     "- 과제 제출, 출석, 수강은 이 폴더에서 할 수 없습니다. 학생이 앱이나 LMS에서 직접 합니다.",
   ];

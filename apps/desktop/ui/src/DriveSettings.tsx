@@ -70,7 +70,7 @@ export function DriveSettings() {
         <button className="primary-action" disabled={!status.configured || !status.available || connecting} onClick={connect}>{connecting ? '브라우저에서 로그인 중…' : status.needsReconnect ? '구글 계정 다시 연결' : '구글 계정으로 연결'}</button>
         {connecting ? <button onClick={() => void act(() => invoke('drive.cancelConnect', {}))}>취소</button> : null}
       </div>
-      {connecting ? <p className="meta" role="status">브라우저에 열린 구글 화면에서 계정을 고르고 'Google Drive 파일 보기·수정'을 허용하세요.</p> : null}
+      {connecting ? <p className="meta" role="status">브라우저에 열린 구글 화면에서 계정을 고르고 드라이브 권한을 허용하세요.</p> : null}
     </> : <div className="drive-actions">
       <button className="primary-action" disabled={busy || syncing || status.paused} onClick={() => void act(() => invoke('drive.syncNow', {}))}>지금 동기화</button>
       <button disabled={busy || !status.lastSyncAt} onClick={() => { void invoke('drive.openFolder', {}).then(r => { if (!r.ok) setMessage(r.error.message); }); }}>드라이브에서 열기</button>
@@ -95,7 +95,9 @@ export function DriveSettings() {
         <li>앱에서 바뀐 파일은 드라이브의 같은 파일을 고칩니다. 주차를 옮기거나 이름이 바뀌면 드라이브에서도 옮깁니다.</li>
         <li>드라이브에서 고친 <b>메모</b>와 <b>직접 추가한 자료</b>는 앱에 그대로 반영됩니다.</li>
         <li>드라이브에서 고친 LMS 자료·전사·정리본은 '(Drive에서 고침)' 사본으로 같은 주차의 직접 추가한 자료에 들어옵니다. 앱의 원래 자료는 남습니다.</li>
-        <li>드라이브의 과목·주차 폴더에 새로 넣은 파일(PDF·문서·표·한글·이미지·텍스트, 구글 문서는 Markdown으로)은 그 주차의 직접 추가한 자료가 됩니다.</li>
+        {status.access === 'file'
+          ? <li>이 앱은 드라이브에서 앱이 만든 파일만 볼 수 있습니다. 드라이브 폴더에 직접 넣은 파일은 앱에 들어오지 않으니, 자료는 앱에서 추가하세요.</li>
+          : <li>드라이브의 과목·주차 폴더에 새로 넣은 파일(PDF·문서·표·한글·이미지·텍스트, 구글 문서는 Markdown으로)은 그 주차의 직접 추가한 자료가 됩니다.</li>}
         <li>양쪽에서 같은 파일을 고치면 나중에 고친 쪽을 남깁니다. 이전 판은 드라이브의 판 기록에서 찾을 수 있습니다.</li>
         <li>드라이브에서 지운 메모·직접 추가한 자료는 앱에서도 빠지고, 지운 LMS 자료 등은 다시 올리지 않습니다. 아래 목록에서 되살릴 수 있습니다. 앱에서 지운 것은 드라이브 휴지통으로 갑니다.</li>
         <li>드라이브에서 폴더를 옮기거나 이름을 바꾸면 다음 동기화 때 앱의 정리 방식으로 돌아갑니다. 앱이 켜져 있는 동안 5분마다, 자료를 새로 가져온 뒤에 동기화합니다.</li>

@@ -123,6 +123,8 @@ export function installFakeHost(courseTitle: string): void {
       sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
   };
   // Google Drive sync: synthetic account and history only; nothing leaves the page.
+  let mcpEnabled = false;
+  const mcpStatus = () => ({ enabled: mcpEnabled, listening: mcpEnabled, sessions: 0, command: "claude mcp add --scope user yolo-univ --env ELECTRON_RUN_AS_NODE=1 -- '/Applications/YOLO UNIV.app/Contents/MacOS/YOLO UNIV' '/Applications/YOLO UNIV.app/Contents/Resources/app/apps/desktop/host/dist/mcp-relay.cjs'" });
   const driveStart = new URLSearchParams(window.location.search).get('drive');
   let fakeDrive: DriveSyncStatus = {
     configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', access: new URLSearchParams(window.location.search).get('driveAccess') === 'file' ? 'file' as const : 'full' as const, needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
@@ -304,6 +306,8 @@ export function installFakeHost(courseTitle: string): void {
     'tasks.remove': (p) => { fixtureTasks = fixtureTasks.filter(t => t.id !== p.id); return ok({ tasks: fixtureTasks }); },
     'tasks.import': () => ok({ tasks: fixtureTasks }),
     'tasks.setHidden': () => ok({}),
+    'mcp.status': () => ok(mcpStatus()),
+    'mcp.setEnabled': (p) => { mcpEnabled = p.enabled === true; return ok(mcpStatus()); },
     'timetable.get': () => ok({ courses: fixtureTimes() }),
     'timetable.set': (p) => { if (p.meetings === null) fixtureOwnTimes = undefined; else fixtureOwnTimes = p.meetings as typeof fixtureOwnTimes; return ok({ courses: fixtureTimes() }); },
     // The fixture's save dialog: as if the student chose the default file.

@@ -39,7 +39,7 @@
 .resource-row {display:flex;flex-wrap:wrap;gap:6px;align-items:center;border:1px solid transparent;border-radius:7px;background:transparent;min-height:36px;padding:7px}
 .resource-row[aria-pressed="true"] {background:var(--surface);border-color:var(--focus)}
 .week-list-toggle {display:none}
-.settings-categories {margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.settings-categories {flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:8px}
 .semester-app .recordings .recording-modes {grid-column:1/-1}
 .semester-app .recordings:has(.recording-modes) {display:flex;flex-direction:column;align-items:stretch}
 .semester-app .recordings [hidden],.semester-app .signin [hidden] {display:none!important}

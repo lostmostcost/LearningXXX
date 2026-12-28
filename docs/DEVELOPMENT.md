@@ -96,6 +96,7 @@ macOS의 프로젝트 Node에서 실제 앱을 로컬 합성 LMS에 연결한다
 node apps/desktop/host/scripts/app-control.mjs --mode local \
   --lms-date 2026-09-09T12:00:00+09:00 --profile /private/tmp/yolo-lms-lab-profile
 node apps/desktop/host/scripts/lms-lab-smoke.mjs
+node apps/desktop/host/scripts/mcp-smoke.mjs   # 로컬 MCP. --claude "질문"을 더하면 이 Mac의 Claude Code에도 묻는다
 ```
 
 | 기준 시각 (한국) | 확인할 상태 |

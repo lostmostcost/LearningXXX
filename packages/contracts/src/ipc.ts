@@ -130,6 +130,20 @@ export const DriveSyncStatus = z.object({
 });
 export type DriveSyncStatus = z.infer<typeof DriveSyncStatus>;
 
+/** The local MCP connection (host/src/mcp): the student's own Claude Code reading this app. */
+export const McpStatus = z.object({
+  enabled: z.boolean(),
+  /** The app is ready to answer. */
+  listening: z.boolean(),
+  /** Claude Code sessions using the app now. */
+  sessions: z.number().int().nonnegative(),
+  lastUsedAt: z.string().optional(),
+  problem: z.string().optional(),
+  /** What to paste into Terminal to add the app to Claude Code. */
+  command: z.string(),
+});
+export type McpStatus = z.infer<typeof McpStatus>;
+
 export const IpcChannels = {
   'artifacts.inputs': { request: ArtifactScope.superRefine(checkArtifactScope), response: ArtifactInput },
   'artifacts.prepare': { request: ArtifactScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }).superRefine(checkArtifactScope), response: ArtifactJob },
@@ -380,6 +394,8 @@ export const IpcChannels = {
   /** The list the window kept before it was the app's record. */
   "tasks.import": { request: z.object({ tasks: z.array(OwnTask.pick({ id: true, text: true, done: true })).max(500) }), response: z.object({ tasks: z.array(OwnTask) }) },
   "tasks.setHidden": { request: z.object({ accountKey: AccountKey, keys: z.array(z.string().max(600)).max(2000) }), response: z.object({}) },
+  "mcp.status": { request: z.object({}), response: McpStatus },
+  "mcp.setEnabled": { request: z.object({ enabled: z.boolean() }), response: McpStatus },
   "timetable.get": { request: z.object({}), response: TimetableCourses },
   /**
    * The semester as a calendar file: deadlines still to do (minus the dashboard's

@@ -1,7 +1,7 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type MediaAsset } from "@learningxxx/contracts";
-import type { CollectionManifest } from '@learningxxx/contracts';
+import type { CollectionManifest, IpcResult } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
@@ -64,6 +64,9 @@ import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
+import { LocalMcp } from "./mcp/local-server.ts";
+import { createToolRunner } from "./mcp/run-tools.ts";
+import { BACKGROUND_ARG } from "./mcp/wire.ts";
 import { summaryFiles } from "./drive/summary-files.ts";
 import { OwnTasks } from "./own-tasks.ts";
 import { Timetable } from "./timetable.ts";
@@ -161,8 +164,8 @@ if (!diagnostic && !app.requestSingleInstanceLock()) {
   app.exit(agent ? 1 : 0);
 } else if (!diagnostic) {
   // Launching again brings the open window forward instead of starting a second copy.
-  app.on("second-instance", () => {
-    if (closing) return;
+  app.on("second-instance", (_event, argv) => {
+    if (closing || argv.includes(BACKGROUND_ARG)) return;
     const window = BrowserWindow.getAllWindows()[0];
     if (!window) { if (!agent) reopenUi?.(); return; }
     if (window.isMinimized()) window.restore();
@@ -630,6 +633,12 @@ app.whenReady().then(async () => {
     })));
     return buildBriefing({ sources, own: own.tasks, hidden: new Set(own.hidden ?? []), now: new Date(), ...(noticeDays ? { noticeDays } : {}) });
   };
+  let runTool: ReturnType<typeof createToolRunner> | undefined;
+  const localMcp = new LocalMcp({ userData: app.getPath("userData"), run: (tool, args) => runTool!(tool, args) });
+  const mcpStatus = () => {
+    const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+    return { ...localMcp.status(), command: ["claude mcp add --scope user yolo-univ --env ELECTRON_RUN_AS_NODE=1 --", quote(process.execPath), quote(join(__dirname, "mcp-relay.cjs")), ...(agent ? [quote(`--profile=${app.getPath("userData")}`)] : [])].join(" ") };
+  };
   const timetable = new Timetable({ root: join(dataRoot, 'timetable'), accountKey: () => library.accountKey(), courses: () => library.courses(), found: async (courseId) => {
     // WBS-107: the syllabus's stated times first (read from the school the first time), else course.md's.
     const stated = await syllabus.meetings(courseId, true);
@@ -836,7 +845,7 @@ app.whenReady().then(async () => {
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
-    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); assignments.stopAll();
+    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop(); assignments.stopAll();
     const artifactStop = artifacts.stopAll(), runtimeStop = artifactRuntime.stop();
     void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
       await Promise.allSettled([artifactStop, runtimeStop]);
@@ -1131,6 +1140,8 @@ app.whenReady().then(async () => {
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
+    "mcp.status": async () => mcpStatus(),
+    "mcp.setEnabled": async ({ enabled }) => { await localMcp.setEnabled(enabled); return mcpStatus(); },
     "tasks.list": () => ownTasks.list(),
     "tasks.save": (request) => ownTasks.save(request),
     "tasks.remove": ({ id }) => ownTasks.remove(id),
@@ -1237,10 +1248,8 @@ app.whenReady().then(async () => {
       app.setLoginItemSettings({ openAtLogin: enabled });
       return loginItem();
     } });
-  ipcMain.handle(INVOKE_CHANNEL, (event, envelope: unknown) => {
-    if (event.senderFrame?.url !== uiUrl.href) {
-      return { ok: false, error: { code: "SCOPE_VIOLATION", message: "허용되지 않은 요청입니다.", retryable: false } };
-    }
+  /** Every request, from the window or from the student's Claude Code. */
+  const dispatch = async (envelope: unknown): Promise<IpcResult<unknown>> => {
     // A native boundary remains a boundary. Never inject chosen file paths or silently open OS UI.
     const channel = (envelope as { channel?: unknown } | null)?.channel;
     const manualLabAction = labVisible && typeof channel === 'string' && ['submit.choose', 'learning.watch', 'learning.openQuiz'].includes(channel);
@@ -1249,7 +1258,15 @@ app.whenReady().then(async () => {
       return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'LMS 테스트에서는 이 외부 서비스나 시스템 동작을 실행하지 않습니다.', retryable: false } };
     }
     return router(envelope);
+  };
+  ipcMain.handle(INVOKE_CHANNEL, (event, envelope: unknown) => {
+    if (event.senderFrame?.url !== uiUrl.href) {
+      return { ok: false, error: { code: "SCOPE_VIOLATION", message: "허용되지 않은 요청입니다.", retryable: false } };
+    }
+    return dispatch(envelope);
   });
+  runTool = createToolRunner({ handle: dispatch, briefing });
+  if (!diagnostic) await localMcp.resume();
   const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
   if (filesSmokeDir !== undefined) {
     await runFilesSmoke(uiEntry, filesSmokeDir);
@@ -1268,8 +1285,8 @@ app.whenReady().then(async () => {
       { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));
   }
-  // Opened at Mac login with the menu bar on: no window until the student asks for it.
-  const startHidden = !agent && !process.argv.some((arg) => arg.startsWith("--ui-smoke=")) && !!menuBar?.shown && loginItem().available && app.getLoginItemSettings().wasOpenedAtLogin;
+  // Opened at Mac login, or by the student's Claude Code, with the menu bar on: no window until the student asks for it.
+  const startHidden = !agent && !process.argv.some((arg) => arg.startsWith("--ui-smoke=")) && !!menuBar?.shown && (process.argv.includes(BACKGROUND_ARG) || (loginItem().available && app.getLoginItemSettings().wasOpenedAtLogin));
   if (startHidden) app.dock?.hide();
   const window = startHidden ? undefined : createWindow();
   if (!window) {

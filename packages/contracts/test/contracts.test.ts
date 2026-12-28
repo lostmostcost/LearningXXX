@@ -147,6 +147,7 @@ describe("producer → consumer round trip", () => {
       "submit.choose": { courseId: sid, resourceId: sid }, "submit.prepareVaultFile": { courseId: sid, resourceId: sid, fileId: sid }, "submit.confirm": { planId: sid }, "submit.schedule": { planId: sid, minutesBefore: 60 }, "submit.rules": {}, "submit.cancelRule": { ruleId: sid },
       "credentials.saveHeygenKey": { key: "synthetic-key-123" }, "credentials.heygenVoices": {}, "credentials.setHeygenVoice": { voiceId: "v_1" }, "credentials.heygenPreview": { voiceId: "v_1" },
       "tasks.list": {}, "tasks.save": { text: "교재 사기", dueAt: "2026-12-31T14:59:00Z" }, "tasks.remove": { id: sid }, "tasks.import": { tasks: [{ id: sid, text: "교재 사기", done: false }] },
+      "mcp.status": {}, "mcp.setEnabled": { enabled: true },
       "tasks.setHidden": { accountKey: "acct_abcdefgh", keys: ["c:1"] },
       "timetable.get": {}, "timetable.set": { courseId: sid, meetings: [{ day: "월", start: "09:00", end: "10:15" }] },
       "media.storage": {}, "media.removeOriginals": { courseId: sid, assetIds: [sid] },

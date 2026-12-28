@@ -56,6 +56,7 @@ const vite = join(host, '../ui/node_modules/vite/bin/vite.js');
 const build = spawnSync(process.execPath, [vite, 'build'], { cwd: join(host, '../ui'), env, stdio: ['ignore', 'ignore', 'inherit'] });
 if (build.status !== 0) process.exit(build.status ?? 1);
 await esbuild.build({ entryPoints: [join(host, 'src/main.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['@anthropic-ai/claude-agent-sdk', 'electron', 'pdfjs-dist'], outfile: join(host, 'dist/main.cjs') });
+await esbuild.build({ entryPoints: [join(host, 'src/mcp/relay-main.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: join(host, 'dist/mcp-relay.cjs') });
 const child = spawn(require('electron'), [host, `--agent-stdio=${mode}`, `--agent-flow=${flow}`, `--agent-fixture=${fixture}`, `--agent-profile=${realpathSync(profile)}`, `--agent-output=${realpathSync(out)}`,
   ...(labDate === undefined ? [] : [`--agent-lms-date=${labDate}`]), ...(labAuth === 'signed-out' ? ['--agent-lms-signed-out'] : []), ...(labUi === 'visible' ? ['--agent-lms-visible'] : [])], { env, stdio: ['pipe', 'pipe', 'inherit'] });
 const startup = setTimeout(() => { console.error('Agent startup timed out; no commands will be replayed'); child.kill('SIGTERM'); }, 20_000);

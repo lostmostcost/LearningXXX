@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test --experimental-strip-types \"test/**/*.test.ts\"",
-    "build": "esbuild src/main.ts --bundle --platform=node --format=cjs --external:@anthropic-ai/claude-agent-sdk --external:electron --external:pdfjs-dist --outfile=dist/main.cjs",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=cjs --external:@anthropic-ai/claude-agent-sdk --external:electron --external:pdfjs-dist --outfile=dist/main.cjs && esbuild src/mcp/relay-main.ts --bundle --platform=node --format=cjs --outfile=dist/mcp-relay.cjs",
     "check": "pnpm run typecheck && pnpm run test && pnpm run build",
     "start": "pnpm run build && electron ."
   },

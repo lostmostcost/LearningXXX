@@ -4,6 +4,8 @@ import { basename, extname } from "node:path";
 import type { Briefing, BriefingItem } from "../briefing.ts";
 import { seoul } from "../drive/course-docs.ts";
 import { htmlToText } from "../week-notes.ts";
+import type { LocalEntry } from "../drive/projection.ts";
+import type { SaveRequest, Saved } from "../student-files.ts";
 import type { RecordingCommand } from "../recording-remote.ts";
 import { TOOLS, type ToolName } from "./tool-list.ts";
 
@@ -27,10 +29,13 @@ export interface ToolDeps {
     active: () => { recording: Recording; savedMs: number; transcribedMs: number } | undefined;
     run: (command: RecordingCommand) => Promise<{ error?: string | undefined } | "waiting">;
   };
+  files: { save: (request: SaveRequest) => Promise<Saved>; find: (path: string) => Promise<LocalEntry | undefined>; changed: (courseId: string) => void };
+  /** Brings the app forward with this file on the assignment's submit screen; the student decides there. */
+  openSubmission: (target: { courseId: string; resourceId: string; fileId: string }) => void;
   now?: () => Date;
 }
 
-export interface FolderFile { path: string; folder: string; name: string; category: string; week?: string | undefined }
+export interface FolderFile { path: string; folder: string; name: string; category: string; week?: string | undefined; /** The student's own file: its record in the app. */ id?: string | undefined }
 
 export const toolError = (message: string, code: AppError["code"] = "INVALID_REQUEST") => Object.assign(new Error(message), { appError: { code, message, retryable: false } satisfies AppError });
 
@@ -76,6 +81,17 @@ export function createToolRunner(deps: ToolDeps) {
     const found = exact.length ? exact : courses.filter((c) => plain(asked) !== "" && (plain(c.course).includes(words[0]!) || words.slice(1).every((w) => plain(c.course).includes(w))));
     if (found.length === 1) return found[0]!;
     throw toolError(found.length ? `'${asked}'에 맞는 과목이 여럿입니다: ${found.map((c) => c.course).join(", ")}. 하나를 골라 주세요.` : `'${asked}' 과목이 없습니다. 수강 과목: ${courses.map((c) => c.course).join(", ") || "없음"}`, "NOT_FOUND");
+  };
+  const weekOf = async (c: { courseId: string; course: string }, week: string) => {
+    const weeks = (await invoke("library.manifest", { courseId: c.courseId })).manifest?.weeks ?? [];
+    return weeks.find((w) => sameWeek(week, w.label)) ?? (() => { throw toolError(`${c.course}에 '${week}'가 없습니다. 주차: ${weeks.map((w) => w.label).join(", ") || "없음"}`, "NOT_FOUND"); })();
+  };
+  /** The assignment meant by a part of its name. */
+  const assignmentOf = async (c: { courseId: string; course: string }, title: string) => {
+    const { folders, files } = await invoke("assignment.files", { courseId: c.courseId });
+    const exact = folders.filter((f) => plain(f.title) === plain(title)), found = exact.length ? exact : folders.filter((f) => plain(title) !== "" && plain(f.title).includes(plain(title)));
+    if (found.length === 1) return { folder: found[0]!, files };
+    throw toolError(found.length ? `'${title}'에 맞는 과제가 여럿입니다: ${found.map((f) => f.title).join(", ")}` : `${c.course}에 '${title}' 과제가 없습니다. 과제: ${folders.map((f) => f.title).join(", ") || "없음"}`, "NOT_FOUND");
   };
   /** Recordings and lecture videos of a course with how their transcription stands, newest first. */
   const mediaOf = async (courseId: string) => {
@@ -175,8 +191,7 @@ export function createToolRunner(deps: ToolDeps) {
       const busy = deps.recorder.active();
       if (busy) throw toolError(`이미 녹음 중입니다(${await titleOf(busy.recording.courseId)}, 저장된 길이 ${length(busy.savedMs)}). 먼저 recording_stop으로 끝내야 합니다.`, "RUN_ALREADY_ACTIVE");
       const c = await courseOf(course), weeks = (await invoke("library.manifest", { courseId: c.courseId })).manifest?.weeks ?? [];
-      const chosen = week === undefined ? undefined : weeks.find((w) => sameWeek(week, w.label));
-      if (week !== undefined && !chosen) throw toolError(`${c.course}에 '${week}'가 없습니다. 주차: ${weeks.map((w) => w.label).join(", ") || "없음"}`, "NOT_FOUND");
+      const chosen = week === undefined ? undefined : await weekOf(c, week);
       const answer = await deps.recorder.run({ action: "start", courseId: c.courseId, ...(chosen ? { weekId: chosen.id } : {}) }), active = deps.recorder.active();
       if (answer === "waiting" && !active) return "아직 녹음이 시작되지 않았습니다. Mac 화면에 마이크 사용을 묻는 창이 떠 있으면 학생이 허용을 눌러야 합니다. 허용하면 녹음이 시작되니 recording_status로 확인하세요.";
       if (!active) throw toolError(answer !== "waiting" && answer.error || "녹음을 시작하지 못했습니다. 앱 창에서 확인해 주세요.");
@@ -222,6 +237,72 @@ export function createToolRunner(deps: ToolDeps) {
       if (video) await invoke("media.download", { courseId: c.courseId, sourceId: video.sourceId });
       else if (media?.job && ["failed", "cancelled"].includes(media.job.status)) await invoke("media.retry", { courseId: c.courseId, jobId: media.job.id });
       return { 요청: names[0], 상태: video ? "강의 영상을 받고 있다. 받으면 저절로 전사한다." : "전사 차례를 기다리거나 전사하고 있다.", ...(note ? { 전사_안내: note } : {}) };
+    },
+    assignments: async ({ course, title }: { course: string; title?: string }) => {
+      const c = await courseOf(course), { folders } = title === undefined ? await invoke("assignment.files", { courseId: c.courseId }) : { folders: [(await assignmentOf(c, title)).folder] };
+      const [{ files }, vault] = [await deps.folder(c.courseId), (await invoke("assignment.files", { courseId: c.courseId })).files];
+      const ROLE = { reference: "참고 자료", draft: "초안", submission: "제출물" } as const;
+      return { 과목: c.course, 과제: folders.map((f) => ({
+        이름: f.title, 마감: when(f.dueAt) ?? "기한 없음", ...(f.kind === "custom" ? { 참고: "학생이 만든 과제 폴더. LMS 제출은 없음" } : {}),
+        ...(() => { const guide = files.find((x) => x.category === "note" && plain(x.name) === plain(`[과제] ${f.title}.md`)); return guide ? { 안내: guide.path } : {}; })(),
+        파일: vault.filter((v) => v.folderId === f.id).map((v) => ({ 이름: v.title, 종류: ROLE[v.role], 저장: when(v.updatedAt), path: files.find((x) => x.id === v.id)?.path ?? null })),
+      })) };
+    },
+    save_file: async ({ course, week, assignment, kind, ...rest }: { course: string; week?: string; assignment?: string; kind?: "draft" | "reference"; name?: string; text?: string; path?: string; replace?: boolean }) => {
+      const c = await courseOf(course), place = week === undefined ? undefined : await weekOf(c, week), folder = assignment === undefined ? undefined : (await assignmentOf(c, assignment)).folder;
+      const saved = await deps.files.save({ courseId: c.courseId, weekId: place?.id, assignment: folder?.title, role: kind, ...rest });
+      if (saved.how === "unchanged") return "이미 앱에 있는 파일이고 바뀐 내용이 없어 저장하지 않았습니다.";
+      deps.files.changed(c.courseId);
+      if (saved.how === "memo") return `${c.course}의 내 메모에 반영했습니다.`;
+      const at = (await deps.folder(c.courseId)).files.find((f) => f.id !== undefined && f.id === saved.id);
+      return { 결과: { added: "새로 저장함", replaced: "같은 이름의 파일을 바꿈", edited: "고친 내용을 앱에 반영함", copied: "원본은 그대로 두고 학생의 파일로 따로 저장함" }[saved.how], 과목: c.course, ...(at?.week ? { 주차: at.week } : {}), ...(folder ? { 과제: folder.title } : {}), path: at?.path ?? null };
+    },
+    move_file: async ({ path, week, assignment, kind, name }: { path: string; week?: string; assignment?: string; kind?: "draft" | "reference"; name?: string }) => {
+      const entry = await deps.files.find(path);
+      if (!entry) throw toolError("앱에 있는 파일이 아닙니다. materials나 assignments로 path를 다시 확인하거나, 새 파일이면 save_file로 저장하세요.", "NOT_FOUND");
+      const { edit, courseId } = entry, c = { courseId, course: await titleOf(courseId) };
+      if (week === undefined && assignment === undefined && kind === undefined && name === undefined) throw toolError("바꿀 주차, 과제, 이름 가운데 하나를 주세요.");
+      if (edit.type === "external") {
+        if (assignment !== undefined || kind !== undefined) throw toolError("과목 자료를 과제 폴더에 넣으려면 save_file에 이 path와 assignment를 주세요.");
+        await invoke("materials.change", { courseId, resourceId: edit.resourceId, ...(week === undefined ? {} : { weekId: (await weekOf(c, week)).id }), ...(name === undefined ? {} : { title: name }) });
+      } else if ((edit.type === "assignment_ref" || edit.type === "assignment_draft") && edit.fileId) {
+        if (week !== undefined) throw toolError("과제 파일은 주차가 아니라 과제 폴더에 있습니다. assignment를 주세요.");
+        await invoke("assignment.changeFile", { courseId, fileId: edit.fileId, ...(assignment === undefined ? {} : { folderId: (await assignmentOf(c, assignment)).folder.id }), ...(kind === undefined ? {} : { role: kind }), ...(name === undefined ? {} : { name }) });
+      } else throw toolError("LMS에서 온 자료, 전사문, 제출물, 앱이 만든 글은 옮기거나 이름을 바꿀 수 없습니다.");
+      deps.files.changed(courseId);
+      const id = edit.type === "external" ? edit.resourceId : edit.fileId, at = (await deps.folder(courseId)).files.find((f) => f.id === id);
+      return { 결과: "옮김", 과목: c.course, path: at?.path ?? null };
+    },
+    add_to_memo: async ({ course, week, text }: { course: string; week?: string; text: string }) => {
+      const c = await courseOf(course), place = { courseId: c.courseId, ...(week === undefined ? {} : { weekId: (await weekOf(c, week)).id }) };
+      const memo = await invoke("memo.get", place);
+      await invoke("memo.save", { ...place, text: memo.text.trim() ? `${memo.text.trimEnd()}\n\n${text.trim()}\n` : `${text.trim()}\n`, base: memo.updatedAt });
+      deps.files.changed(c.courseId);
+      return `${c.course}${week === undefined ? "" : ` ${week}`} 메모 끝에 덧붙였습니다.`;
+    },
+    my_todo: async ({ action, text, due }: { action: "add" | "done"; text: string; due?: string }) => {
+      if (action === "add") {
+        const at = due === undefined ? undefined : new Date(`${due.length === 10 ? `${due}T23:59` : due}:00+09:00`);
+        if (at && Number.isNaN(at.getTime())) throw toolError("마감 날짜를 확인해 주세요.");
+        const dueAt = at?.toISOString().replace(".000Z", "Z");
+        await invoke("tasks.save", { text, ...(dueAt ? { dueAt } : {}) });
+        return `나의 할 일에 적었습니다: ${text}${dueAt ? ` (마감 ${when(dueAt)})` : ""}`;
+      }
+      const open = (await invoke("tasks.list", {})).tasks.filter((t) => !t.done), exact = open.filter((t) => t.text === text), found = exact.length ? exact : open.filter((t) => plain(text) !== "" && plain(t.text).includes(plain(text)));
+      if (found.length !== 1) throw toolError(found.length ? `맞는 할 일이 여럿입니다: ${found.map((t) => t.text).join(", ")}` : `그런 할 일이 없습니다. 남은 할 일: ${open.map((t) => t.text).join(", ") || "없음"}`, "NOT_FOUND");
+      await invoke("tasks.save", { id: found[0]!.id, done: true });
+      return `끝냈다고 표시했습니다: ${found[0]!.text}`;
+    },
+    prepare_submission: async ({ path }: { path: string }) => {
+      const entry = await deps.files.find(path), edit = entry?.edit;
+      if (!entry || !edit || !(edit.type === "assignment_ref" || edit.type === "assignment_draft") || !edit.fileId) throw toolError("과제 폴더에 저장한 파일만 제출할 수 있습니다. save_file에 assignment를 주어 먼저 저장하세요.", "NOT_FOUND");
+      const fileId = edit.fileId, { folders, files } = await invoke("assignment.files", { courseId: entry.courseId }), folder = folders.find((f) => f.id === files.find((x) => x.id === fileId)?.folderId);
+      if (!folder || folder.kind !== "lms") throw toolError("학생이 만든 과제 폴더라서 LMS에 낼 곳이 없습니다. LMS 과제 폴더로 옮겨 주세요.");
+      const plan = await invoke("submit.prepareVaultFile", { courseId: entry.courseId, resourceId: folder.id, fileId }), a = plan.assignment;
+      const facts = { 과제: folder.title, 파일: plan.fileName, 마감: when(a?.dueAt) ?? "기한 없음", 허용_형식: a?.extensions.length ? a.extensions.join(", ") : "제한 없음", 지금까지_제출: `${a?.attempt ?? 0}회${a?.allowedAttempts ? ` (최대 ${a.allowedAttempts}회)` : ""}`, ...(plan.warning ? { 주의: plan.warning } : {}) };
+      if (plan.problem || !plan.planId) return { 결과: "이대로는 제출할 수 없음", 이유: plan.problem ?? "제출 조건을 확인하지 못했습니다.", ...facts };
+      deps.openSubmission({ courseId: entry.courseId, resourceId: folder.id, fileId });
+      return { 결과: "아직 제출하지 않았음. 앱에 제출 화면을 띄웠으니 학생이 과제와 파일을 보고 '지금 제출'을 눌러야 한다.", ...facts };
     },
     collect_now: async () => await deps.collect() === "done"
       ? "LMS에서 모든 과목을 새로 읽었습니다. today나 materials를 다시 부르면 새 내용이 나옵니다."

@@ -83,6 +83,28 @@ export class WorkingCopy {
     } catch { return undefined; }
   }
 
+  /** Which of the app's files lies at this path, and whether it was changed here since the app wrote it. */
+  async owner(path: string): Promise<{ key: string; courseId: string; fingerprint: string; changed: boolean } | undefined> {
+    const found = await this.locate(path);
+    if (!found) return undefined;
+    await this.#work.catch(() => undefined);
+    const hit = Object.entries((await this.#load()).files).find(([, k]) => k.path.normalize("NFC") === found.relative.normalize("NFC"));
+    return hit && hit[1].courseId ? { key: hit[0], courseId: hit[1].courseId, fingerprint: hit[1].fingerprint, changed: !(await this.#untouched(hit[1])) } : undefined;
+  }
+
+  /** The student's change of this file is safe in the app: the file here goes, and the next sync writes the app's version. */
+  release(key: string): Promise<void> {
+    const work = this.#work.catch(() => undefined).then(async () => {
+      const state = await this.#load(), kept = state.files[key];
+      if (!kept) return;
+      await rm(join(this.root, kept.path), { force: true });
+      delete state.files[key];
+      await this.#save(state);
+    });
+    this.#work = work;
+    return work;
+  }
+
   async #load(): Promise<State> {
     try { const s = JSON.parse(await readFile(this.#stateFile, "utf8")) as State; if (s.version === 1 && s.files) return s; } catch { /* first time */ }
     return { version: 1, files: {} };

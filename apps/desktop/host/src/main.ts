@@ -1,6 +1,6 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
-import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type MediaAsset } from "@learningxxx/contracts";
+import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type HostPush, type MediaAsset } from "@learningxxx/contracts";
 import type { CollectionManifest, Course, IpcResult, Recording } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
@@ -65,6 +65,7 @@ import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
 import { LocalMcp } from "./mcp/local-server.ts";
+import { StudentFiles, type StudentFilesOptions } from "./student-files.ts";
 import { RecordingRemote } from "./recording-remote.ts";
 import { WorkingCopy } from "./working-copy.ts";
 import { createToolRunner, toolError } from "./mcp/run-tools.ts";
@@ -915,16 +916,19 @@ app.whenReady().then(async () => {
   });
   // Alerts: macOS notifications for work due soon and new LMS items; a click opens the course. Not in CLI test sessions.
   // The app window, opened again when only the menu bar was left; `target` opens a course in it.
-  const openUi = (target?: { courseId?: string | undefined; section?: Alert["section"] }) => {
+  const openUi = (target?: { courseId?: string | undefined; section?: Alert["section"] }, other?: HostPush) => {
     if (closing) return;
     let main = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith(uiUrl.href));
     const fresh = !main;
     if (!main) main = createWindow();
-    void app.dock?.show();
-    if (main.isMinimized()) main.restore();
-    main.show(); main.focus();
-    if (!target) return;
-    const push = { kind: "app.openCourse", ...(target.courseId ? { courseId: target.courseId } : {}), ...(target.section ? { section: target.section } : {}) };
+    // Test runs stay in the background.
+    if (!agent) {
+      void app.dock?.show();
+      if (main.isMinimized()) main.restore();
+      main.show(); main.focus();
+    }
+    if (!target && !other) return;
+    const push = other ?? { kind: "app.openCourse", ...(target?.courseId ? { courseId: target.courseId } : {}), ...(target?.section ? { section: target.section } : {}) };
     // A new window gets it once its page has loaded (and read its courses).
     if (fresh || main.webContents.isLoading()) main.webContents.once("did-finish-load", () => setTimeout(() => main.webContents.send(PUSH_CHANNEL, push), 800));
     else main.webContents.send(PUSH_CHANNEL, push);
@@ -1093,7 +1097,7 @@ app.whenReady().then(async () => {
     const weeks = new Map((await library.manifest(courseId))?.weeks.map((w) => [w.id, w.label]));
     return {
       learning: one.learning,
-      files: one.projection.entries.map((e) => ({ path: join(workingCopy.root, ...e.folder, e.name), folder: join(workingCopy.root, ...e.folder), name: e.name, category: e.category, week: e.weekId ? weeks.get(e.weekId) : undefined })).filter((f) => existsSync(f.path)),
+      files: one.projection.entries.map((e) => ({ path: join(workingCopy.root, ...e.folder, e.name), folder: join(workingCopy.root, ...e.folder), name: e.name, category: e.category, id: "resourceId" in e.edit ? e.edit.resourceId : "fileId" in e.edit ? e.edit.fileId : undefined, week: e.weekId ? weeks.get(e.weekId) : undefined })).filter((f) => existsSync(f.path)),
     };
   };
   refreshWorkingCopy = async () => {
@@ -1120,6 +1124,44 @@ app.whenReady().then(async () => {
     })().finally(() => { collecting = undefined; });
     return Promise.race([collecting.then(() => "done" as const), new Promise<"running">((r) => setTimeout(() => r("running"), 55_000))]);
   };
+  // What was edited or put in from outside the app: in Drive, or by the student's Claude Code.
+  const inbound: StudentFilesOptions["inbound"] = {
+    saveMemo: async (courseId, weekId, text) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, text, current.updatedAt); },
+    clearMemo: async (courseId, weekId) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, "", current.updatedAt); return current.text; },
+    replaceExternal: (courseId, resourceId, path) => externals!.replaceFile(courseId, resourceId, path),
+    importExternal: (input) => externals!.importFile(input),
+    removeExternal: async (courseId, resourceId) => {
+      const entry = (await externals!.entries(courseId)).find((e) => e.resourceId === resourceId);
+      if (entry) await externals!.change({ courseId, resourceId, remove: true });
+      return entry;
+    },
+    reinstateExternal: (courseId, entry) => externals!.reinstate(courseId, entry),
+    supported: (name) => (name.split(".").pop()?.toLowerCase() ?? "") in EXTERNAL_TYPES,
+    supportedAssignment: (name) => isSupportedAssignmentFile(name),
+    importAssignmentFile: (input) => assignmentDir!.importFromDrive(input),
+    replaceAssignmentFile: async (courseId, fileId, path, meta) => {
+      const updated = await assignmentDir!.replaceFromDrive(courseId, fileId, path);
+      if (meta?.htmlDraft && meta.assignmentId) {
+        const html = await readFile(path, "utf8").catch(() => "");
+        if (html) await assignments.importExternalDraft(courseId, meta.assignmentId, html).catch(() => undefined);
+      }
+      return updated;
+    },
+    copyProtectedAssignmentEdit: (courseId, fileId, path, title) => assignmentDir!.copyProtectedEditFromDrive(courseId, fileId, path, title),
+    removeAssignmentFile: (courseId, fileId) => assignmentDir!.removeFromDrive(courseId, fileId),
+    moveAssignmentFile: (courseId, fileId, folderTitle, role, toCourseId) => assignmentDir!.moveFromDrive(courseId, fileId, folderTitle, role, toCourseId),
+    reinstateAssignmentFile: (courseId, entry) => assignmentDir!.reinstateFromDrive(courseId, entry),
+  };
+  const studentFiles = new StudentFiles({
+    copy: workingCopy, temp: join(dataRoot, "mcp-incoming"), inbound,
+    project: async (courseId) => { const course = (await library.courses()).find((c) => c.id === courseId); return course && (await projectionOf(course, {}, { recordings: false, videos: false }))?.projection; },
+    externals: async (courseId) => await externals?.entries(courseId) ?? [], assignments: (courseId) => assignmentDir!.list(courseId),
+  });
+  /** Shown in the app at once, and on its way to the student's Drive. */
+  const courseChanged = (courseId: string) => {
+    uiWindow?.webContents.send(PUSH_CHANNEL, { kind: "course.changed", courseId });
+    void driveSync?.trigger().catch(() => undefined);
+  };
   // Google Drive sync: the student's own Google account, files in their own Drive (folders by term/course/week).
   driveSync = new DriveSync({
     root: join(dataRoot, "drive-sync"), dataRoot,
@@ -1132,33 +1174,7 @@ app.whenReady().then(async () => {
       courses: async () => (await timetable.get()).courses.map((c) => ({ courseId: c.courseId, title: c.title, meetings: c.meetings })),
       notify: (alert) => { if (!agent && preferences.get().automation.alerts) showAlert(alert); },
     },
-    inbound: {
-      saveMemo: async (courseId, weekId, text) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, text, current.updatedAt); },
-      clearMemo: async (courseId, weekId) => { const current = await memos.get(courseId, weekId); await memos.save(courseId, weekId, "", current.updatedAt); return current.text; },
-      replaceExternal: (courseId, resourceId, path) => externals!.replaceFile(courseId, resourceId, path),
-      importExternal: (input) => externals!.importFile(input),
-      removeExternal: async (courseId, resourceId) => {
-        const entry = (await externals!.entries(courseId)).find((e) => e.resourceId === resourceId);
-        if (entry) await externals!.change({ courseId, resourceId, remove: true });
-        return entry;
-      },
-      reinstateExternal: (courseId, entry) => externals!.reinstate(courseId, entry),
-      supported: (name) => (name.split(".").pop()?.toLowerCase() ?? "") in EXTERNAL_TYPES,
-      supportedAssignment: (name) => isSupportedAssignmentFile(name),
-      importAssignmentFile: (input) => assignmentDir!.importFromDrive(input),
-      replaceAssignmentFile: async (courseId, fileId, path, meta) => {
-        const updated = await assignmentDir!.replaceFromDrive(courseId, fileId, path);
-        if (meta?.htmlDraft && meta.assignmentId) {
-          const html = await readFile(path, "utf8").catch(() => "");
-          if (html) await assignments.importExternalDraft(courseId, meta.assignmentId, html).catch(() => undefined);
-        }
-        return updated;
-      },
-      copyProtectedAssignmentEdit: (courseId, fileId, path, title) => assignmentDir!.copyProtectedEditFromDrive(courseId, fileId, path, title),
-      removeAssignmentFile: (courseId, fileId) => assignmentDir!.removeFromDrive(courseId, fileId),
-      moveAssignmentFile: (courseId, fileId, folderTitle, role, toCourseId) => assignmentDir!.moveFromDrive(courseId, fileId, folderTitle, role, toCourseId),
-      reinstateAssignmentFile: (courseId, entry) => assignmentDir!.reinstateFromDrive(courseId, entry),
-    },
+    inbound,
     project: async ({ terms, recordings: withRecordings, videos }) => {
       const courses: CourseProjection[] = [], certain = new Set<string>(), next = { ...terms };
       for (const course of await library.courses()) {
@@ -1358,7 +1374,10 @@ app.whenReady().then(async () => {
     }
     return dispatch(envelope);
   });
-  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect, recorder: {
+  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect,
+    files: { save: (request) => studentFiles.save(request), find: (path) => studentFiles.find(path), changed: courseChanged },
+    openSubmission: (target) => openUi(undefined, { kind: "submit.open", ...target }),
+    recorder: {
     active: () => recordings.active,
     run: async (command) => {
       const answer = await recordingRemote.run(command);

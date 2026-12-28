@@ -1,3 +1,4 @@
+import { MarkdownAnswer } from "./MarkdownAnswer.tsx";
 import { useCallback, useEffect, useState } from "react";
 import type { AssignmentFileRole, AssignmentFileView, AssignmentFolderView, IpcResponse } from "@learningxxx/contracts";
 import { invoke } from "./host-api.ts";
@@ -578,7 +579,7 @@ export function AssignmentVaultPanel({
                           <strong>{preview.title}</strong>
                           <button type="button" onClick={() => setPreview(undefined)}>닫기</button>
                         </div>
-                        <pre>{preview.text}</pre>
+                        {/\.md$/i.test(file.name) ? <MarkdownAnswer text={preview.text} /> : <pre>{preview.text}</pre>}
                       </div>
                     ) : null}
                   </li>

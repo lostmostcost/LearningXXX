@@ -59,6 +59,8 @@ const CHANNELS = new Set([
   "tasks.remove",
   "tasks.import",
   "tasks.setHidden",
+  "mcp.status",
+  "mcp.setEnabled",
   "app.build",
   "learning.recordView",
   "learning.watch",

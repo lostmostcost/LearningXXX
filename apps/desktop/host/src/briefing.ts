@@ -81,8 +81,9 @@ export function buildBriefing(input: { sources: readonly BriefingSource[]; own: 
     }
   }
   const since = now.getTime() - (input.noticeDays ?? NOTICE_DAYS) * 86_400_000;
+  // The syllabus is kept as a notice: news only once it has changed, not when it is first collected.
   const notices = sources.flatMap((s) => (s.manifest?.items ?? [])
-    .filter(({ resource: r }) => r.kind === "notice" && r.source === "lms" && Date.parse(r.updatedAt) >= since)
+    .filter(({ resource: r }) => r.kind === "notice" && r.source === "lms" && (r.sourceId !== "syllabus" || r.revision > 1) && Date.parse(r.updatedAt) >= since)
     .map(({ resource: r, body }): BriefingNotice => ({ courseId: s.course.id, course: label.get(s.course.id)!, resourceId: r.id, title: r.title, postedAt: r.updatedAt, ...(r.sourceUrl ? { url: r.sourceUrl } : {}), text: htmlToText(body ?? "").trim() })));
   return {
     at: now.toISOString(),

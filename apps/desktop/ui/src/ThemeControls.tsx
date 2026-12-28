@@ -54,7 +54,7 @@ export function ThemeToggle() {
 export function ThemeSetting() {
   const { preference, busy, error, choose } = useTheme();
   const [note, setNote] = useState("");
-  return <section className="language-setting">
+  return <section className="theme-setting">
     <h3>화면 테마</h3>
     <select aria-label="화면 테마" value={preference ?? ""} disabled={!preference || busy} onChange={(e) => {
       const next = ThemePreference.parse(e.target.value);

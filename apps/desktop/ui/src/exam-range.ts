@@ -1,12 +1,5 @@
 import type { Week } from '@learningxxx/contracts';
 
-/** The first or second half of the course's weeks (the first half gets the extra week). */
-export function halfOf<T extends Pick<Week, 'order'>>(weeks: readonly T[], half: 'first' | 'second'): T[] {
-  const ordered = weeks.toSorted((a, b) => a.order - b.order);
-  const cut = Math.ceil(ordered.length / 2);
-  return half === 'first' ? ordered.slice(0, cut) : ordered.slice(cut);
-}
-
 /** "3주차", "1주차~8주차", or "1주차~8주차 중 6개" when weeks are skipped. Unknown weeks are left out. */
 export function examRangeLabel(weeks: readonly Pick<Week, 'id' | 'label' | 'order'>[], ids: readonly string[]): string {
   const ordered = weeks.toSorted((a, b) => a.order - b.order);

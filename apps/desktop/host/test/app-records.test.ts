@@ -42,8 +42,8 @@ function mac(drive: FakeDrive, dataRoot = mkdtempSync(join(tmpdir(), "mac-"))) {
     const store = createDirectoryStore(join(dataRoot, "library")), accountKey = () => library.accountKey(), raw = (id: string) => library.manifest(id);
     const externals = new ExternalMaterials({ root: join(dataRoot, "external-materials"), accountKey, store, collected: raw, chooseFiles: async () => undefined });
     const never = async () => { throw new Error("no AI in this test"); };
-    const memos = new MemoService({ root: join(dataRoot, "memos"), accountKey, manifest: raw, notes: async () => [], summary: async () => undefined, write: never });
-    const study = new StudyNotes({ root: join(dataRoot, "study-notes"), accountKey, manifest: raw, notes: async () => [], summary: async () => undefined, write: never });
+    const memos = new MemoService({ root: join(dataRoot, "memos"), accountKey, manifest: raw });
+    const study = new StudyNotes({ root: join(dataRoot, "study-notes"), accountKey, manifest: raw });
     const assignments = new AssignmentDirectory({ root: join(dataRoot, "assignment-files"), libraryRoot: join(dataRoot, "library"), accountKey, store, manifest: raw, courses: () => library.courses(), choosePaths: async () => undefined, show: async () => undefined });
     const sync = new DriveSync({
       root: join(dataRoot, "drive-sync"), dataRoot, cipher, client: () => ({ clientId: "test.apps.googleusercontent.com" }), accountKey, drive: () => drive, now: () => new Date(drive.clock),

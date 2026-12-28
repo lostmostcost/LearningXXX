@@ -59,18 +59,16 @@ export function installFakeHost(courseTitle: string): void {
   const fakeWatched = new Set<string>();
   let fakeRec: { id: string; courseId: string; bytes: number } | undefined;
   const fakeCorrections: (typeof SAMPLE_TRANSCRIPT)[] = [];
-  let fakeReadable = false;
-  let fakeLanguage = "en";
   let fakeTheme = "system";
-  let fixtureExams: { id: string; weekIds: string[]; markdown: string; generatedAt: string }[] = [];
   let fakeLoginItem = false;
   let fixtureOwnTimes: { day: string; start: string; end: string; place?: string }[] | undefined;
   const fixtureTimes = () => fresh && !collection ? [] : [{ courseId: FIXTURE_MANIFEST.course.id, title: FIXTURE_MANIFEST.course.title, ...(fixtureOwnTimes ? { meetings: fixtureOwnTimes, source: 'manual' } : { meetings: [{ day: '화', start: '09:00', end: '10:15', place: '합성관 101' }], source: 'syllabus' }) }];
   let fixtureTasks: OwnTask[] = [];
-  let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true, menuBar: true, classAlerts: true };
+  let fakeAutomation = { transcribe: true, alerts: true, autoSync: true, menuBar: true, classAlerts: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
-  const fakeTranslations = new Map<string, string[]>();
-  const fakeMentions: Record<string, unknown>[] = [];
+  const fresh = new URLSearchParams(window.location.search).has('fresh');
+  // As if made in an earlier version of the app: read, never made again.
+  const fakeMentions: Record<string, unknown>[] = fresh ? [] : [{ id: "27000000-0000-4000-8000-000000000001", courseId: FIXTURE_MANIFEST.course.id, assetId: SAMPLE_MEDIA.id, confirmedAt: "2026-09-08T03:00:00Z", kind: "assignment", title: "진리표 과제", detail: "다수결 회로 진리표를 PDF로 제출", due: "다음 주 화요일", transcriptId: SAMPLE_TRANSCRIPT.id, startMs: SAMPLE_TRANSCRIPT.segments[0]!.startMs, quote: SAMPLE_TRANSCRIPT.segments[0]!.text }];
   // WBS-065: one synthetic recording made before weeks were chosen (startedAt in the second fixture week), to try confirming its week.
   let fakeRecordings: Recording[] = SAMPLE_RECORDINGS.slice(0, 1).map((r) => ({ ...r, startedAt: "2026-09-09T01:00:00Z" }));
   // Distinct synthetic weeks exercise browsing without real microphone/files.
@@ -98,7 +96,6 @@ export function installFakeHost(courseTitle: string): void {
     };
   }
   // Getting started: `?fresh` is a Mac that just installed the app (no Claude Code, no engine, nothing saved).
-  const fresh = new URLSearchParams(window.location.search).has('fresh');
   let collection: SyncRun | undefined;
   if (fresh) fakeCredentials = { ...fakeCredentials, school: false };
   let fakeClaude: 'ready' | 'not_installed' | 'not_logged_in' = fresh ? 'not_installed' : 'ready';
@@ -279,22 +276,14 @@ export function installFakeHost(courseTitle: string): void {
     'stt.status': () => ok(engineStatus()),
     'app.claudeStatus': () => ok({ state: fakeClaude, message: fakeClaude === 'ready' ? 'Claude Code가 구독 계정으로 로그인돼 있습니다.' : '합성 예시: Claude Code 준비 필요', ...(fakeClaude === 'ready' ? { version: '2.1.317' } : {}), checkedAt: new Date().toISOString() }),
     // The fixture's Terminal: installing then logging in, one step per press.
-    // Course summary and study notes, synthetic: no Claude Code runs in the fixture.
-    'course.knowledge': () => ok({ markdown: '# 합성 과목 요약\n\n합성 예제입니다.', generatedAt: now(), stale: false, meetings: [], running: false }),
-    'study.list': () => ok({ notes: [], exams: fixtureExams }),
-    'study.exam': async (p) => {
-      await new Promise((r) => setTimeout(r, 600));
-      const weekIds = (p.weekIds as string[]).slice();
-      const pack = { id: 'f'.repeat(16 - String(weekIds.length).length) + weekIds.length, weekIds, markdown: `# 시험 대비: 합성 범위 ${weekIds.length}개 주차\n\n## 예상 문제\n1. 합성 문제(진리표)\n\n## 예상 문제 답·풀이\n1. 합성 답`, generatedAt: now() };
-      fixtureExams = [pack, ...fixtureExams.filter((e) => e.id !== pack.id)];
-      return ok(pack);
-    },
+    // Course summary and study notes as an earlier version of the app left them, synthetic.
+    'course.knowledge': () => ok(fresh ? { meetings: [] } : { markdown: '# 합성 과목 요약\n\n합성 예제입니다.', generatedAt: now(), meetings: [] }),
+    'study.list': () => { const ids = FIXTURE_MANIFEST.weeks.slice(0, 2).map((w) => w.id); return ok(fresh ? { notes: [], exams: [] } : {
+      notes: [{ weekId: ids[0], kind: 'review', markdown: '# 복습 노트\n\n- 합성 요점', generatedAt: now() }],
+      exams: [{ id: 'f'.repeat(16), weekIds: ids, markdown: '# 시험 대비\n\n1. 합성 문제(진리표)', generatedAt: now() }] }); },
     // As in the installed app: opening at login can be turned on and off.
     'app.loginItem': () => ok({ available: true, enabled: fakeLoginItem, needsApproval: false }),
     'app.setLoginItem': (p) => { fakeLoginItem = !!p.enabled; return ok({ available: true, enabled: fakeLoginItem, needsApproval: false }); },
-    // A synthetic professor email draft; nothing is sent and no mail app opens in the fixture.
-    'mail.draft': (p) => ok({ subject: `[${FIXTURE_MANIFEST.course.title}] ${p.kind === 'absence' ? '결석 사유 말씀드립니다' : '문의드립니다'}`, body: `합성교수 교수님, 안녕하세요.\n[학과] [학번] [이름]입니다.\n\n${p.detail}\n\n확인 부탁드립니다. 감사합니다.\n[이름] 드림`, to: 'synthetic.prof@example.ac.kr', professor: '합성교수' }),
-    'mail.open': () => ok({}),
     // A synthetic timetable as if read from the syllabus; the student may change it.
     'tasks.list': () => ok({ tasks: fixtureTasks, hidden: [] }),
     'tasks.save': (p) => {
@@ -320,7 +309,7 @@ export function installFakeHost(courseTitle: string): void {
     'media.pauseTranscription': () => ok({ paused: true }),
     'media.resumeTranscription': () => ok({ paused: false }),
     'media.cancelTranscription': () => ok({}),
-    'media.list': p => ok({ assets: [{ ...SAMPLE_MEDIA, courseId: String(p.courseId) }, ...weekSources.filter(source => source.asset.courseId === p.courseId).map(source => source.asset)], recordings: forCourse(p.courseId), importedDocs: { [SAMPLE_MEDIA.id]: fakeReadable ? ['readable', 'corrections', 'readable_app'] : ['readable', 'corrections'] }, jobs: [fixtureJob], transcripts: fixtureJob.status === 'succeeded' ? [SAMPLE_TRANSCRIPT, ...fakeCorrections, ...weekSources.map(source => source.transcript)] : [], downloads: [] }),
+    'media.list': p => ok({ assets: [{ ...SAMPLE_MEDIA, courseId: String(p.courseId) }, ...weekSources.filter(source => source.asset.courseId === p.courseId).map(source => source.asset)], recordings: forCourse(p.courseId), importedDocs: { [SAMPLE_MEDIA.id]: !fresh ? ['readable', 'corrections', 'readable_app'] : ['readable', 'corrections'] }, jobs: [fixtureJob], transcripts: fixtureJob.status === 'succeeded' ? [SAMPLE_TRANSCRIPT, ...fakeCorrections, ...weekSources.map(source => source.transcript)] : [], downloads: [] }),
     'media.original': async () => ok({ bytes: new Uint8Array(await syntheticAudio().arrayBuffer()), mediaType: 'audio/wav' }),
     'media.retry': () => { fixtureJob = SAMPLE_JOBS[2]!; return ok({}); },
     'media.open': () => ok({}),
@@ -351,14 +340,11 @@ export function installFakeHost(courseTitle: string): void {
       { id: "11111111-1111-4111-8111-0000000000a2", name: "notes.docx", bytes: 10, startedAt: "2026-09-08T00:00:00Z", problem: "지원하지 않는 형식입니다(mp3·m4a·wav·aac·flac·ogg·opus 등)" },
     ] }),
     "media.importAudio": async (p) => { await new Promise((r) => setTimeout(r, 400)); return ok({ imported: (p.files as unknown[]).length, failed: [] }); },
-    // WBS-069: corrections and a readable note, in memory.
+    // WBS-069: corrections, in memory.
     "media.saveCorrection": (p) => { const base = [SAMPLE_TRANSCRIPT, ...fakeCorrections].find((t) => t.id === p.basedOnTranscriptId)!; const id = crypto.randomUUID(); fakeCorrections.push({ ...base, id, kind: "corrected", engine: { name: "manual", version: "user" }, basedOnTranscriptId: base.id, createdAt: now(), segments: base.segments.map((seg, i) => ({ ...seg, text: (p.texts as string[])[i] ?? seg.text })) }); return ok({ transcriptId: id }); },
-    // WBS-070: synthetic candidates from the sample transcript; confirmed ones kept in memory.
-    "media.findMentions": async (p) => { await new Promise((r) => setTimeout(r, 500)); const t = [SAMPLE_TRANSCRIPT, ...fakeCorrections].find((x) => x.id === p.transcriptId)!; const seg = t.segments[0]!; return ok({ candidates: [{ kind: "assignment", title: "진리표 과제", detail: "다수결 회로 진리표를 PDF로 제출", due: "다음 주 화요일", transcriptId: t.id, startMs: seg.startMs, quote: seg.text }] }); },
-    "media.addMentions": (p) => { const added = (p.candidates as Record<string, unknown>[]).map((c) => ({ ...c, id: crypto.randomUUID(), courseId: String(p.courseId), assetId: String(p.assetId), confirmedAt: now() })); fakeMentions.push(...added); return ok({ mentions: added }); },
     "media.mentions": (p) => ok({ mentions: fakeMentions.filter((m) => m.courseId === String(p.courseId)) }),
     "media.removeMention": (p) => { const i = fakeMentions.findIndex((m) => m.id === p.mentionId); if (i >= 0) fakeMentions.splice(i, 1); return ok({}); },
-    // WBS-071: preferences and translations in memory (the fixture prefers English so the toggle shows).
+    // Preferences in memory, and a translation of the sample transcript made before.
     "credentials.status": () => new URLSearchParams(location.search).has('statusFailure') ? fail('INTERNAL', '합성 연결 조회 실패') : ok({ ...fakeCredentials }),
     "credentials.clear": p => { fakeCredentials = { ...fakeCredentials, ...(p.which === 'school' ? { school: false } : { canvasToken: false }) }; return ok({ ...fakeCredentials }); },
     "drive.status": async () => driveStatus(),
@@ -369,18 +355,15 @@ export function installFakeHost(courseTitle: string): void {
     "drive.configure": async (p) => { for (const k of ['paused', 'uploadRecordings', 'uploadVideos'] as const) if (typeof p[k] === 'boolean') fakeDrive[k] = p[k]; return driveStatus(); },
     "drive.restore": async (p) => { fakeDrive.removed = fakeDrive.removed.filter(r => r.key !== p.key); return driveStatus(); },
     "drive.openFolder": async () => ok({}),
-    "app.preferences": () => ok({ language: fakeLanguage, automation: fakeAutomation, theme: fakeTheme }),
-    "app.setPreferences": (p) => { if (p.language) fakeLanguage = String(p.language); if (p.automation) fakeAutomation = { ...fakeAutomation, ...p.automation as Partial<typeof fakeAutomation> }; if (p.theme) fakeTheme = String(p.theme); return ok({ language: fakeLanguage, automation: fakeAutomation, theme: fakeTheme }); },
-    "media.translation": (p) => ok(fakeTranslations.has(`${String(p.transcriptId)}.${String(p.language)}`) ? { texts: fakeTranslations.get(`${String(p.transcriptId)}.${String(p.language)}`) } : {}),
-    "media.translate": async (p) => { await new Promise((r) => setTimeout(r, 500)); const t = [SAMPLE_TRANSCRIPT, ...fakeCorrections].find((x) => x.id === p.transcriptId)!; const texts = t.segments.map((seg) => `[${String(p.language)}] ${seg.text}`); fakeTranslations.set(`${t.id}.${String(p.language)}`, texts); return ok({ texts, untranslated: 0 }); },
+    "app.preferences": () => ok({ automation: fakeAutomation, theme: fakeTheme }),
+    "app.setPreferences": (p) => { if (p.automation) fakeAutomation = { ...fakeAutomation, ...p.automation as Partial<typeof fakeAutomation> }; if (p.theme) fakeTheme = String(p.theme); return ok({ automation: fakeAutomation, theme: fakeTheme }); },
+    "media.translation": (p) => { const v = p.transcriptId === SAMPLE_TRANSCRIPT.id ? SAMPLE_TRANSCRIPT : undefined; return ok(v ? { languages: ["en"], language: "en", texts: v.segments.map((seg) => `[en] ${seg.text}`) } : { languages: [] }); },
     // WBS-073: a synthetic queue — one transcription running, one waiting behind it, one download.
     "media.queue": () => ok({ transcriptionPaused: false, items: fresh ? [] : [
       { kind: "transcription", id: "11111111-1111-4111-8111-0000000000c1", courseId: FIXTURE_MANIFEST.course.id, courseTitle: "합성 다른 과목", title: "합성 동영상 강의", status: "running", progress: 0.49 },
       { kind: "transcription", id: "11111111-1111-4111-8111-0000000000c2", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 새 녹음", status: "queued", ahead: 1 },
       { kind: "download", id: "11111111-1111-4111-8111-0000000000c3", courseId: FIXTURE_MANIFEST.course.id, courseTitle: FIXTURE_MANIFEST.course.title, title: "합성 2차시 강의", status: "running", progress: 0.2 },
     ] }),
-    "automation.lectures": (p) => ok({ queued: (p.assetIds as unknown[]).length, done: 0, untranscribed: 0 }),
-    "media.makeReadable": async () => { await new Promise((r) => setTimeout(r, 700)); fakeReadable = true; return ok({ doc: "readable_app" }); },
     "media.importedDoc": (p) => ok({ text: `# 합성 ${String(p.doc)}\n\n## 불 대수\n\n합성 UI 예제 문서입니다. AND는 $Y = A \\cdot B$ 입니다.\n\n- **핵심**: 진리표로 확인` }),
     "recording.answered": () => ok({}),
     "recording.list": (p) => ok({ recordings: forCourse(p.courseId), assets: [] }),

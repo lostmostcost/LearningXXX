@@ -3,9 +3,11 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { AccountKey, AppError, CourseMeeting, CourseSyllabus, Id, SyllabusSource, type CollectionManifest } from "@learningxxx/contracts";
-import { SYLLABUS_TITLE } from "./course-knowledge.ts";
 import { htmlToText } from "./week-notes.ts";
 import { parseDocx, parsePdfText, parseSyllabusHtml, syllabusMeetings, syllabusText } from "./syllabus-parse.ts";
+
+/** Titles that hold a syllabus, or (orientation) usually its grading and schedule, in Korean or English. */
+const SYLLABUS_TITLE = /강의\s*계획서|수업\s*계획서|syllabus|오리엔테이션|orientation/i;
 
 /**
  * WBS-107: the course syllabus, read by the app itself so the student does

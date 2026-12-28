@@ -6,7 +6,7 @@ import { OwnTask } from "./todos.ts";
 import { AppError } from "./errors.ts";
 import { RunEvent } from "./events.ts";
 import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo, WatchPlan, WatchRate, WatchState } from "./learning.ts";
-import { AutomationSettings, ImportedDocKind, LectureMention, LectureSourceId, PdfTranslationSkip, PreferredLanguage, MentionCandidate, MAX_CORRECTION_SEGMENTS, MAX_SEGMENT_TEXT, MediaAsset, Recording, Transcript, TranscriptionJob } from "./media.ts";
+import { AutomationSettings, ImportedDocKind, LectureMention, LectureSourceId, PdfTranslationSkip, PreferredLanguage, MAX_CORRECTION_SEGMENTS, MAX_SEGMENT_TEXT, MediaAsset, Recording, Transcript, TranscriptionJob } from "./media.ts";
 import { CollectionManifest, Course, SyncRun } from "./lms.ts";
 import { ChatTurn, ComposerDraft, PreparedAttachment, Run, Session } from "./sessions.ts";
 
@@ -216,7 +216,7 @@ export const IpcChannels = {
   "drive.configure": { request: z.object({ paused: z.boolean().optional(), uploadRecordings: z.boolean().optional(), uploadVideos: z.boolean().optional() }), response: DriveSyncStatus },
   "drive.restore": { request: z.object({ key: z.string().min(1).max(200) }), response: DriveSyncStatus },
   "drive.openFolder": { request: z.object({}), response: z.object({}) },
-  "app.preferences": { request: z.object({}), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
+  "app.preferences": { request: z.object({}), response: z.object({ automation: AutomationSettings, theme: ThemePreference }) },
   /**
    * Getting started: whether the official Claude Code is installed and logged in
    * with a subscription on this Mac. Runs `claude --version` and `claude auth
@@ -233,21 +233,9 @@ export const IpcChannels = {
   /** Alerts: the dashboard's hidden to-do keys (`<courseId>:<item>`), which get no deadline alerts. */
   "alerts.skip": { request: z.object({ keys: z.array(z.string().max(600)).max(2000) }), response: z.object({}) },
   /** Any part may be given; the others stay as they are. */
-  "app.setPreferences": { request: z.object({ language: PreferredLanguage.optional(), automation: AutomationSettings.partial().optional(), theme: ThemePreference.optional() }), response: z.object({ language: PreferredLanguage, automation: AutomationSettings, theme: ThemePreference }) },
-  /** WBS-083: automatic steps waiting, running and recently finished. */
-  "automation.status": { request: z.object({}), response: z.object({ running: z.string().optional(), waiting: z.number().int().nonnegative(), recent: z.array(z.object({ title: z.string(), at: z.string(), ok: z.boolean(), message: z.string().optional() })) }) },
-  /** WBS-126: correction then 정리본 for the lectures the student picked (one week's originals); what each still needs. */
-  "automation.lectures": { request: z.object({ courseId: Id, assetIds: z.array(Id).min(1).max(200) }), response: z.object({ queued: z.number().int().nonnegative(), done: z.number().int().nonnegative(), untranscribed: z.number().int().nonnegative() }) },
-  /** WBS-083: review/preview notes per course week, made automatically or on request. */
+  "app.setPreferences": { request: z.object({ automation: AutomationSettings.partial().optional(), theme: ThemePreference.optional() }), response: z.object({ automation: AutomationSettings, theme: ThemePreference }) },
+  /** Review, preview and exam notes an earlier version of the app made; read only. */
   "study.list": { request: z.object({ courseId: Id }), response: z.object({ notes: z.array(z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() })), exams: z.array(ExamPack).default([]) }) },
-  /** An exam-prep note for the weeks the student picked, written by the official Claude Code. */
-  "study.exam": { request: z.object({ courseId: Id, weekIds: z.array(Id).min(1).max(40) }), response: ExamPack },
-  /** A polite email to the professor drafted from the student's words; the recipient comes from the syllabus. Nothing is sent. */
-  "mail.draft": { request: z.object({ courseId: Id, kind: z.enum(["absence", "assignment", "grade", "question", "other"]), detail: z.string().trim().min(1).max(2000) }),
-    response: z.object({ subject: z.string().max(200), body: z.string().max(5000), to: z.string().nullable(), professor: z.string().nullable() }) },
-  /** Opens the draft in the student's own mail app (mailto:); the student sends it there. */
-  "mail.open": { request: z.object({ to: z.string().max(200).optional(), subject: z.string().max(200), body: z.string().max(5000) }), response: z.object({}) },
-  "study.make": { request: z.object({ courseId: Id, weekId: Id, kind: z.enum(["review", "preview"]) }), response: z.object({ weekId: Id, kind: z.enum(["review", "preview"]), markdown: z.string(), generatedAt: z.string() }) },
   "app.build": {
     request: z.object({}),
     response: z.object({
@@ -354,27 +342,16 @@ export const IpcChannels = {
     request: z.object({ courseId: Id, assetId: Id }),
     response: z.object({ mediaType: z.string().min(1), bytes: z.instanceof(Uint8Array) }),
   },
-  /** WBS-072: the translated copy of a collected PDF made before (pages translated, pages left as the original). */
+  /** The translated copy of a collected PDF an earlier version of the app made (pages translated, pages left as the original). */
   "library.pdfTranslation": {
-    request: z.object({ courseId: Id, assetId: Id, language: PreferredLanguage }),
-    response: z.object({ bytes: z.instanceof(Uint8Array).optional(), pages: z.array(z.number().int().positive()), skipped: z.array(PdfTranslationSkip) }),
+    request: z.object({ courseId: Id, assetId: Id, language: PreferredLanguage.optional() }),
+    response: z.object({ languages: z.array(PreferredLanguage), language: PreferredLanguage.optional(), bytes: z.instanceof(Uint8Array).optional(), pages: z.array(z.number().int().positive()), skipped: z.array(PdfTranslationSkip) }),
   },
-  /** WBS-072: on request, Claude Code translates pages from–to (at most 40) and they are added to the copy. */
-  "library.translatePdf": {
-    request: z.object({ courseId: Id, assetId: Id, language: PreferredLanguage, from: z.number().int().positive(), to: z.number().int().positive() }),
-    response: z.object({ bytes: z.instanceof(Uint8Array), pages: z.array(z.number().int().positive()), skipped: z.array(PdfTranslationSkip), untranslated: z.number().int().nonnegative(), stopped: z.boolean() }),
-  },
-  "library.cancelPdfTranslation": { request: z.object({}), response: z.object({}) },
-  /** WBS-082: the course's summary file (course.md) made by Claude Code on request; `stale` when material changed since. */
+  /** The course summary (course.md) an earlier version of the app made, and the class times found in it; read only. */
   "course.knowledge": {
     request: z.object({ courseId: Id }),
-    response: z.object({ markdown: z.string().optional(), generatedAt: z.string().optional(), stale: z.boolean(), meetings: z.array(CourseMeeting), running: z.boolean() }),
+    response: z.object({ markdown: z.string().optional(), generatedAt: z.string().optional(), meetings: z.array(CourseMeeting) }),
   },
-  "course.makeKnowledge": {
-    request: z.object({ courseId: Id }),
-    response: z.object({ markdown: z.string().optional(), generatedAt: z.string().optional(), stale: z.boolean(), meetings: z.array(CourseMeeting), running: z.boolean() }),
-  },
-  "course.cancelKnowledge": { request: z.object({ courseId: Id }), response: z.object({}) },
   /** WBS-107: the course syllabus as the app keeps it (nothing is fetched). */
   "course.syllabus": { request: z.object({ courseId: Id }), response: CourseSyllabus },
   /** WBS-107: read the syllabus again from the school (read only) and the collected files; a failed source keeps its last copy. */
@@ -382,7 +359,7 @@ export const IpcChannels = {
   /** WBS-086: memos per course week (weekId absent = "주차 없음"). */
   "memo.get": { request: z.object({ courseId: Id, weekId: Id.optional() }), response: Memo },
   "memo.save": { request: z.object({ courseId: Id, weekId: Id.optional(), text: z.string().max(200_000), base: z.string().nullable() }), response: Memo },
-  "memo.cleanup": { request: z.object({ courseId: Id, weekId: Id.optional() }), response: Memo },
+  /** What to do with a tidied copy an earlier version of the app made next to a memo. */
   "memo.apply": { request: z.object({ courseId: Id, weekId: Id.optional(), action: z.enum(["use_cleaned", "undo", "discard_cleaned"]) }), response: Memo },
   /** The text of one page of a collected PDF, to put the page being read into a memo. */
   "memo.pageText": { request: z.object({ courseId: Id, assetId: Id, page: z.number().int().positive() }), response: z.object({ text: z.string() }) },
@@ -598,29 +575,18 @@ export const IpcChannels = {
     request: z.object({ courseId: Id, assetId: Id, basedOnTranscriptId: Id, texts: z.array(z.string().max(MAX_SEGMENT_TEXT)).min(1).max(MAX_CORRECTION_SEGMENTS) }),
     response: z.object({ transcriptId: Id }),
   },
-  /**
-   * WBS-069: on request, the official Claude Code (subscription login, read-only
-   * isolated run) turns a transcript version into a readable note, kept as the
-   * "readable_app" document of that original. One at a time.
-   */
-  "media.makeReadable": { request: z.object({ courseId: Id, assetId: Id, transcriptId: Id }), response: z.object({ doc: z.literal("readable_app") }) },
-  /** WBS-070: on request, Claude Code proposes assignment/exam announcements from a transcript version; nothing is saved. */
-  "media.findMentions": { request: z.object({ courseId: Id, assetId: Id, transcriptId: Id }), response: z.object({ candidates: z.array(MentionCandidate) }) },
-  /** WBS-070: the candidates the user confirmed go to the 과제 tab as "강의에서 언급됨". */
-  "media.addMentions": { request: z.object({ courseId: Id, assetId: Id, candidates: z.array(MentionCandidate).min(1).max(50) }), response: z.object({ mentions: z.array(LectureMention) }) },
+  /** Assignments and exams heard in lectures, found by an earlier version of the app and confirmed by the student. */
   "media.mentions": { request: z.object({ courseId: Id }), response: z.object({ mentions: z.array(LectureMention) }) },
   "media.removeMention": { request: z.object({ courseId: Id, mentionId: Id }), response: z.object({}) },
-  /** WBS-071: a saved translation of a transcript version, if one was made (texts in segment order). */
-  "media.translation": { request: z.object({ courseId: Id, assetId: Id, transcriptId: Id, language: PreferredLanguage }), response: z.object({ texts: z.array(z.string()).optional() }) },
-  /** WBS-071: on request, Claude Code translates a version sentence by sentence; saved for next time. */
-  "media.translate": { request: z.object({ courseId: Id, assetId: Id, transcriptId: Id, language: PreferredLanguage }), response: z.object({ texts: z.array(z.string()), untranslated: z.number().int().nonnegative() }) },
-  /** WBS-073: everything running or waiting on this Mac (transcriptions in run order, downloads, Claude Code, import). */
+  /** A translation of a transcript version an earlier version of the app made (texts in segment order). */
+  "media.translation": { request: z.object({ courseId: Id, assetId: Id, transcriptId: Id, language: PreferredLanguage.optional() }), response: z.object({ languages: z.array(PreferredLanguage), language: PreferredLanguage.optional(), texts: z.array(z.string()).optional() }) },
+  /** WBS-073: everything running or waiting on this Mac (transcriptions in run order, downloads, import). */
   "media.queue": {
     request: z.object({}),
     response: z.object({
       transcriptionPaused: z.boolean(),
       items: z.array(z.object({
-        kind: z.enum(["transcription", "download", "claude", "import"]),
+        kind: z.enum(["transcription", "download", "import"]),
         id: z.string().min(1).max(100),
         courseId: Id.optional(),
         courseTitle: z.string().max(200).optional(),

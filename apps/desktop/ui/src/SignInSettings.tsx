@@ -2,7 +2,7 @@ import { StoragePanel } from './StoragePanel.tsx';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings.tsx';
 import { DriveSettings } from './DriveSettings.tsx';
 import { useEffect, useRef, useState } from "react";
-import { LANGUAGE_NAMES, PreferredLanguage, type CredentialStatus } from "@learningxxx/contracts";
+import type { CredentialStatus } from "@learningxxx/contracts";
 import { AutomationSettings } from "./AutomationSettings.tsx";
 import { HeygenSettings } from "./HeygenSettings.tsx";
 import { invoke } from "./host-api.ts";
@@ -10,7 +10,6 @@ import { Icon } from "./StudyUI.tsx";
 import { signInSummary } from "./signin.ts";
 import { Details } from './Details.tsx';
 import { ThemeSetting } from "./ThemeControls.tsx";
-import { PREFERENCES_EVENT } from "./theme.ts";
 import { OPEN_SETTINGS_EVENT, REOPEN_EVENT, writeDismissed } from "./getting-started.ts";
 
 /**
@@ -67,7 +66,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
       <button type="button" aria-label="설정" title={`설정 · ${signInSummary(status)}`} onClick={() => { setMessage(""); setReload(v => v + 1); dialog.current?.showModal(); }}><Icon name="account" /></button>
       <dialog ref={dialog} className="signin" aria-label="설정">
         <h2>설정</h2>
-        <nav className="settings-categories" aria-label="설정 항목">{([['account','계정 연결'],['automation','자동화'],['display','화면·언어'],['drive','구글 드라이브'],['claude','Claude Code'],['storage','저장공간']] as const).map(([id,label]) => <button key={id} aria-pressed={category === id} onClick={() => { setCategory(id); if (id === "storage") setStorageVisited(true); if (id === "drive") setDriveVisited(true); }}>{label}</button>)}</nav>
+        <nav className="settings-categories" aria-label="설정 항목">{([['account','계정 연결'],['automation','자동화'],['display','화면'],['drive','구글 드라이브'],['claude','Claude Code'],['storage','저장공간']] as const).map(([id,label]) => <button key={id} aria-pressed={category === id} onClick={() => { setCategory(id); if (id === "storage") setStorageVisited(true); if (id === "drive") setDriveVisited(true); }}>{label}</button>)}</nav>
         <div hidden={category !== 'account'}>
         <p className="settings-status">{status ? signInSummary(status) : '연결 상태 확인 중…'}</p>
         {status && !status.available ? <p role="alert">이 Mac에서는 안전한 저장소를 쓸 수 없어 저장할 수 없습니다.</p> : null}
@@ -94,8 +93,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <p role="status">{message}</p>
         {!status && message ? <button onClick={() => setReload(v => v + 1)}>연결 다시 확인</button> : null}
         </div>
-        <div hidden={category !== 'display'}><LanguageSetting />
-        <ThemeSetting />
+        <div hidden={category !== 'display'}><ThemeSetting />
         </div>
         <div hidden={category !== 'automation'}><AutomationSettings />
         <HeygenSettings status={status} onStatus={apply} />
@@ -108,19 +106,4 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
       </dialog>
     </>
   );
-}
-
-/** WBS-071: the language transcripts (and later PDFs) are translated into, kept on this Mac. */
-function LanguageSetting() {
-  const [language, setLanguage] = useState<PreferredLanguage>();
-  const [note, setNote] = useState("");
-  useEffect(() => { void invoke("app.preferences", {}).then((r) => { if (r.ok) setLanguage(r.data.language); }); }, []);
-  return <section className="language-setting">
-    <h3>선호 언어</h3>
-    <select aria-label="선호 언어" value={language ?? ""} disabled={!language} onChange={(e) => {
-      const next = PreferredLanguage.parse(e.target.value);
-      void invoke("app.setPreferences", { language: next }).then((r) => { if (r.ok) { setLanguage(r.data.language); setNote("저장했습니다."); window.dispatchEvent(new Event(PREFERENCES_EVENT)); } else setNote(r.error.message); });
-    }}>{PreferredLanguage.options.map((code) => <option key={code} value={code}>{LANGUAGE_NAMES[code]}</option>)}</select>
-    {note ? <span className="meta"> {note}</span> : null}
-  </section>;
 }

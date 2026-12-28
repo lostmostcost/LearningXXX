@@ -102,9 +102,9 @@ function openStores(data: string) {
   const libraryRoot = join(data, "library");
   const stores = {
     manifest: read, media,
-    memos: new MemoService({ root: join(data, "memos"), accountKey, manifest: read, notes: async () => [], summary: async () => undefined, write: never }),
-    study: new StudyNotes({ root: join(data, "study-notes"), accountKey, manifest: read, notes: async () => [], summary: async () => undefined, write: never }),
-    knowledge: new CourseKnowledgeService({ root: join(data, "course-knowledge"), accountKey, sources: async () => undefined, write: never }),
+    memos: new MemoService({ root: join(data, "memos"), accountKey, manifest: read }),
+    study: new StudyNotes({ root: join(data, "study-notes"), accountKey, manifest: read }),
+    knowledge: new CourseKnowledgeService({ root: join(data, "course-knowledge"), accountKey }),
     drafts: new AssignmentWorkspaces({ root: join(data, "assignment-workspaces"), sessionsRoot: join(data, "native-sessions"), accountKey, manifest: read, getSession: () => { throw new Error("no session"); }, createSession: () => { throw new Error("no session"); }, busy: () => false, sources: async () => [], generate: never, print: never, show: async () => {} }),
     artifacts: new ArtifactWorkflows({ root: join(data, "artifact-workflows"), accountKey, manifest: read, sources: async () => [], engine: () => { throw new Error("no engine"); }, beforeExport: never, show: async () => {} }),
     assignmentFiles: new AssignmentDirectory({ root: join(data, "assignment-files"), libraryRoot, accountKey, store: createDirectoryStore(libraryRoot), manifest: read, courses: async () => [{ id: COURSE }], choosePaths: async () => undefined, show: async () => {} }),

@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { AccountKey, AppError, Id, ImportedDocKind, LectureMention, MANUAL_ENGINE, MediaAsset, Recording, SCHEMA_VERSION, Sha256, Transcript } from "@learningxxx/contracts";
-import type { MentionCandidate, PreferredLanguage } from "@learningxxx/contracts";
+import { PreferredLanguage } from "@learningxxx/contracts";
 import type { Course, IpcResponse, TranscriptionJob } from "@learningxxx/contracts";
 import { downloadVideo } from "@learningxxx/collector";
-import { TRANSLATE_BATCH, withoutTimestamps } from "./readable-note.ts";
+import { withoutTimestamps } from "./readable-note.ts";
 import type { VideoDownloadInput } from "@learningxxx/collector";
 import { EngineError, TranscriptionQueue } from "@learningxxx/transcriber";
 import type { Engine } from "@learningxxx/transcriber";
@@ -30,18 +30,8 @@ export interface MediaServiceOptions {
   originals: () => MediaAsset[];
   recordings: (courseId: string) => Recording[];
   engine: Engine;
-  contextFor?: (asset: MediaAsset) => Promise<string>;
   videos: (course: Course) => Promise<{ sourceId: string; title: string }[]>;
-  /** WBS-069: transcript text → readable note through the official CLI; absent, the button reports it is unavailable. */
-  readable?: (input: { title: string; text: string; signal: AbortSignal }) => Promise<string>;
-  /** WBS-070: transcript text → assignment/exam candidates (parsed against the transcript). */
-  mentions?: (input: { title: string; text: string; transcript: Transcript; signal: AbortSignal }) => Promise<MentionCandidate[]>;
-  /** WBS-071: sentences → translations in the same order (undefined where none came back). */
-  translate?: (input: { language: PreferredLanguage; lines: string[]; signal: AbortSignal }) => Promise<(string | undefined)[]>;
-  /** WBS-083: transcript sentences → the same sentences with misheard words fixed (undefined where none came back). */
-  correct?: (input: { title: string; context: string; lines: string[]; signal: AbortSignal }) => Promise<(string | undefined)[]>;
-  /** WBS-083: told when a transcription finishes, once per course asset with those bytes. */
-  onTranscribed?: (input: { courseId: string; assetId: string; transcriptId: string; title: string }) => void;
+  contextFor?: (asset: MediaAsset) => Promise<string>;
   openOriginal: (path: string) => Promise<void>;
   video: (course: Course, contentId: string) => Pick<VideoDownloadInput, "fetch" | "resolveSource" | "allowedOrigins">;
 }
@@ -50,10 +40,6 @@ function fail(code: "NOT_FOUND" | "SCOPE_VIOLATION" | "CHECKSUM_MISMATCH" | "AUT
 }
 
 /** Durable account-scoped originals → automatic local transcription. No summary. */
-/** WBS-083: the engine name of corrections Claude Code made automatically. */
-export const AUTO_CORRECTION_ENGINE = "claude-code-correction";
-
-
 export class MediaService {
   readonly #o: MediaServiceOptions;
   #partition: Partition | undefined;
@@ -234,11 +220,7 @@ export class MediaService {
       }, committed: (sha) => this.#o.engine.committed?.(sha) };
       // A short lease: after a crash the interrupted job runs again within about a minute.
       p.queue = new TranscriptionQueue({ root: join(root, "transcription"), engine, pathOf: (a) => this.#path(p, a), leaseMs: 60_000,
-        onChange: (job) => {
-          if (job.status !== "succeeded" || !job.outputTranscriptId || !this.#o.onTranscribed) return;
-          const sha = p.catalog.assets.find((a) => a.id === job.sourceAssetId)?.sha256;
-          for (const a of p.catalog.assets.filter((x) => x.sha256 === sha && !this.#isRemoved(p, x.id))) this.#o.onTranscribed({ courseId: a.courseId, assetId: a.id, transcriptId: job.outputTranscriptId, title: a.title });
-        }, ...(this.#o.contextFor ? { contextFor: this.#o.contextFor } : {}) });
+        ...(this.#o.contextFor ? { contextFor: this.#o.contextFor } : {}) });
       for (const d of catalog.downloads) if (d.status === "running" || d.status === "queued") { d.status = "failed"; d.errorCode = "RUN_INTERRUPTED"; }
       await this.#save(p);
       if (this.#closing) fail("SCOPE_VIOLATION", "앱이 종료 중입니다.");
@@ -291,14 +273,14 @@ export class MediaService {
    * WBS-069: the user's own corrections of one transcript version, kept as a
    * new "corrected" version with the same times. Nothing existing is changed.
    */
-  async saveCorrection(courseId: string, assetId: string, basedOnTranscriptId: string, texts: string[], engine: { name: string; version: string } = { name: MANUAL_ENGINE, version: "user" }): Promise<{ transcriptId: string }> {
+  async saveCorrection(courseId: string, assetId: string, basedOnTranscriptId: string, texts: string[]): Promise<{ transcriptId: string }> {
     const { p } = await this.#course(courseId);
     const asset = p.catalog.assets.find((a) => a.id === assetId && a.courseId === courseId) ?? fail("NOT_FOUND", "현재 과목의 원본이 아닙니다.");
     const base = (await this.list(courseId)).transcripts.find((t) => t.id === basedOnTranscriptId && t.sourceAssetId === assetId) ?? fail("NOT_FOUND", "고칠 전사 판을 찾지 못했습니다.");
     if (texts.length !== base.segments.length) fail("INVALID_REQUEST", "전사 문장 수가 바뀌었습니다. 다시 열어 고쳐 주세요.");
     const transcript = Transcript.parse({
       schemaVersion: SCHEMA_VERSION, id: randomUUID(), sourceAssetId: assetId, kind: "corrected",
-      engine, parametersHash: createHash("sha256").update(engine.name).digest("hex"),
+      engine: { name: MANUAL_ENGINE, version: "user" }, parametersHash: createHash("sha256").update(MANUAL_ENGINE).digest("hex"),
       basedOnTranscriptId, language: base.language, createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       segments: base.segments.map((segment, i) => ({ startMs: segment.startMs, endMs: segment.endMs, text: texts[i]!.trim() })),
     });
@@ -309,105 +291,6 @@ export class MediaService {
     p.catalog.corrections.push({ sha256: asset.sha256, transcriptId: transcript.id });
     await this.#save(p);
     return { transcriptId: transcript.id };
-  }
-
-  /**
-   * WBS-083: Claude Code fixes misheard words of one transcript version,
-   * sentence by sentence with the course's material titles as context, kept
-   * as a new corrected version (times unchanged). Sentences without an answer
-   * stay as they were.
-   */
-  async autoCorrect(courseId: string, assetId: string, transcriptId: string, signal: AbortSignal): Promise<{ transcriptId: string; changed: number }> {
-    const run = this.#o.correct ?? fail("INVALID_REQUEST", "자동 교정을 쓸 수 없습니다.");
-    const asset = (await this.#course(courseId)).p.catalog.assets.find((a) => a.id === assetId && a.courseId === courseId) ?? fail("NOT_FOUND", "현재 과목의 원본이 아닙니다.");
-    const base = (await this.list(courseId)).transcripts.find((t) => t.id === transcriptId && t.sourceAssetId === assetId) ?? fail("NOT_FOUND", "전사 판을 찾지 못했습니다.");
-    const context = await (this.#o.contextFor?.(asset) ?? Promise.resolve(""));
-    const lines = base.segments.map((s) => s.text);
-    const out: string[] = [];
-    let changed = 0;
-    for (let at = 0; at < lines.length; at += TRANSLATE_BATCH) {
-      const batch = lines.slice(at, at + TRANSLATE_BATCH);
-      const fixed = await run({ title: asset.title, context, lines: batch, signal });
-      batch.forEach((line, i) => { const t = line.trim() ? fixed[i] ?? line : line; if (t !== line) changed++; out.push(t); });
-    }
-    const saved = await this.saveCorrection(courseId, assetId, transcriptId, out, { name: AUTO_CORRECTION_ENGINE, version: "claude-code-changed-lines" });
-    return { ...saved, changed };
-  }
-
-  /** One Claude Code request (readable note or announcement search) at a time. */
-  #claudeRun: AbortController | undefined;
-  /** WBS-073: what the running Claude Code request is, for the queue screen. */
-  #claudeLabel: { what: string; courseId: string; title: string; startedAt: string } | undefined;
-  /**
-   * WBS-069: on request, a readable note of one transcript version made by the
-   * official Claude Code with the user's subscription. Kept as the original's
-   * "readable_app" document (replacing an earlier one); the transcript stays.
-   */
-  async makeReadable(courseId: string, assetId: string, transcriptId: string): Promise<{ doc: "readable_app" }> {
-    if (!this.#o.readable) fail("NOT_FOUND", "정리본 만들기를 쓸 수 없습니다.");
-    if (this.#claudeRun) fail("RUN_ALREADY_ACTIVE", "Claude Code 요청이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
-    const { p } = await this.#course(courseId);
-    const asset = p.catalog.assets.find((a) => a.id === assetId && a.courseId === courseId) ?? fail("NOT_FOUND", "현재 과목의 원본이 아닙니다.");
-    const version = (await this.list(courseId)).transcripts.find((t) => t.id === transcriptId && t.sourceAssetId === assetId) ?? fail("NOT_FOUND", "전사 판을 찾지 못했습니다.");
-    const stamp = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-    const text = version.segments.filter((s) => s.text.trim()).map((s) => `[${stamp(s.startMs)}] ${s.text.trim()}`).join("\n");
-    if (!text) fail("INVALID_REQUEST", "정리할 전사 내용이 없습니다.");
-    const abort = new AbortController();
-    this.#claudeRun = abort;
-    this.#claudeLabel = { what: "정리본 만들기", courseId, title: asset.title, startedAt: new Date().toISOString() };
-    try {
-      const note = withoutTimestamps((await this.#o.readable({ title: asset.title, text, signal: abort.signal })).trim()).trim();
-      if (!note) fail("INVALID_REQUEST", "정리본이 비어 있습니다. 다시 시도하세요.");
-      if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
-      const dir = this.#importDir(p, asset.sha256);
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await writeFile(join(dir, "readable_app.txt"), note, { mode: 0o600 });
-      const record = p.catalog.imports.find((i) => i.sha256 === asset.sha256);
-      if (record) { if (!record.docs.includes("readable_app")) record.docs.push("readable_app"); }
-      else p.catalog.imports.push(Imported.parse({ sha256: asset.sha256, docs: ["readable_app"], createdAt: new Date().toISOString() }));
-      await this.#save(p);
-      return { doc: "readable_app" };
-    } finally { this.#claudeRun = undefined; this.#claudeLabel = undefined; }
-  }
-
-  /** WBS-070: candidates only; nothing is saved until the user confirms some. */
-  async findMentions(courseId: string, assetId: string, transcriptId: string): Promise<{ candidates: MentionCandidate[] }> {
-    if (!this.#o.mentions) fail("NOT_FOUND", "과제·시험 안내 찾기를 쓸 수 없습니다.");
-    if (this.#claudeRun) fail("RUN_ALREADY_ACTIVE", "Claude Code 요청이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
-    const { p } = await this.#course(courseId);
-    const asset = p.catalog.assets.find((a) => a.id === assetId && a.courseId === courseId) ?? fail("NOT_FOUND", "현재 과목의 원본이 아닙니다.");
-    const version = (await this.list(courseId)).transcripts.find((t) => t.id === transcriptId && t.sourceAssetId === assetId) ?? fail("NOT_FOUND", "전사 판을 찾지 못했습니다.");
-    const stamp = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, "0")}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
-    const text = version.segments.filter((x) => x.text.trim()).map((x) => `[${stamp(x.startMs)}] ${x.text.trim()}`).join("\n");
-    if (!text) fail("INVALID_REQUEST", "찾을 전사 내용이 없습니다.");
-    const abort = new AbortController();
-    this.#claudeRun = abort;
-    this.#claudeLabel = { what: "과제·시험 안내 찾기", courseId, title: asset.title, startedAt: new Date().toISOString() };
-    try {
-      const candidates = await this.#o.mentions({ title: asset.title, text, transcript: version, signal: abort.signal });
-      if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
-      return { candidates };
-    } finally { this.#claudeRun = undefined; this.#claudeLabel = undefined; }
-  }
-
-  /** WBS-070: the confirmed ones, with their evidence checked against the transcript again. */
-  async addMentions(courseId: string, assetId: string, candidates: MentionCandidate[]): Promise<{ mentions: LectureMention[] }> {
-    const { p } = await this.#course(courseId);
-    if (!p.catalog.assets.some((a) => a.id === assetId && a.courseId === courseId)) fail("NOT_FOUND", "현재 과목의 원본이 아닙니다.");
-    const transcripts = (await this.list(courseId)).transcripts.filter((t) => t.sourceAssetId === assetId);
-    const confirmedAt = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-    const added: LectureMention[] = [];
-    for (const c of candidates) {
-      const segment = transcripts.find((t) => t.id === c.transcriptId)?.segments.find((x) => x.startMs === c.startMs);
-      if (!segment) fail("INVALID_REQUEST", "근거 시각이 전사와 맞지 않습니다. 다시 찾아 주세요.");
-      // The same announcement at the same time is kept once.
-      if ([...p.catalog.mentions, ...added].some((m) => m.assetId === assetId && m.startMs === c.startMs && m.title === c.title)) continue;
-      added.push(LectureMention.parse({ ...c, quote: segment.text.slice(0, 1000), id: randomUUID(), courseId, assetId, confirmedAt }));
-    }
-    if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
-    p.catalog.mentions.push(...added);
-    await this.#save(p);
-    return { mentions: added };
   }
 
   async mentions(courseId: string): Promise<{ mentions: LectureMention[] }> {
@@ -429,53 +312,26 @@ export class MediaService {
     return join(p.root, "translations", `${Id.parse(transcriptId)}.${language}.json`);
   }
 
-  /** WBS-071: a translation made before, or nothing. */
-  async translation(courseId: string, assetId: string, transcriptId: string, language: PreferredLanguage): Promise<{ texts?: string[] }> {
+  /** Translations of a version that an earlier version of the app made: which languages, and the text in one of them. */
+  async translation(courseId: string, assetId: string, transcriptId: string, language?: PreferredLanguage): Promise<{ languages: PreferredLanguage[]; language?: PreferredLanguage; texts?: string[] }> {
     const { p } = await this.#course(courseId);
     const version = (await this.list(courseId)).transcripts.find((t) => t.id === transcriptId && t.sourceAssetId === assetId);
     if (!version) fail("NOT_FOUND", "전사 판을 찾지 못했습니다.");
-    try {
-      const texts = z.array(z.string()).parse(JSON.parse(await readFile(this.#translationFile(p, transcriptId, language), "utf8")));
-      return texts.length === version.segments.length ? { texts } : {};
-    } catch { return {}; }
-  }
-
-  /**
-   * WBS-071: on request, the version translated sentence by sentence through
-   * Claude Code, in batches. A sentence that did not come back keeps its
-   * original text (and is counted), so times and order always match. Saved
-   * for next time; the transcript itself is unchanged.
-   */
-  async translate(courseId: string, assetId: string, transcriptId: string, language: PreferredLanguage): Promise<{ texts: string[]; untranslated: number }> {
-    const run = this.#o.translate;
-    if (!run) fail("NOT_FOUND", "번역을 쓸 수 없습니다.");
-    if (this.#claudeRun) fail("RUN_ALREADY_ACTIVE", "Claude Code 요청이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.");
-    const { p } = await this.#course(courseId);
-    const version = (await this.list(courseId)).transcripts.find((t) => t.id === transcriptId && t.sourceAssetId === assetId) ?? fail("NOT_FOUND", "전사 판을 찾지 못했습니다.");
-    const abort = new AbortController();
-    this.#claudeRun = abort;
-    this.#claudeLabel = { what: "전사 번역", courseId, title: p.catalog.assets.find((a) => a.id === assetId)?.title ?? "전사", startedAt: new Date().toISOString() };
-    try {
-      const texts: string[] = [];
-      let untranslated = 0;
-      for (let at = 0; at < version.segments.length; at += TRANSLATE_BATCH) {
-        const batch = version.segments.slice(at, at + TRANSLATE_BATCH).map((s) => s.text);
-        const blanks = batch.map((t) => !t.trim());
-        const out = batch.some((t) => t.trim()) ? await run({ language, lines: batch, signal: abort.signal }) : [];
-        batch.forEach((original, i) => { const t = blanks[i] ? original : out[i]; if (t === undefined) untranslated++; texts.push(t ?? original); });
-      }
-      if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
-      const file = this.#translationFile(p, transcriptId, language);
-      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-      await writeFile(file, JSON.stringify(texts), { mode: 0o600 });
-      return { texts, untranslated };
-    } finally { this.#claudeRun = undefined; this.#claudeLabel = undefined; }
+    const found: { language: PreferredLanguage; texts: string[] }[] = [];
+    for (const code of PreferredLanguage.options) {
+      try {
+        const texts = z.array(z.string()).parse(JSON.parse(await readFile(this.#translationFile(p, transcriptId, code), "utf8")));
+        if (texts.length === version.segments.length) found.push({ language: code, texts });
+      } catch { /* none in this language */ }
+    }
+    const chosen = found.find((f) => f.language === language) ?? found[0];
+    return { languages: found.map((f) => f.language), ...(chosen ?? {}) };
   }
 
   /**
    * WBS-073: everything running or waiting on this Mac for the current
    * account, in the order it will run: transcriptions (one at a time, oldest
-   * first), video downloads and the Claude Code request.
+   * first) and video downloads.
    */
   async queue(): Promise<IpcResponse<"media.queue">> {
     const p = await this.#activate(), courses = await this.#o.courses();
@@ -496,8 +352,6 @@ export class MediaService {
       items.push({ kind: "download", id: d.id, courseId: d.courseId, ...(courseTitle ? { courseTitle } : {}), title: d.title, status: d.status === "running" ? "running" : "queued",
         ...(d.receivedBytes !== undefined && d.totalBytes ? { progress: Math.min(1, d.receivedBytes / d.totalBytes) } : {}) });
     }
-    const claude = this.#claudeLabel;
-    if (claude) { const courseTitle = titleOf(claude.courseId); items.push({ kind: "claude", id: claude.startedAt, courseId: claude.courseId, ...(courseTitle ? { courseTitle } : {}), title: `${claude.what} · ${claude.title}`, status: "running" }); }
     if (p.key !== this.#o.accountKey()) fail("SCOPE_VIOLATION", "계정이 바뀌었습니다.");
     return { transcriptionPaused: p.queue.paused, items };
   }
@@ -676,7 +530,6 @@ export class MediaService {
   }
   async stop() {
     this.#closing = true;
-    this.#claudeRun?.abort();
     await this.#activation.catch(() => {});
     for (const d of this.#downloads.values()) d.abort.abort();
     await Promise.allSettled([...this.#downloads.values()].map((d) => d.done));

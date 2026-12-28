@@ -1,7 +1,7 @@
 import { courseLabel, courseTitleParts, duplicateCourseNames } from "@learningxxx/contracts";
 import { CourseName } from "./CourseName.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Course, IpcResponse, LectureMention, MediaAsset, PreferredLanguage } from "@learningxxx/contracts";
+import type { Course, IpcResponse, LectureMention, MediaAsset } from "@learningxxx/contracts";
 import { FIXTURE_MANIFEST, loadFixtureAsset } from "./fixtures.ts";
 import { invoke, onHostPush } from "./host-api.ts";
 import { onAssistNavigation, type AssistNavigation } from './assist-navigation.ts';
@@ -44,7 +44,7 @@ import { ThemeToggle } from "./ThemeControls.tsx";
 import { syncStatusText } from "./sync-status.ts";
 import { Viewer } from "./Viewer.tsx";
 import type { PageSnapshot } from "./PdfView.tsx";
-import type { PdfTranslator } from "./PdfTranslation.tsx";
+import type { PdfCopyLoader } from "./PdfTranslation.tsx";
 import type { PageLocation, SelectedText, SelectionIntent, SelectionRequest } from "./selection.ts";
 
 /** `?fixture` shows the synthetic course (WBS-013); otherwise material comes from the host's local library (WBS-012). */
@@ -351,21 +351,9 @@ export function App() {
     },
     [library],
   );
-  // WBS-072: translated copies of PDFs in the preferred language (read again when settings change).
-  const [language, setLanguage] = useState<PreferredLanguage>();
-  useEffect(() => {
-    if (!IN_APP || FIXTURE_MODE) return;
-    const read = () => void invoke("app.preferences", {}).then((r) => { if (r.ok) setLanguage(r.data.language); });
-    read(); window.addEventListener("learningxxx:preferences", read);
-    return () => window.removeEventListener("learningxxx:preferences", read);
-  }, []);
+  // Translated copies of PDFs that earlier versions of the app made.
   const courseId = library?.course.id;
-  const translator = useMemo<PdfTranslator | undefined>(() => courseId && language ? {
-    language,
-    get: (assetId) => invoke("library.pdfTranslation", { courseId, assetId, language }),
-    make: (assetId, from, to) => invoke("library.translatePdf", { courseId, assetId, language, from, to }),
-    cancel: () => void invoke("library.cancelPdfTranslation", {}),
-  } : undefined, [courseId, language]);
+  const loadPdfCopy = useMemo<PdfCopyLoader | undefined>(() => courseId ? (assetId, language) => invoke("library.pdfTranslation", { courseId, assetId, ...(language ? { language } : {}) }) : undefined, [courseId]);
   const collectButton = IN_APP && !FIXTURE_MODE ? (
     <button aria-label={collecting ? "수집 중…" : "자료 수집"} title={collecting ? "수집 중…" : "자료 수집"} onClick={() => void collect()} disabled={collecting}><Icon name="refresh" /><span>{collecting ? "수집 중…" : "자료 수집"}</span></button>
   ) : null;
@@ -452,7 +440,7 @@ export function App() {
     return { courseId: next.course.id, ...(entry ? { resourceId: entry.resource.id } : {}), ...(request.tab ? { tab: request.tab } : {}) };
   };
   useEffect(() => onAssistNavigation(request => assistHandler.current!(request)), []);
-  const materialViewer = <Viewer courseTitle={activeCourseTitle} separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} translator={translator} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
+  const materialViewer = <Viewer courseTitle={activeCourseTitle} separateSubmission={!!assignmentScope || selectedItem?.kind === "quiz"} entry={sectionEntry} lms={sectionEntry?.resource.source==='manual'&&library ? <ManualControls key={sectionEntry.resource.id} courseId={library.course.id} resourceId={sectionEntry.resource.id} weeks={weekList} weekId={sectionEntry.resource.weekId} onDone={(removed)=>{if(removed)setSelected(undefined);void refresh();}}/> : sectionEntry && selectedItem ? <><Badges item={selectedItem}/>{selectedItem.moduleItemId ? <ViewRecordNote view={learning.views[selectedItem.moduleItemId]} onRetry={()=>void recordView(selectedItem.moduleItemId!, true)}/> : null}</> : undefined} {...(library ? { loadAsset } : {})} loadPdfCopy={loadPdfCopy} open={openPdfInBrowser} now={now} onSelectionAction={selectAction} location={location} onPage={onPage} onSnapshot={onSnapshot}
     empty={library ? <WeekTasks library={library} status={learning.status} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} onSelect={selectEntry} onOpenQuiz={(item) => void openQuiz(item)} /> : undefined} />;
 
   return (

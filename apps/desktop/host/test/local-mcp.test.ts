@@ -102,10 +102,71 @@ test("a damaged connection file counts as switched off", () => {
 });
 
 test("tools refuse unknown names and wrong arguments in words, and pass on the app's own message", async () => {
-  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); } });
+  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); }, folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done" });
   await assert.rejects(run("submit", {}), /없는 도구/);
   await assert.rejects(run("today", { noticeDays: 0 }), /noticeDays/);
   await assert.rejects(run("courses", {}), /앱의 말/);
+});
+
+const A = "11111111-1111-4111-8111-000000000001", B = "11111111-1111-4111-8111-000000000002";
+const NOTICE = { courseId: A, course: "논리회로 (01분반)", resourceId: A, title: "휴강 안내", postedAt: "2026-10-09T01:00:00Z", text: "수요일 휴강" };
+function tools(pages: string[] = []) {
+  const root = folder(), asked: string[] = [];
+  const file = (name: string, week?: string) => ({ path: join(root, name), folder: root, name, category: "material", week });
+  const run = createToolRunner({
+    handle: async (e) => { asked.push(JSON.stringify(e)); return { ok: true, data: {} }; },
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로 (01분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: B, course: "논리회로 (02분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: root, course: "자료구조", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [NOTICE, { ...NOTICE, courseId: B, title: "과제 안내" }] }),
+    folder: async () => ({ files: [file("OT.pdf", "1주차"), file("진리표.pdf", "2주차"), file("10강.pdf", "10주차"), file("강의 계획서.md")], learning: "# 학습 현황" }),
+    locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done",
+  });
+  return { run, root, asked };
+}
+
+test("a course is found by a part of its name; an unclear or unknown one is asked back", async () => {
+  const { run } = tools();
+  assert.equal(JSON.parse(await run("materials", { course: "자료 구조" })).과목, "자료구조");
+  assert.equal(JSON.parse(await run("materials", { course: "02분반" })).과목, "논리회로 (02분반)");
+  for (const said of ["논리회로 02분반", "02분반 논리회로", "논리회로(02 분반)"]) assert.equal(JSON.parse(await run("materials", { course: said })).과목, "논리회로 (02분반)", said);
+  await assert.rejects(run("materials", { course: "?" }), /과목이 없습니다/);
+  await assert.rejects(run("materials", { course: "논리회로" }), /여럿입니다: 논리회로 \(01분반\), 논리회로 \(02분반\)/);
+  await assert.rejects(run("materials", { course: "물리" }), /수강 과목: .*자료구조/);
+});
+
+test("materials narrow to a week by its number, and 1 is not 10", async () => {
+  const { run } = tools(), names = async (week?: string) => (JSON.parse(await run("materials", { course: "자료구조", ...(week ? { week } : {}) })).폴더 as { 파일: { 이름: string }[] }[]).flatMap((f) => f.파일.map((x) => x.이름));
+  assert.equal((await names()).length, 4);
+  assert.deepEqual(await names("1"), ["OT.pdf"]);
+  assert.deepEqual(await names("제2주차"), ["진리표.pdf"]);
+  await assert.rejects(names("5주차"), /파일이 있는 주차: 1주차, 2주차, 10주차/);
+});
+
+test("a PDF is read page by page with its page numbers, and says how to go on", async () => {
+  const { run, root } = tools(["첫 쪽", "", "가".repeat(9_000), "나".repeat(9_000), "끝"]), path = join(root, "a.pdf");
+  writeFileSync(path, "%PDF");
+  const start = await run("read_material", { path });
+  assert.match(start, /전체 5쪽 중 1–3쪽 \(이어서 읽기: pages "4-5"\)/);
+  assert.match(start, /=== 2쪽 ===\n\(글자 없음/);
+  assert.match(await run("read_material", { path, pages: "5" }), /5–5쪽\n\n=== 5쪽 ===\n끝/);
+  assert.match(await run("read_material", { path, pages: "4-99" }), /4–5쪽/);
+  await assert.rejects(run("read_material", { path, pages: "6" }), /1쪽부터 5쪽까지/);
+});
+
+test("text files are read in parts; other files point to the path; outside files are refused", async () => {
+  const { run, root } = tools(), note = join(root, "전사.md"), page = join(root, "초안.html"), slides = join(root, "a.pptx");
+  writeFileSync(note, "가".repeat(20_000)); writeFileSync(page, "<p>본문</p><script>x</script>"); writeFileSync(slides, "x");
+  assert.match(await run("read_material", { path: note }), /전체 20000자 중 0–14000자 \(이어서 읽기: from 14000\)/);
+  assert.match(await run("read_material", { path: note, from: 14_000 }), /14000–20000자\n/);
+  assert.match(await run("read_material", { path: page }), /\n\n본문$/);
+  await assert.rejects(run("read_material", { path: slides }), /직접 열어 보세요/);
+  await assert.rejects(run("read_material", { path: "/etc/nope" }), /그런 파일이 없습니다/);
+});
+
+test("notices narrow by course and title; status can be read again from the LMS", async () => {
+  const { run, asked } = tools();
+  assert.deepEqual((JSON.parse(await run("notices", { title: "휴강안내" })).공지 as { 본문: string }[]).map((n) => n.본문), ["수요일 휴강"]);
+  assert.deepEqual((JSON.parse(await run("notices", { course: "02분반" })).공지 as { 제목: string }[]).map((n) => n.제목), ["과제 안내"]);
+  assert.match(await run("learning_status", { course: "자료구조", refresh: true }), /# 학습 현황/);
+  assert.match(asked[0]!, /"learning.status".*"refresh":true/);
 });
 
 test("the relay carries none of the app: no Electron, no data code", () => {

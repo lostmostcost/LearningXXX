@@ -1,7 +1,7 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type MediaAsset } from "@learningxxx/contracts";
-import type { CollectionManifest, IpcResult } from '@learningxxx/contracts';
+import type { CollectionManifest, Course, IpcResult } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
@@ -14,7 +14,7 @@ import { courseLabel, duplicateCourseNames, qualifiedCourseTitle } from "@learni
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
-import { statSync, statfsSync } from "node:fs";
+import { existsSync, statSync, statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
@@ -65,7 +65,8 @@ import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
 import { LocalMcp } from "./mcp/local-server.ts";
-import { createToolRunner } from "./mcp/run-tools.ts";
+import { WorkingCopy } from "./working-copy.ts";
+import { createToolRunner, toolError } from "./mcp/run-tools.ts";
 import { BACKGROUND_ARG } from "./mcp/wire.ts";
 import { summaryFiles } from "./drive/summary-files.ts";
 import { OwnTasks } from "./own-tasks.ts";
@@ -261,6 +262,8 @@ app.whenReady().then(async () => {
   let refreshMenuBar: (() => Promise<void>) | undefined;
   /** How the last whole collection went, for the menu bar. */
   let syncNote: string | undefined;
+  /** `~/YOLO UNIV`, all courses; nothing while Claude Code is not connected. */
+  let refreshWorkingCopy: (() => Promise<void>) | undefined;
   const library = new LibraryService({
     root: join(dataRoot, "library"),
     extend: (manifest) => externals ? externals.merge(manifest) : Promise.resolve(manifest),
@@ -281,6 +284,7 @@ app.whenReady().then(async () => {
       }
       syncNote = signIn ? `${at} 수집 멈춤 · 학교 로그인이 필요합니다` : failed === 0 ? `${at} 수집 완료` : failed < courses ? `${at} 수집 일부 완료 (${courses - failed}/${courses}과목)` : `${at} 수집 실패`;
       void refreshMenuBar?.();
+      void refreshWorkingCopy?.().catch(() => undefined);
     },
     // One login window at a time; the user signs in there and runs collection again.
     openLogin: () => {
@@ -1006,6 +1010,73 @@ app.whenReady().then(async () => {
   }
   // WBS-061: read once; a development run shows which code it is in the top bar.
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
+  /** One course as readable folders and files: for Drive, and for `~/YOLO UNIV` on this Mac. */
+  const projectionOf = async (course: Course, terms: Record<string, string>, { recordings: withRecordings, videos }: { recordings: boolean; videos: boolean }) => {
+    let sure = true;
+    const read = async <T,>(work: () => Promise<T> | T, fallback: T): Promise<T> => { try { return await work(); } catch { sure = false; return fallback; } };
+    const manifest = await library.manifest(course.id).catch(() => undefined);
+    if (!manifest) return undefined;
+    const label = terms[course.termId] ??= termLabel(manifest);
+    const notes = [...await read(() => notesFor(course.id), []), ...await read(() => memos.notes(course.id), []), ...await read(() => study.weekNotes(course.id), [])];
+    let originals: { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] = [];
+    if (withRecordings || videos) {
+      const listed = await read(() => media.list(course.id), undefined);
+      const status = await learning.status(course.id).catch(() => undefined);
+      originals = (await read(() => media.originals(course.id), [])).filter((o) => o.asset.source.type === "recording" ? withRecordings : o.asset.source.type === "lms_video" && videos)
+        .map((o) => ({ ...o, weekId: mediaWeek(o.asset, { manifest, media: listed, learning: status }), modifiedAt: o.asset.createdAt }));
+    }
+    const drafts = await read(() => assignments.driveFiles(course.id).map((d) => {
+      const pdf = d.pdf ? (() => { try { const st = statSync(d.pdf!.path); return { path: d.pdf!.path, fingerprint: `${st.size}:${st.mtimeMs}` }; } catch { return undefined; } })() : undefined;
+      return { ...d, pdf };
+    }), []);
+    const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
+    const rawVault = await read(() => assignmentDir!.raw(course.id), { folders: new Map<string, { id: string; kind: "lms" | "custom"; title: string }>(), files: [] });
+    const assignmentFiles = rawVault.files.map((file) => ({ file, folderTitle: rawVault.folders.get(file.folderId)?.title ?? "과제" }));
+    const learningText = learningDoc(qualifiedCourseTitle(manifest.course.title), await read(() => learning.status(course.id), undefined));
+    const projection = projectCourse({
+      manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
+      syllabus: syllabusDoc(qualifiedCourseTitle(manifest.course.title), await read(() => syllabus.get(course.id), undefined), await read(() => timetable.meetings(course.id), [])),
+      learning: learningText,
+      originals, drafts, artifacts: outputs, assignmentFiles, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
+    });
+    return { projection, sure, learning: learningText?.text };
+  };
+  // The readable copy on this Mac, kept while the student's Claude Code is connected.
+  const workingCopy = new WorkingCopy({ root: join(agent ? app.getPath("userData") : homedir(), "YOLO UNIV"), stateFile: join(dataRoot, "working-copy.json") });
+  const courseFolder = async (courseId: string) => {
+    const course = (await library.courses()).find((c) => c.id === courseId), one = course && await projectionOf(course, {}, { recordings: false, videos: false });
+    if (!one) throw toolError("이 과목은 아직 자료를 모으지 않았습니다. collect_now로 가져오거나 앱에서 자료 수집을 눌러 주세요.", "NOT_FOUND");
+    await workingCopy.sync([one.projection], new Set(one.sure ? [courseId] : []));
+    const weeks = new Map((await library.manifest(courseId))?.weeks.map((w) => [w.id, w.label]));
+    return {
+      learning: one.learning,
+      files: one.projection.entries.map((e) => ({ path: join(workingCopy.root, ...e.folder, e.name), folder: join(workingCopy.root, ...e.folder), name: e.name, category: e.category, week: e.weekId ? weeks.get(e.weekId) : undefined })).filter((f) => existsSync(f.path)),
+    };
+  };
+  refreshWorkingCopy = async () => {
+    if (!localMcp.status().enabled) return;
+    const account = library.accountKey(), projections: CourseProjection[] = [], sure = new Set([""]);
+    for (const course of (await library.courses()).filter((c) => c.accountKey === account)) {
+      const one = await projectionOf(course, {}, { recordings: false, videos: false });
+      if (one) { projections.push(one.projection); if (one.sure) sure.add(course.id); }
+    }
+    await workingCopy.sync(projections, sure, summaryFiles(await briefing(), projections, "file"));
+  };
+  /** Every course read again from the LMS, its progress included. One at a time; it goes on when the answer could not wait for it. */
+  let collecting: Promise<void> | undefined;
+  const collect = async () => {
+    collecting ??= (async () => {
+      if (!library.busy) await library.run({ scope: "all_courses" }, { quiet: true }).catch((error: unknown) => {
+        // Quiet: no login window opens behind the student's Claude Code.
+        if ((error as { appError?: { code?: string } }).appError?.code !== "AUTH_REQUIRED") throw error;
+        throw toolError("학교 로그인이 풀려 있어 가져올 수 없습니다. YOLO UNIV 앱의 설정 → 계정 연결에서 학교 로그인을 저장하거나, 앱에서 자료 수집을 눌러 로그인해 주세요.", "AUTH_REQUIRED");
+      });
+      while (library.busy) await new Promise((r) => setTimeout(r, 500));
+      const account = library.accountKey();
+      for (const course of (await library.courses()).filter((c) => c.accountKey === account)) await learning.status(course.id, true).catch(() => undefined);
+    })().finally(() => { collecting = undefined; });
+    return Promise.race([collecting.then(() => "done" as const), new Promise<"running">((r) => setTimeout(() => r("running"), 55_000))]);
+  };
   // Google Drive sync: the student's own Google account, files in their own Drive (folders by term/course/week).
   driveSync = new DriveSync({
     root: join(dataRoot, "drive-sync"), dataRoot,
@@ -1048,33 +1119,10 @@ app.whenReady().then(async () => {
     project: async ({ terms, recordings: withRecordings, videos }) => {
       const courses: CourseProjection[] = [], certain = new Set<string>(), next = { ...terms };
       for (const course of await library.courses()) {
-        let sure = true;
-        const read = async <T,>(work: () => Promise<T> | T, fallback: T): Promise<T> => { try { return await work(); } catch { sure = false; return fallback; } };
-        const manifest = await library.manifest(course.id).catch(() => undefined);
-        if (!manifest) continue;
-        const label = next[course.termId] ??= termLabel(manifest);
-        const notes = [...await read(() => notesFor(course.id), []), ...await read(() => memos.notes(course.id), []), ...await read(() => study.weekNotes(course.id), [])];
-        let originals: { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] = [];
-        if (withRecordings || videos) {
-          const listed = await read(() => media.list(course.id), undefined);
-          const status = await learning.status(course.id).catch(() => undefined);
-          originals = (await read(() => media.originals(course.id), [])).filter((o) => o.asset.source.type === "recording" ? withRecordings : o.asset.source.type === "lms_video" && videos)
-            .map((o) => ({ ...o, weekId: mediaWeek(o.asset, { manifest, media: listed, learning: status }), modifiedAt: o.asset.createdAt }));
-        }
-        const drafts = await read(() => assignments.driveFiles(course.id).map((d) => {
-          const pdf = d.pdf ? (() => { try { const st = statSync(d.pdf!.path); return { path: d.pdf!.path, fingerprint: `${st.size}:${st.mtimeMs}` }; } catch { return undefined; } })() : undefined;
-          return { ...d, pdf };
-        }), []);
-        const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
-        const rawVault = await read(() => assignmentDir!.raw(course.id), { folders: new Map<string, { id: string; kind: "lms" | "custom"; title: string }>(), files: [] });
-        const assignmentFiles = rawVault.files.map((file) => ({ file, folderTitle: rawVault.folders.get(file.folderId)?.title ?? "과제" }));
-        courses.push(projectCourse({
-          manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
-          syllabus: syllabusDoc(qualifiedCourseTitle(manifest.course.title), await read(() => syllabus.get(course.id), undefined), await read(() => timetable.meetings(course.id), [])),
-          learning: learningDoc(qualifiedCourseTitle(manifest.course.title), await read(() => learning.status(course.id), undefined)),
-          originals, drafts, artifacts: outputs, assignmentFiles, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
-        }));
-        if (sure) certain.add(course.id);
+        const one = await projectionOf(course, next, { recordings: withRecordings, videos });
+        if (!one) continue;
+        courses.push(one.projection);
+        if (one.sure) certain.add(course.id);
       }
       // Originals stay in Drive after the app tidies them from this Mac, or after uploading them is turned off.
       const account = library.accountKey();
@@ -1141,7 +1189,7 @@ app.whenReady().then(async () => {
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
     "mcp.status": async () => mcpStatus(),
-    "mcp.setEnabled": async ({ enabled }) => { await localMcp.setEnabled(enabled); return mcpStatus(); },
+    "mcp.setEnabled": async ({ enabled }) => { await localMcp.setEnabled(enabled); if (enabled) void refreshWorkingCopy?.().catch(() => undefined); return mcpStatus(); },
     "tasks.list": () => ownTasks.list(),
     "tasks.save": (request) => ownTasks.save(request),
     "tasks.remove": ({ id }) => ownTasks.remove(id),
@@ -1265,8 +1313,8 @@ app.whenReady().then(async () => {
     }
     return dispatch(envelope);
   });
-  runTool = createToolRunner({ handle: dispatch, briefing });
-  if (!diagnostic) await localMcp.resume();
+  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect });
+  if (!diagnostic) { await localMcp.resume(); void refreshWorkingCopy().catch(() => undefined); }
   const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
   if (filesSmokeDir !== undefined) {
     await runFilesSmoke(uiEntry, filesSmokeDir);

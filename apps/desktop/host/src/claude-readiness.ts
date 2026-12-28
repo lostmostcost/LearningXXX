@@ -22,7 +22,7 @@ const FRESH_MS = 60_000;
 
 export const READINESS_MESSAGES = {
   ready: "Claude Code가 구독 계정으로 로그인돼 있습니다.",
-  not_installed: "이 Mac에 Claude Code가 없습니다. 설치하고 구독 계정으로 로그인하면 채팅·정리본·번역을 쓸 수 있습니다.",
+  not_installed: "이 Mac에 Claude Code가 없습니다. 설치하고 구독 계정으로 로그인하면 YOLO UNIV의 자료로 공부하고 과제할 수 있습니다.",
   not_logged_in: "Claude Code는 설치돼 있지만 구독 계정으로 로그인돼 있지 않습니다.",
   blocked: "API 키 또는 다른 공급자 설정이 켜져 있어 구독 로그인으로 실행할 수 없습니다. 해당 환경변수를 지우고 앱을 다시 실행하세요.",
   failed: "Claude Code 상태를 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.",

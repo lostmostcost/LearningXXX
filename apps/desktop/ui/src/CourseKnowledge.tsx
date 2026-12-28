@@ -1,60 +1,60 @@
-import { CourseName } from "./CourseName.tsx";
-import { Details } from './Details.tsx';
-import { useCallback, useEffect, useState } from 'react';
-import type { IpcResponse } from '@learningxxx/contracts';
+import { useEffect, useState } from 'react';
+import type { IpcResponse, Week } from '@learningxxx/contracts';
+import { CourseName } from './CourseName.tsx';
 import { invoke } from './host-api.ts';
 import { MarkdownAnswer } from './MarkdownAnswer.tsx';
 import { formatSeoul } from './library.ts';
-import { StudyNotes } from './StudyNotes.tsx';
-import type { Week } from '@learningxxx/contracts';
+import { examRangeLabel } from './exam-range.ts';
 
-type Knowledge = IpcResponse<'course.knowledge'>;
+type Saved = IpcResponse<'course.knowledge'> & IpcResponse<'study.list'>;
+const LABEL = { review: '복습 노트', preview: '예습 노트' } as const;
 
 /**
- * WBS-082: the course summary file (course.md). Claude Code writes it on
- * request from the syllabus, the week-by-week material and the lecture
- * transcripts; the course chat reads it first. Made again whenever the
- * student asks, e.g. after new material or recordings.
+ * The 복습·시험 tab. Studying happens in the student's own Claude Code, which
+ * saves its notes among the course's files; this says how to start, and keeps
+ * the notes earlier versions of the app made readable.
  */
 export function CourseKnowledge({ courseId, courseTitle, weeks = [], weekId }: { courseId: string; courseTitle: string; weeks?: readonly Week[]; weekId?: string | undefined }) {
-  const [activity, setActivity] = useState<"summary" | "week" | "exam">("summary");
-  const [state, setState] = useState<Knowledge>();
-  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<Saved>();
   const [error, setError] = useState('');
-  const load = useCallback(async () => {
-    try { const r = await invoke('course.knowledge', { courseId });
-      if (r.ok) { setState(r.data); setBusy(r.data.running); } else setError(r.error.message);
-    } catch { setError('과목 정리를 불러오지 못했습니다. 다시 시도하세요.'); }
-  }, [courseId]);
-  useEffect(() => { setState(undefined); setError(''); void load(); }, [load]);
-
-  const make = async () => {
-    setBusy(true); setError('');
-    try { const r = await invoke('course.makeKnowledge', { courseId });
-      if (r.ok) setState(r.data); else setError(r.error.message);
-    } catch { setError('과목 정리를 만들지 못했습니다. 다시 시도하세요.'); }
-    finally { setBusy(false); }
-  };
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setSaved(undefined); setError('');
+    void Promise.all([invoke('course.knowledge', { courseId }), invoke('study.list', { courseId })]).then(([knowledge, study]) => {
+      if (!alive) return;
+      if (!knowledge.ok) setError(knowledge.error.message);
+      else if (!study.ok) setError(study.error.message);
+      else setSaved({ ...knowledge.data, ...study.data });
+    }).catch(() => { if (alive) setError('만들어 둔 노트를 불러오지 못했습니다.'); });
+    return () => { alive = false; };
+  }, [courseId, reload]);
+  const ordered = weeks.toSorted((a, b) => a.order - b.order);
+  const place = (id: string) => ordered.findIndex((w) => w.id === id);
+  const week = ordered.find((w) => w.id === weekId)?.label ?? ordered[0]?.label ?? '1주차';
+  const notes = saved?.notes.toSorted((a, b) => place(a.weekId) - place(b.weekId) || a.kind.localeCompare(b.kind)) ?? [];
+  const any = !!saved && (!!saved.markdown || !!notes.length || !!saved.exams.length);
 
   return <div className="course-knowledge">
     <div className="viewer-head"><h2><CourseName title={courseTitle} suffix=" 복습·시험"/></h2></div>
-    <nav className="recording-modes" aria-label="공부할 범위">
-      <button aria-pressed={activity === 'summary'} onClick={() => setActivity('summary')}>과목 요약</button>
-      {weeks.length > 0 && <><button aria-pressed={activity === 'week'} onClick={() => setActivity('week')}>주차별 노트</button>
-      <button aria-pressed={activity === 'exam'} onClick={() => setActivity('exam')}>시험 범위</button></>}
-    </nav>
-    <section hidden={activity !== 'summary'}>
-    <Details title="요약에 사용되는 자료"><p>강의계획서·주차 자료·전사로 만든 AI 요약입니다. 과목 채팅에서 참고합니다.</p></Details>
-    <div className="knowledge-actions">
-      {busy ? <><span role="status">만드는 중… 자료 양에 따라 1~3분 걸립니다.</span><button onClick={() => void invoke('course.cancelKnowledge', { courseId })}>멈추기</button></>
-        : <button className="primary-action" onClick={() => void make()}>{state?.markdown ? '다시 만들기' : '과목 정리 만들기'}</button>}
-      {state?.generatedAt ? <span className="meta">{formatSeoul(state.generatedAt)} 만듦{state.stale ? ' · 그 뒤 자료가 바뀌었습니다(다시 만들면 반영)' : ''}</span> : null}
-    </div>
-    {error ? <p className="chat-error" role="alert">{error}</p> : null}
-    {state?.meetings.length ? <p className="meta">수업 시간: {state.meetings.map((m) => `${m.day} ${m.start}–${m.end}${m.place ? ` ${m.place}` : ''}`).join(' · ')}</p> : null}
-    {state === undefined && !error ? <p className="meta" role="status">불러오는 중…</p> : state?.markdown ? <article className="knowledge-body"><MarkdownAnswer text={state.markdown} /></article>
-      : state ? <p className="notice-box">자료를 모아 과목 정리를 만들어 보세요.</p> : null}
+    <section className="notice-box" aria-label="Claude Code에서 공부하기">
+      <p>복습과 시험 준비는 Claude Code에서 말로 시작합니다. 만든 노트를 저장하면 강의 자료에 들어가 앱에서도 볼 수 있습니다.</p>
+      <ul>{[`${courseTitle} ${week} 수업 복습하자`, `${courseTitle} 중간고사 준비하자`].map((q) => <li key={q}>“{q}”</li>)}</ul>
     </section>
-    {weeks.length ? <div hidden={activity === "summary"}><StudyNotes exam={activity === "exam"} courseId={courseId} weeks={weeks} weekId={weekId} /></div> : null}
+    {error ? <p className="chat-error" role="alert">{error} <button className="link-button" onClick={() => setReload((n) => n + 1)}>다시 불러오기</button></p> : null}
+    {any ? <section className="study-notes"><h3>전에 앱에서 만든 노트</h3>
+      {saved.markdown ? <details>
+        <summary>과목 정리 <small className="meta">{saved.generatedAt ? formatSeoul(saved.generatedAt) : ''}</small></summary>
+        <article className="knowledge-body"><MarkdownAnswer text={saved.markdown} /></article>
+      </details> : null}
+      {notes.map((n) => <details key={`${n.weekId}:${n.kind}`}>
+        <summary>{ordered[place(n.weekId)]?.label ?? '주차'} · {LABEL[n.kind]} <small className="meta">{formatSeoul(n.generatedAt)}</small></summary>
+        <article className="knowledge-body"><MarkdownAnswer text={n.markdown} /></article>
+      </details>)}
+      {saved.exams.map((p) => <details key={p.id}>
+        <summary>시험 대비 · {examRangeLabel(ordered, p.weekIds)} <small className="meta">{formatSeoul(p.generatedAt)}</small></summary>
+        <article className="knowledge-body"><MarkdownAnswer text={p.markdown} /></article>
+      </details>)}
+    </section> : null}
   </div>;
 }

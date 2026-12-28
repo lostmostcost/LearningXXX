@@ -11,9 +11,8 @@ const SAVE_DELAY_MS = 800;
 
 /**
  * WBS-086: the student's memo for a course week, saved as they type. The page
- * being read can be added in one click, and "AI로 정리" asks Claude Code for a
- * tidied copy (using the course summary and that week's material) shown next
- * to the memo; the memo changes only if the student chooses to use it.
+ * being read can be added in one click. A tidied copy an earlier version of
+ * the app made is still shown next to its memo, to use or put away.
  */
 export function MemoPanel({ courseId, weeks, weekId: shownWeek, page }: {
   courseId: string; weeks: readonly Week[]; weekId: string | undefined;
@@ -36,7 +35,6 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
   const [text, setText] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const saves = useRef<Promise<void>>(Promise.resolve());
   const base = useRef<string | null>(null);
@@ -55,7 +53,7 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
     saves.current = next.catch(() => {});
     return next;
   }, [courseId, weekId]);
-  /** Saves now what is waiting to be saved (before switching week or tidying). */
+  /** Saves now what is waiting to be saved (before switching week). */
   const flush = useCallback(async () => {
     const p = pending.current;
     if (!p) return saves.current;
@@ -93,13 +91,6 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
     edit(text + pageQuote(text, page.title, page.page, r.ok ? r.data.text : ''));
   };
 
-  const tidy = async () => {
-    await flush();
-    setBusy(true); setError('');
-    const r = await invoke('memo.cleanup', where);
-    setBusy(false);
-    if (r.ok) accept(r.data); else setError(r.error.message);
-  };
   const apply = async (action: 'use_cleaned' | 'undo' | 'discard_cleaned') => {
     await flush();
     const r = await invoke('memo.apply', { ...where, action });
@@ -113,7 +104,6 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
         <option value="">주차 없음</option>
       </select></Details>
       <button aria-label="쪽 추가" disabled={!loaded || !page} title={page ? `${page.title} ${page.page}쪽을 메모에 넣기` : '자료 보기에서 PDF를 열면 쓸 수 있습니다'} onClick={() => void addPage()}>{page ? `${page.page}쪽 추가` : '쪽 추가'}</button>
-      <button disabled={!loaded || busy || !text.trim()} title="과목 정리와 이 주차 자료를 참고해 정리본을 만듭니다(메모는 그대로)" onClick={() => void tidy()}>{busy ? '정리하는 중…' : 'AI로 정리'}</button>
       {memo?.canUndo ? <button onClick={() => void apply('undo')} title="정리본으로 바꾸기 전 메모로">되돌리기</button> : null}
     </div>
     <textarea aria-label="메모" disabled={!loaded} value={text} placeholder="메모하세요. 자동으로 저장됩니다." onChange={(e) => edit(e.target.value)} onBlur={() => void flush()} />

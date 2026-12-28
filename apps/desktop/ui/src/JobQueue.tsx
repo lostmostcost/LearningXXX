@@ -6,11 +6,11 @@ import { Icon } from "./StudyUI.tsx";
 import { queueStatus } from "./job-queue.ts";
 
 type Queue = IpcResponse<"media.queue">;
-const KIND = { transcription: "전사", download: "받기", claude: "Claude Code", import: "가져오기" } as const;
+const KIND = { transcription: "전사", download: "받기", import: "가져오기" } as const;
 
 /**
  * WBS-073: everything running or waiting on this Mac — transcriptions in the
- * order they run, downloads, the Claude Code request and an import — with
+ * order they run, downloads and an import — with
  * the existing stop and pause actions. The count is checked every few seconds.
  */
 export function JobQueue({ duplicateNames }: { duplicateNames: ReadonlySet<string> }) {

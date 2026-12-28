@@ -14,7 +14,6 @@ it("reads v1.0.0 settings and memos, keeps edits across restart and restores a s
   const prefs = (dir: string) => new Preferences(join(dir, "preferences.json"));
   const memos = (dir: string, key = account) => new MemoService({
     root: join(dir, "memos"), accountKey: () => key, manifest: async () => undefined,
-    notes: async () => [], summary: async () => undefined, write: async () => assert.fail("unexpected AI call"),
   });
 
   // Literal v1.0.0 files, deliberately independent of today's schema and defaults.
@@ -32,9 +31,9 @@ it("reads v1.0.0 settings and memos, keeps edits across restart and restores a s
   assert.equal(settings.get().theme, original.theme);
   settings.set({ theme: "light" });
   const reopened = prefs(data).get();
-  assert.equal(reopened.language, original.language);
   assert.equal(reopened.theme, "light");
-  assert.deepEqual({ ...reopened.automation, ...original.automation }, reopened.automation);
+  assert.equal(reopened.automation.transcribe, false, "a kept setting survives; settings of removed AI steps are dropped");
+  assert.ok(!("review" in reopened.automation));
   const service = memos(data);
   const loaded = await service.get(course, undefined);
   assert.equal(loaded.text, memo.text);

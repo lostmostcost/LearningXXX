@@ -266,10 +266,9 @@ try {
         if (name === '강의 정보') await click('수업으로 복귀');
         await click(name);
         if (name === '복습·시험') {
-          await click('주차별 노트');
-          assert(find('노트 주차').options.length >= 3);
-          await click('시험 범위');
-          await command({ op: 'render', name: 'exam-workspace' });
+          // What an earlier version made stays readable; new notes come from the student's Claude Code.
+          assert(snapshot.text.includes('중간고사 준비하자') && snapshot.text.includes('전에 앱에서 만든 노트'), snapshot.text);
+          await command({ op: 'render', name: 'study-tab' });
         }
         await click('채팅 열기');
         assert.equal(find('Claude에게 메시지').value, '닫아도 유지할 채팅 초안');
@@ -318,18 +317,6 @@ try {
       if (!snapshot.text.includes('1주차 녹음의 전사 예제입니다.')) await scrollMedia(350);
       await until(s => s.text.includes('1주차 녹음의 전사 예제입니다.'));
       await scrollMedia(-700);
-      // WBS-126: this week's lectures → confirm in place → queued; cancel asks nothing of Claude.
-      const batchTitle = '이 주차 전사마다 Claude Code(구독)로 교정한 뒤 정리본을 만듭니다. 이미 된 강의는 건너뜁니다.';
-      await click(batchTitle);
-      await until(s => s.text.includes('교정하고 정리본을 만들까요?'));
-      await click('취소');
-      assert(!snapshot.text.includes('교정하고 정리본을 만들까요?') && !snapshot.text.includes('차례로 만듭니다'));
-      await click(batchTitle);
-      await click('만들기');
-      await until(s => /1주차: 강의 \d+개의 교정·정리본을 차례로 만듭니다/.test(s.text));
-      await command({ op: 'render', name: 'media-week-batch' });
-      checks.push('Week batch correction/정리본: visible button, in-place confirm, cancel queues nothing, confirm queues the week (WBS-126)');
-      await command({ op: 'wait', ms: 1000 });
       await command({ op: 'select', target: find('녹음·전사 주차').id, value: second.value });
       assert.equal(find('녹음·전사 원본 선택').value, '');
       assert(!snapshot.text.includes('1주차 녹음의 전사 예제입니다.'));
@@ -357,18 +344,20 @@ try {
       assert.equal(find('녹음·전사 원본 선택').value, original.value);
       await scrollMedia(350);
       assert(snapshot.text.includes('논리 회로의 입력과 출력을 살펴봅니다.'));
-      await click('전사 도구 · 수정·번역·정리');
-      await click('Claude Code(구독)로 읽기 쉬운 정리본 만들기');
-      await until(s => s.text.includes('정리본을 만들었습니다.'));
       await command({ op: 'wait', ms: 300 });
       await click('앱 정리본(Claude)');
       await until(s => s.text.includes('합성 UI 예제 문서입니다.'));
       // WBS-125: the note is Markdown as a chat answer (no "## " or "$…$" left as text).
       assert(snapshot.text.includes('불 대수') && !snapshot.text.includes('## 불 대수') && !/\$Y|\\cdot|\*\*핵심/.test(snapshot.text), 'readable note rendered as Markdown');
-      await command({ op: 'render', name: 'readable-note-created' });
+      await command({ op: 'render', name: 'readable-note-opened' });
       await click('앱 정리본(Claude)');
-      await click('전사 도구 · 수정·번역·정리');
-      checks.push('Visible transcript tools generate and open a readable note through the same public UI flow; note rendered as Markdown (WBS-125)');
+      await click('전사 도구');
+      await command({ op: 'select', target: find('번역 보기').id, value: 'en' });
+      await until(s => s.text.includes('[en] 논리 회로의 입력과 출력을 살펴봅니다.'));
+      await command({ op: 'select', target: find('번역 보기').id, value: '' });
+      await until(s => !s.text.includes('[en] '));
+      await click('전사 도구');
+      checks.push('A readable note and a translation made in an earlier version open from the transcript; note rendered as Markdown (WBS-125)');
       await scrollMedia(-350);
       checks.push('Media week filters, empty and unfiled weeks, transcript reset and reassignment follow the selected original');
       await command({ op: 'render', name: 'layout-media' });
@@ -445,7 +434,11 @@ try {
     }
     await click('설정');
     assert(!snapshot.controls.some(c => c.name === '오늘'));
-    await click('화면·언어');
+    await click('자동화');
+    await until(s => s.text.includes('녹음 직후 전사'));
+    assert(!snapshot.text.includes('구독을 쓰는'), 'No automatic step uses the Claude subscription');
+    await command({ op: 'render', name: 'local-automation' });
+    await click('화면');
     await until(s => s.controls.some(c => c.name === '화면 테마'));
     await command({ op: 'select', target: find('화면 테마').id, value: 'dark' });
     assert.equal(find('화면 테마').value, 'dark');

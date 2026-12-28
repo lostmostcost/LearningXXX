@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
-import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
+import { MediaService } from "./media-service.ts";
 import { existsSync, statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AttachmentService } from "./attachment-service.ts";
@@ -22,7 +22,6 @@ import { createClaudeReadiness, openClaudeSetup, FIRST_QUESTION } from "./claude
 import { Notifier, seoulTime, type Alert } from "./notifier.ts";
 import { MenuBar } from "./menu-bar.ts";
 import { classesStarting } from "./class-reminder.ts";
-import { MailDrafter, mailtoUrl } from "./mail-draft.ts";
 import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
 import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
@@ -52,12 +51,11 @@ import { AudioImporter } from "./audio-import.ts";
 import { ChatOutputs } from "./chat-outputs.ts";
 import { MemoService } from "./memos.ts";
 import { EXTERNAL_TYPES, ExternalMaterials } from "./external-materials.ts";
-import { CourseKnowledgeService, SYLLABUS_TITLE } from "./course-knowledge.ts";
+import { CourseKnowledgeService } from "./course-knowledge.ts";
 import { SyllabusService } from "./syllabus.ts";
 import { pdfPageTexts } from "./pdf-text.ts";
-import { PdfTranslationService, pdfTranslatePrompt } from "./pdf-translate.ts";
-import { applyCorrections, correctionPrompt, createClaudeTextRunner, createReadableRunner, mentionsPrompt, parseMentions, parseTranslation, translatePrompt } from "./readable-note.ts";
-import { AutomationService, lecturePlan } from "./automation.ts";
+import { PdfTranslations } from "./pdf-translate.ts";
+import { createClaudeTextRunner } from "./readable-note.ts";
 import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
@@ -132,7 +130,6 @@ if (agent) {
 }
 const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'), { appError: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 단계는 실제 앱의 파일 선택·시스템 권한·외부 창에서 직접 확인해야 합니다. CLI로 건너뛰지 않습니다.', retryable: false } }); };
 const agentNativeChannels = new Set([
-  'mail.open',
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
   'app.openSettings', 'app.claudeSetup', 'app.claudeAsk', 'app.setLoginItem', 'calendar.export', 'submit.choose',
@@ -268,7 +265,6 @@ app.whenReady().then(async () => {
   nativeTheme.themeSource = preferences.get().theme;
   preferences.onChange((value) => { nativeTheme.themeSource = value.theme; });
   // WBS-083: the automatic steps; created once everything they use exists.
-  let automation: AutomationService | undefined;
   // WBS-119: the dashboard's one-touch catch-up (LMS view records, lecture downloads, transcription).
   let catchUp: CatchUpService | undefined;
   let watchQueue: WatchQueueService | undefined;
@@ -294,7 +290,6 @@ app.whenReady().then(async () => {
     learningx: createLearningXClient,
     onProgress: (syncRun) => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "collection.progress", syncRun });
-      if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) automation?.changed(syncRun.courseId);
       if (syncRun.courseId && (syncRun.status === "succeeded" || syncRun.status === "partial")) void notifier?.checkNew([syncRun.courseId]).catch(() => undefined);
     },
     onFinished: ({ courses, failed, signIn }) => {
@@ -455,15 +450,9 @@ app.whenReady().then(async () => {
   const startCli = createCliRunner(process.env, undefined, join(dataRoot, 'cli-text-compatibility'));
   const claudeReadiness = createClaudeReadiness({ env: process.env, home: homedir() });
   const claudeText = createClaudeTextRunner(startCli, join(dataRoot, "readable-runs"));
-  // WBS-072: the original is looked up through the manifest and re-hashed, like any viewer request.
-  const pdfTranslations = new PdfTranslationService({
+  const pdfTranslations = new PdfTranslations({
     root: join(dataRoot, "pdf-translations"), accountKey: () => library.accountKey(),
-    original: async (courseId, assetId) => {
-      const asset = (await library.manifest(courseId))?.items.flatMap((i) => i.assets).find((a) => a.id === assetId);
-      const { bytes, mediaType } = await library.asset({ courseId, assetId });
-      return { bytes, mediaType, sha256: asset?.sha256 ?? "" };
-    },
-    translate: async ({ language, lines, signal }) => parseTranslation(await claudeText({ prompt: pdfTranslatePrompt(language, lines), what: "PDF 번역", signal }), lines.length),
+    sha256: async (courseId, assetId) => (await library.manifest(courseId))?.items.flatMap((i) => i.assets).find((a) => a.id === assetId)?.sha256,
   });
   let media: MediaService;
   const sttRoot = join(app.getPath("userData"), "stt");
@@ -513,16 +502,6 @@ app.whenReady().then(async () => {
       return (input.sourceSha256 ? await live.take(input.sourceSha256, input.signal, input.onProgress) : undefined) ?? engine.transcribe(input);
     }), committed: (sha) => live.release(sha) },
     contextFor: async (asset) => (await library.manifest(asset.courseId))?.items.map((i) => i.resource.title).join("\n").slice(0, 4000) ?? "",
-    // WBS-069: readable notes through the official CLI, in the most restricted (independent) mode.
-    readable: createReadableRunner(startCli, join(dataRoot, "readable-runs")),
-    // WBS-070: the same restricted runner; the answer is checked against the transcript.
-    // WBS-071: one batch of sentences per request.
-    translate: async ({ language, lines, signal }) => parseTranslation(await claudeText({ prompt: translatePrompt(language, lines), what: "번역", signal }), lines.length),
-    mentions: async ({ title, text, transcript, signal }) => parseMentions(await claudeText({ prompt: mentionsPrompt(title, text), what: "과제·시험 안내 찾기", signal }), transcript),
-    // WBS-083: automatic correction, and the hook that starts the automatic steps.
-    // WBS-129: Claude returns only the fixed sentences; their small changes are applied to the original.
-    correct: async ({ title, context, lines, signal }) => applyCorrections(await claudeText({ prompt: correctionPrompt(title, context, lines), what: "자동 교정", signal }), lines),
-    onTranscribed: (input) => automation?.transcribed(input),
     openOriginal: async (path) => { const error = await shell.openPath(path); if (error) throw new Error("원본을 여는 시스템 플레이어를 확인하세요."); },
     videos: async (course) => {
       await credentials.ensureSignedIn();
@@ -571,55 +550,11 @@ app.whenReady().then(async () => {
     root: join(dataRoot, 'syllabus'), ...(labFetch() ? { fetch: labFetch()! } : {}), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
     asset: async (courseId, assetId) => (await library.asset({ courseId, assetId })).bytes, pdfPages: (bytes) => pdfPageTexts(bytes),
   });
-  // WBS-082: course.md, made on request from the syllabus, the material list and the transcripts.
-  const knowledge = new CourseKnowledgeService({
-    root: join(dataRoot, 'course-knowledge'), accountKey: () => library.accountKey(),
-    sources: async (courseId) => {
-      const manifest = await library.manifest(courseId);
-      if (!manifest) return undefined;
-      const syllabusFiles: { title: string; text: string }[] = [];
-      for (const item of manifest.items) {
-        if (syllabusFiles.length >= 3) break;
-        for (const asset of item.assets) {
-          if (asset.mediaType !== 'application/pdf' || !(SYLLABUS_TITLE.test(item.resource.title) || SYLLABUS_TITLE.test(asset.originalName))) continue;
-          const pages = await library.asset({ courseId, assetId: asset.id }).then((a) => pdfPageTexts(a.bytes)).catch(() => undefined);
-          if (pages?.some((p) => p.trim())) syllabusFiles.push({ title: asset.originalName, text: pages.slice(0, 15).join('\n\n') });
-        }
-      }
-      for (const read of await syllabus.text(courseId)) if (!syllabusFiles.some((f) => f.title === read.title)) syllabusFiles.push(read);
-      return { manifest, notes: await notesFor(courseId), syllabusFiles };
-    },
-    write: ({ prompt, signal }) => claudeText({ prompt, what: '과목 정리 파일 만들기', signal }),
-  });
-  // WBS-086: the student's memos; also given to the course chat by week.
-  const memos = new MemoService({
-    root: join(dataRoot, 'memos'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
-    notes: (courseId) => notesFor(courseId), summary: (courseId) => knowledge.markdown(courseId),
-    write: ({ prompt, signal }) => claudeText({ prompt, what: '메모 정리', signal }),
-  });
-  // WBS-083: review/preview notes per week, and the automation runner.
-  const mailDrafter = new MailDrafter({
-    course: async (courseId) => (await library.manifest(courseId))?.course.title,
-    syllabus: (courseId) => syllabus.get(courseId),
-    write: ({ prompt, signal }) => claudeText({ prompt, what: '교수님 메일 초안', signal }),
-  });
-  const study = new StudyNotes({
-    root: join(dataRoot, 'study-notes'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
-    notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId)], summary: (courseId) => knowledge.markdown(courseId),
-    pdfText: async (courseId, weekId) => {
-      const out: { title: string; text: string }[] = [];
-      for (const item of (await library.manifest(courseId))?.items.filter((i) => i.resource.weekId === weekId) ?? []) {
-        for (const asset of item.assets.filter((a) => a.mediaType === 'application/pdf')) {
-          if (out.length >= 3) return out;
-          const pages = await library.asset({ courseId, assetId: asset.id }).then((a) => pdfPageTexts(a.bytes)).catch(() => undefined);
-          if (pages?.some((p) => p.trim())) out.push({ title: asset.originalName, text: pages.slice(0, 15).join('\n').slice(0, 10_000) });
-        }
-      }
-      return out;
-    },
-    write: ({ prompt, signal }) => claudeText({ prompt, what: '복습·예습 노트', signal }),
-  });
-  const weekByLabel = async (courseId: string, label: string | undefined) => label ? (await library.manifest(courseId))?.weeks.find((w) => w.label === label)?.id : undefined;
+  // What earlier versions of the app made with Claude Code: read, never made again.
+  const knowledge = new CourseKnowledgeService({ root: join(dataRoot, 'course-knowledge'), accountKey: () => library.accountKey() });
+  const study = new StudyNotes({ root: join(dataRoot, 'study-notes'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId) });
+  // WBS-086: the student's memos.
+  const memos = new MemoService({ root: join(dataRoot, 'memos'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId) });
   // WBS-058: assignment submission; rules the student confirmed are checked every minute.
   const submissions = new Submissions({
     root: join(dataRoot, 'submissions'), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
@@ -668,36 +603,6 @@ app.whenReady().then(async () => {
     const stated = await syllabus.meetings(courseId, true);
     return stated.length ? { meetings: stated, source: 'syllabus' as const } : { meetings: (await knowledge.get(courseId)).meetings, source: 'course_md' as const };
   } });
-  automation = new AutomationService({
-    settings: () => preferences.get().automation,
-    correct: ({ courseId, assetId, transcriptId, signal }) => media.autoCorrect(courseId, assetId, transcriptId, signal),
-    readable: ({ courseId, assetId, transcriptId }) => media.makeReadable(courseId, assetId, transcriptId),
-    mentions: async ({ courseId, assetId, transcriptId }) => {
-      const { candidates } = await media.findMentions(courseId, assetId, transcriptId);
-      return candidates.length ? (await media.addMentions(courseId, assetId, candidates)).mentions.length : 0;
-    },
-    courseMd: (courseId) => knowledge.make(courseId),
-    review: ({ courseId, weekId, signal }) => study.make(courseId, weekId, 'review', signal),
-    weekOf: async (courseId, assetId) => {
-      const listed = await media.list(courseId);
-      const asset = listed.assets.find((a) => a.id === assetId);
-      if (asset?.source.type === 'recording') { const id = asset.source.recordingId; return listed.recordings.find((r) => r.id === id)?.weekId; }
-      if (asset?.source.type === 'lms_video') { const ref = `commons:${asset.source.sourceId}`; return weekByLabel(courseId, (await learning.status(courseId).catch(() => undefined))?.items.find((i) => i.sourceRef === ref)?.weekLabel); }
-      return undefined;
-    },
-    preview: {
-      courses: () => library.courses(),
-      meetings: (courseId) => timetable.meetings(courseId),
-      // The latest week whose LMS items are open now.
-      currentWeek: async (courseId) => {
-        const status = await learning.status(courseId).catch(() => undefined), manifest = await library.manifest(courseId);
-        const open = new Set((status?.items ?? []).filter((i) => i.period !== 'not_open' && (!i.unlockAt || Date.parse(i.unlockAt) <= Date.now())).map((i) => i.weekLabel));
-        return manifest?.weeks.filter((w) => open.has(w.label)).toSorted((a, b) => b.order - a.order)[0]?.id;
-      },
-      has: (courseId, weekId) => study.has(courseId, weekId, 'preview'),
-      make: ({ courseId, weekId, signal }) => study.make(courseId, weekId, 'preview', signal),
-    },
-  });
   if (!preferences.get().automation.transcribe) await media.pauseTranscription().catch(() => undefined);
   // Only a change of this setting pauses or resumes; a pause the student made by hand otherwise stays.
   preferences.onChange((value) => {
@@ -705,8 +610,6 @@ app.whenReady().then(async () => {
     transcribeSetting = value.automation.transcribe;
     void (transcribeSetting ? media.resumeTranscription() : media.pauseTranscription()).catch(() => undefined);
   });
-  const previewTimer = setInterval(() => { void automation?.tick().catch(() => undefined); }, 10 * 60_000);
-  setTimeout(() => { void automation?.tick().catch(() => undefined); }, 60_000).unref();
   const courseWorkspaces = new CourseWorkspaceService({
     root: join(dataRoot, 'course-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), source: library, getSession: id => sessions.get(id),
     notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId), ...await study.weekNotes(courseId)],
@@ -869,7 +772,7 @@ app.whenReady().then(async () => {
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
-    clearInterval(previewTimer); clearInterval(submitTimer); automation?.stop(); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop(); assignments.stopAll();
+    clearInterval(submitTimer); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop(); assignments.stopAll();
     const artifactStop = artifacts.stopAll(), runtimeStop = artifactRuntime.stop();
     void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
       await Promise.allSettled([artifactStop, runtimeStop]);
@@ -1268,23 +1171,6 @@ app.whenReady().then(async () => {
       return { saved: true, deadlines: deadlines.length, classes, fileName: basename(file) };
     },
     "timetable.set": ({ courseId, meetings }) => timetable.set(courseId, meetings),
-    // WBS-083: automatic steps and study notes.
-    "automation.status": async () => automation!.status(),
-    // WBS-126: the student's own request for one week's lectures.
-    "automation.lectures": async ({ courseId, assetIds }) => {
-      const listed = await media.list(courseId);
-      let queued = 0, done = 0, untranscribed = 0;
-      for (const assetId of new Set(assetIds)) {
-        const asset = listed.assets.find((a) => a.id === assetId && a.courseId === courseId);
-        if (!asset) continue;
-        const versions = listed.transcripts.filter((t) => t.sourceAssetId === assetId);
-        if (!versions.length) { untranscribed++; continue; }
-        const plan = lecturePlan(versions, listed.importedDocs?.[assetId]?.includes("readable_app") ?? false, AUTO_CORRECTION_ENGINE);
-        if (!plan) { done++; continue; }
-        if (automation!.request({ courseId, assetId, title: asset.title, ...plan })) queued++;
-      }
-      return { queued, done, untranscribed };
-    },
     // WBS-119: one touch on the dashboard.
     "catchup.plan": ({ skip }) => catchUp!.plan(skip),
     "catchup.start": async ({ planId }) => catchUp!.start(planId),
@@ -1296,14 +1182,9 @@ app.whenReady().then(async () => {
     "watchlist.setBackground": async ({ background }) => watchQueue!.setBackground(background),
     "watchlist.stop": () => watchQueue!.stop(),
     "study.list": async ({ courseId }) => ({ notes: await study.list(courseId), exams: await study.exams(courseId) }),
-    "study.exam": ({ courseId, weekIds }) => study.makeExam(courseId, weekIds),
-    "mail.draft": ({ courseId, kind, detail }) => mailDrafter.draft(courseId, kind, detail),
-    "mail.open": async ({ to, subject, body }) => { await shell.openExternal(mailtoUrl({ to, subject, body })); return {}; },
-    "study.make": ({ courseId, weekId, kind }) => study.make(courseId, weekId, kind),
     // WBS-086: memos per course week.
     "memo.get": ({ courseId, weekId }) => memos.get(courseId, weekId),
     "memo.save": ({ courseId, weekId, text, base }) => memos.save(courseId, weekId, text, base),
-    "memo.cleanup": ({ courseId, weekId }) => memos.cleanup(courseId, weekId),
     "memo.apply": ({ courseId, weekId, action }) => memos.apply(courseId, weekId, action),
     "memo.pageText": async ({ courseId, assetId, page }) => {
       const pages = await pdfPageTexts((await library.asset({ courseId, assetId })).bytes);
@@ -1311,16 +1192,11 @@ app.whenReady().then(async () => {
     },
     // WBS-082: the course summary file.
     "course.knowledge": ({ courseId }) => knowledge.get(courseId),
-    "course.makeKnowledge": ({ courseId }) => knowledge.make(courseId),
-    "course.cancelKnowledge": async ({ courseId }) => { knowledge.cancel(courseId); return {}; },
     "course.syllabus": ({ courseId }) => syllabus.get(courseId),
     "course.refreshSyllabus": ({ courseId }) => syllabus.refresh(courseId),
     // WBS-072: translated copies of collected PDFs.
     "library.pdfTranslation": ({ courseId, assetId, language }) => pdfTranslations.get(courseId, assetId, language),
-    "library.translatePdf": ({ courseId, assetId, language, from, to }) => pdfTranslations.make(courseId, assetId, language, from, to),
-    "library.cancelPdfTranslation": async () => { pdfTranslations.cancel(); return {}; },
-    // WBS-071: the preferred language, kept on this Mac.
-    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => { const next = preferences.set(labTime === undefined ? request : { language: request.language, theme: request.theme }); applyMenuBar(); return next; },
+    "app.preferences": async () => preferences.get(), "app.setPreferences": async (request) => { const next = preferences.set(labTime === undefined ? request : { theme: request.theme }); applyMenuBar(); return next; },
     "app.loginItem": async () => loginItem(),
     "app.setLoginItem": async ({ enabled }) => {
       if (!loginItem().available) throw Object.assign(new Error("dev"), { appError: { code: "INVALID_REQUEST", message: "설치한 앱에서만 로그인 항목을 켤 수 있습니다(지금은 개발 실행 중).", retryable: false } });

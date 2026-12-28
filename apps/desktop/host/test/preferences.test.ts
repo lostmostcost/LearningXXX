@@ -16,7 +16,6 @@ describe("WBS-100 theme preference", () => {
       writeFileSync(file, JSON.stringify({ language: "ja", automation: { ...DEFAULT_AUTOMATION, transcribe: false } }));
       const value = new Preferences(file).get();
       assert.equal(value.theme, "system");
-      assert.equal(value.language, "ja");
       assert.equal(value.automation.transcribe, false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
@@ -29,13 +28,11 @@ describe("WBS-100 theme preference", () => {
       const seen: string[] = [];
       prefs.onChange((v) => seen.push(v.theme));
       assert.equal(prefs.set({ theme: "dark" }).theme, "dark");
-      assert.equal(prefs.set({ language: "en" }).theme, "dark");
       assert.equal(prefs.set({ automation: { transcribe: false } }).theme, "dark");
-      assert.deepEqual(seen, ["dark", "dark", "dark"]);
+      assert.deepEqual(seen, ["dark", "dark"]);
       const reopened = new Preferences(file).get();
       assert.equal(reopened.theme, "dark");
-      assert.equal(reopened.language, "en");
-      assert.equal(new Preferences(file).set({ theme: "light" }).language, "en");
+      assert.equal(new Preferences(file).set({ theme: "light" }).automation.transcribe, false);
       assert.equal(JSON.parse(readFileSync(file, "utf8")).theme, "light");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

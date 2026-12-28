@@ -322,19 +322,14 @@ input,select {background:var(--bg);border:1px solid var(--line);border-radius:8p
 .segment-list.editing li{display:grid;grid-template-columns:auto 1fr;gap:6px;align-items:start;}
 .segment-list.editing textarea{width:100%;font:inherit;font-size:13px;resize:vertical;}
 /* WBS-070: announcements heard in lectures. */
-.mention-candidates{border:1px dashed var(--line);border-radius:12px;padding:10px;margin:8px 0;font-size:12px;}
-.mention-candidates ul{list-style:none;padding:0;margin:6px 0;display:flex;flex-direction:column;gap:8px;}
-.mention-candidates label{display:flex;gap:8px;}
-.mention-candidates small,.mention-row small{display:block;color:var(--muted);}
-.mention-candidates q,.mention-row q{color:var(--muted);font-size:11px;}
+.mention-row small{display:block;color:var(--muted);}
+.mention-row q{color:var(--muted);font-size:11px;}
 .mention-list{margin-top:16px;}
 .mention-row{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line);font-size:12px;}
 .mention-row>.link-button{align-self:flex-start;font-size:11px;}
 .transcript-actions{flex-wrap:wrap;row-gap:6px;}
 .transcript-actions button{white-space:nowrap;}
-/* WBS-071: preferred language and transcript translation. */
-.language-setting{margin-top:16px;}
-.translate-toggle{display:inline-flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap;}
+.theme-setting{margin-top:16px;}
 /* WBS-073: the job queue. */
 .queue-button{display:inline-flex;align-items:center;gap:4px;font-size:12px;}
 .queue-button .badge{margin-left:2px;}
@@ -405,13 +400,11 @@ input,select {background:var(--bg);border:1px solid var(--line);border-radius:8p
 .flow-steps{display:flex;align-items:center;gap:12px;list-style:none;padding:0;margin:0 0 14px;color:var(--muted);font-size:12px}.flow-steps li{display:flex;align-items:center;gap:6px}.flow-steps li+li::before{content:'›';margin-right:6px}.flow-steps .current{color:var(--text);font-weight:600}
 .dashboard-intro{margin:0 0 22px}.dashboard-intro h1{margin:4px 0}.course-cards button>.icon{width:16px;color:var(--muted);margin-left:auto;transform:rotate(-90deg)}
 .dashboard-secondary{grid-column:1/-1}.dashboard-secondary>.ui-details{margin:0}.list-more{font-size:12px;color:var(--muted);margin:10px 0}.chat-settings{margin:5px 0;border:0;background:transparent}.chat-settings>summary{padding:7px 3px;font-size:11px;font-weight:400}.chat-settings .ui-details-body{padding:4px 0 8px}.chat-settings .chat-controls{flex-wrap:wrap}
-.translation-range{display:inline-block;margin:0;background:transparent}.translation-range>summary{padding:6px 10px;font-size:11px}.translation-range .ui-details-body{display:flex;gap:6px;padding:8px}
 .capture-place>.ui-details{max-width:330px;margin:8px auto;background:transparent}.capture-place .ui-details-body{display:flex;flex-direction:column;gap:8px}.memo-head>.ui-details{margin:0;background:transparent}.memo-head .ui-details-body{padding-top:8px}.knowledge-actions>.ui-details{margin:0}
 .confirm-dialog{max-width:440px;width:calc(100vw - 56px);padding:24px;border:1px solid var(--line);border-radius:18px;background:var(--bg);color:var(--text)}.confirm-dialog::backdrop{background:#0008}.confirm-dialog h2{font-size:18px;margin:0 0 14px}.confirm-dialog p{font-size:13px;line-height:1.7}.confirm-dialog ul{max-height:180px;overflow:auto;padding-left:20px}.confirm-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
 .assignment-next{margin:18px}.assignment-main-actions{display:flex;align-items:flex-start;gap:8px}.assignment-more{margin:0;background:transparent}.assignment-more>summary{padding:9px 12px;font-weight:400}.assignment-more .ui-details-body{max-width:330px;padding-top:10px}.assignment-more label{font-size:12px}.assignment-more select{max-width:100%}.assignment-tools>.meta{font-size:11px;margin:8px 0}.assignment-sources{margin:6px 0;background:transparent}.assignment-sources>summary{padding:8px 10px;font-size:12px}.assignment-sources li{font-size:12px}.assignment-sources input:not([type=checkbox]){max-width:90%}
 .guided-preview{max-width:1000px;height:100vh;margin:auto;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px}.guided-preview>header{display:flex;gap:14px;align-items:center}.guided-preview>header span,.guided-preview>output{font-size:12px;color:var(--muted)}.guided-preview .assignment-workspace{flex:1;min-height:0;border:1px solid var(--line);border-radius:12px;padding:12px}
 @media(max-width:650px){.assignment-main-actions{flex-wrap:wrap}.flow-steps{gap:7px;font-size:11px}.guided-preview{padding:12px}.guided-preview>header{flex-wrap:wrap}.dashboard-secondary{grid-column:auto}}
-.automation-presets{display:flex;gap:8px;flex-wrap:wrap}.automation-presets button{padding:10px 14px;border-radius:10px}.automation-presets button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
 /* Compact course cards keep the title and the next action on one reading line. */
 .dashboard{padding:32px 4vw}.dashboard h1{font-size:28px}.dashboard h2{margin-top:24px}.course-cards{gap:12px;margin-top:14px}.course-cards>button{min-height:92px;flex-direction:row;align-items:center;padding:18px;gap:14px}.course-cards strong{font-size:16px;min-width:0;overflow-wrap:anywhere}.course-mark{display:grid;place-items:center;flex:0 0 auto}.dashboard-bottom{gap:30px}
 .assignment-submit{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;}.assignment-submit h3{margin:0 0 6px;font-size:13px;}.submit-plan p{margin:4px 0;}.submit-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;}.submit-rules{list-style:none;padding:0;font-size:12px;}
@@ -512,9 +505,6 @@ button.week-task-open{cursor:pointer;}button.week-task-open:hover strong{text-de
 /* WBS-112: week-scoped originals live only in the recording/transcript page. */
 .media-week-browser{display:grid;grid-template-columns:minmax(130px,.65fr) minmax(0,1.5fr);gap:10px 12px;}
 .media-week-count{grid-column:1/-1;margin:0 0 6px;font-size:11px;}
-.media-week-batch{grid-column:1/-1;justify-self:start;margin:0 0 8px;}
-button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font-size:13px;}
-.media-week-batch button{margin-left:6px;}
 @container(max-width:680px){.media-week-browser{grid-template-columns:minmax(0,1fr);}}
 
 /* WBS-119: dashboard one-touch catch-up */
@@ -524,11 +514,7 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .getting-started{margin:0 0 18px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);}.getting-started-head{display:flex;align-items:center;justify-content:space-between;gap:16px;}.getting-started-head strong{display:block;font-size:15px;}.getting-started-head small{display:block;margin-top:4px;}.getting-started-steps{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px;}.getting-started-steps li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);}.getting-started-steps li strong small{font-weight:400;color:var(--muted);margin-left:6px;font-size:12px;}.getting-started-steps p{margin:4px 0 8px;font-size:13px;}.getting-started-mark{flex:0 0 22px;height:22px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font-size:12px;margin-top:1px;}.getting-started-steps .is-done .getting-started-mark{background:var(--text);color:var(--bg);border-color:transparent;}.getting-started-steps .is-done strong,.getting-started-steps .is-skipped strong{color:var(--muted);}.getting-started-steps .is-blocked .getting-started-mark{border-color:#c4553a;}.getting-started-steps .is-working .getting-started-mark{border-style:dashed;}.getting-started-actions{display:flex;flex-wrap:wrap;gap:8px;}.getting-started-actions:empty{display:none;}
 .dashboard h2 .calendar-export{margin-left:10px;vertical-align:middle;font-size:12px;font-weight:500;padding:4px 11px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text)}.dashboard h2 .calendar-export:hover:not(:disabled){border-color:var(--muted)}
 .course-overview h2{margin-bottom:4px}.overview-table{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow-x:auto;margin-top:8px}.overview-row{display:grid;grid-template-columns:minmax(140px,2fr) repeat(4,minmax(90px,1fr));gap:10px;align-items:center;padding:10px 14px;min-width:640px;box-sizing:border-box;border:0;border-top:1px solid var(--line);background:transparent;color:var(--text);text-align:left;font:inherit;font-size:13px;width:100%}.overview-row:first-child{border-top:0}button.overview-row{cursor:pointer;border-radius:0}button.overview-row:hover{background:var(--panel)}.overview-head{font-size:11px;color:var(--muted);background:var(--panel)}.overview-row small{color:var(--muted);font-size:11px}.overview-row em.warn{font-style:normal;color:#e8826b}.overview-row strong{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.exam-pack{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}.exam-picker{display:flex;flex-direction:column;gap:10px;margin:8px 0}.exam-quick{display:flex;flex-wrap:wrap;gap:6px}.exam-quick button{font-size:12px;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text)}.exam-weeks{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px 12px}.exam-weeks label{display:flex;align-items:center;gap:6px;font-size:13px}
 .timetable-confirm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-.mail-draft{margin:8px 0 14px}.mail-kinds{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.mail-kinds button[aria-checked="true"]{border-color:var(--text);font-weight:600}
-.mail-draft textarea,.mail-result input{width:100%;box-sizing:border-box}.mail-actions{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-.mail-result{display:flex;flex-direction:column;gap:8px;margin-top:10px}.mail-result label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 
 /* Keep destinations and recording actions legible without hover. */
 .icon-rail button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:54px;height:auto;min-height:45px;padding:4px 1px}
@@ -544,7 +530,7 @@ button.media-week-batch{padding:8px 14px;border:1px solid var(--line);border-rad
 .screen-reader-only {position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 
 /* Google Drive sync settings */
-.drive-setting{margin-top:12px;}.signin .drive-setting label.automation-item{flex-direction:row;font-size:13px;}.drive-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
+.drive-setting{margin-top:12px;}.signin label.automation-item{flex-direction:row;font-size:13px;}.drive-actions{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}
 .drive-rules{padding-left:18px;margin:4px 0;}.drive-rules li{margin:3px 0;}
 .drive-removed{list-style:none;padding:0;margin:4px 0;}.drive-removed li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:13px;}.drive-removed small{display:block;font-size:11px;opacity:.75;}
 .drive-notices{padding-left:18px;margin:4px 0;max-height:180px;overflow:auto;}

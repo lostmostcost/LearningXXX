@@ -232,7 +232,7 @@ export const AUDIO_MEDIA_TYPES: Record<AudioImportType, string> = {
  * itself (not from the model's answer).
  */
 export const MentionKind = z.enum(["assignment", "exam", "other"]);
-export const MentionCandidate = z.object({
+export const LectureMention = z.object({
   kind: MentionKind,
   title: z.string().trim().min(1).max(200),
   detail: z.string().max(2000),
@@ -241,9 +241,6 @@ export const MentionCandidate = z.object({
   transcriptId: Id,
   startMs: z.number().int().nonnegative(),
   quote: z.string().max(1000),
-});
-export type MentionCandidate = z.infer<typeof MentionCandidate>;
-export const LectureMention = MentionCandidate.extend({
   id: Id,
   courseId: Id,
   assetId: Id,
@@ -251,30 +248,15 @@ export const LectureMention = MentionCandidate.extend({
 });
 export type LectureMention = z.infer<typeof LectureMention>;
 
-/** WBS-071: languages the user can prefer; transcripts and PDFs are translated into it on request. */
+/** WBS-071: languages of the translations earlier versions of the app made. */
 export const PreferredLanguage = z.enum(["ko", "en", "ja", "zh", "es", "fr", "de", "vi"]);
 export type PreferredLanguage = z.infer<typeof PreferredLanguage>;
 export const LANGUAGE_NAMES: Record<PreferredLanguage, string> = { ko: "한국어", en: "English", ja: "日本語", zh: "中文", es: "Español", fr: "Français", de: "Deutsch", vi: "Tiếng Việt" };
 
-/**
- * WBS-083: what the app does by itself. Transcription is on (as before); the
- * steps that use the student's Claude subscription are off until turned on.
- */
+/** WBS-083: what the app does by itself, on this Mac. */
 export const AutomationSettings = z.object({
   /** New recordings and downloaded lectures are transcribed right away (off: the queue waits). */
   transcribe: z.boolean().default(true),
-  /** After transcription, Claude Code fixes misheard words into a new corrected version. */
-  correct: z.boolean().default(false),
-  /** After that, a readable 정리본 of the lecture. */
-  readable: z.boolean().default(false),
-  /** Assignments and exams mentioned in the lecture are added to 과제 automatically. */
-  mentions: z.boolean().default(false),
-  /** course.md is made again when a lecture is transcribed or material changes (at most every 30 minutes per course). */
-  courseMd: z.boolean().default(false),
-  /** A short review note for the week after a lecture is transcribed. */
-  review: z.boolean().default(false),
-  /** A short "follow this class" note for the week a few hours before class (needs class times). */
-  preview: z.boolean().default(false),
   /** macOS alerts: work due in 24 h / 3 h, and new notices, assignments and materials after a collection. */
   alerts: z.boolean().default(true),
   /** While the app is open, collect again every 2 hours (only with a saved school sign-in, never opening a login window). */
@@ -291,10 +273,3 @@ export const DEFAULT_AUTOMATION: AutomationSettings = AutomationSettings.parse({
 export const PdfTranslationSkip = z.object({ page: z.number().int().positive(), reason: z.enum(["scanned", "unsupported", "changed"]) });
 export type PdfTranslationSkip = z.infer<typeof PdfTranslationSkip>;
 
-/** Engines write the language as a code ("ko") or a name ("Korean"); undefined when not one of ours. */
-export function languageOf(value: string): PreferredLanguage | undefined {
-  const v = value.trim().toLowerCase();
-  const names: Record<string, PreferredLanguage> = { korean: "ko", english: "en", japanese: "ja", chinese: "zh", spanish: "es", french: "fr", german: "de", vietnamese: "vi" };
-  const code = v.split(/[-_]/)[0]!;
-  return PreferredLanguage.safeParse(code).success ? (code as PreferredLanguage) : names[v];
-}

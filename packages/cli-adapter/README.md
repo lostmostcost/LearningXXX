@@ -59,7 +59,7 @@
 
 
 ## WBS-113 · text 프로필
-정리본·번역 등의 host 작업은 `profile: "text"`로 도구 없이 실행한다. text 전용 인자와 새로운 UUID/세션 비저장 정책을 적용하며 resume·추가 폴더·다른 mode는 거부한다. `startRun`은 checker가 발급한 프로세스 내 proof가 없으면 이 경로를 시작하지 않는다. renderer나 IPC의 새 설정이 아니다.
+과제 초안·대화 제목 등의 host 작업은 `profile: "text"`로 도구 없이 실행한다. text 전용 인자와 새로운 UUID/세션 비저장 정책을 적용하며 resume·추가 폴더·다른 mode는 거부한다. `startRun`은 checker가 발급한 프로세스 내 proof가 없으면 이 경로를 시작하지 않는다. renderer나 IPC의 새 설정이 아니다.
 
 `createTextCompatibility`는 realpath·바이너리 해시·버전·검사 정책에 결합한 합성 검사를 수행한다. 실제 인자/응답/도구·MCP/권한/세션과 canary·hook/MCP 표식을 확인하고 성공만 private cache한다. help의 옵션 나열만으로 판정하지 않는다. 원시 응답/사용자 텍스트/인증은 저장하지 않는다. 로그인 상태는 호출자가 매 요청 `probeCli`로 확인한다. host `createCliRunner`는 text 캐시를 연결하고 실제 init/stream 위반 시 증거를 무효화한다.
 

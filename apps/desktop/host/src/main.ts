@@ -1,20 +1,19 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
-import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type HostPush, type MediaAsset } from "@learningxxx/contracts";
+import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type HostPush } from "@learningxxx/contracts";
 import type { CollectionManifest, Course, IpcResult, Recording } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
-import { weekNotes } from "./week-notes.ts";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { courseLabel, duplicateCourseNames, qualifiedCourseTitle } from "@learningxxx/contracts";
+import { courseLabel, duplicateCourseNames } from "@learningxxx/contracts";
 import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirectoryStore, KHU_COMMONS_MEDIA_ORIGINS, listActiveCourses } from "@learningxxx/collector";
 import { QwenEngine } from "@learningxxx/transcriber";
 import { AUTO_CORRECTION_ENGINE, MediaService } from "./media-service.ts";
-import { existsSync, statSync, statfsSync } from "node:fs";
+import { existsSync, statfsSync } from "node:fs";
 import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
@@ -90,13 +89,12 @@ import { ArtifactWorkflows, type ArtifactEngine } from './artifact-workflows.ts'
 import { ArtifactRuntimes } from './artifact-runtime.ts';
 import { artifactSources } from './artifact-sources.ts';
 import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
-import { learningDoc, syllabusDoc } from "./drive/course-docs.ts";
+import { courseFiles, courseNotes } from "./drive/course-files.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
 import { prepareRecords } from "./drive/app-records.ts";
 import { lostRecord } from "./drive/lost-records.ts";
 import { loadOAuthClient } from "./drive/google-auth.ts";
-import { projectCourse, termLabel, type Category, type CourseProjection } from "./drive/projection.ts";
-import { mediaWeek } from "./week-notes.ts";
+import { type Category, type CourseProjection } from "./drive/projection.ts";
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'assignment-preview', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -567,18 +565,7 @@ app.whenReady().then(async () => {
   }).catch(() => undefined);
   let conversations: ConversationService;
   // WBS-078: what the app keeps per week (transcripts, notes, assignment/notice text) goes into the course folder too.
-  const seoul = (utc: string) => new Date(utc).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  const notesFor = async (courseId: string) => {
-    const manifest = await library.manifest(courseId);
-    if (!manifest) return [];
-    const listed = await media.list(courseId).catch(() => undefined);
-    return weekNotes({
-      manifest, media: listed, formatTime: seoul,
-      doc: async (assetId, kind) => (await media.importedDoc(courseId, assetId, kind).catch(() => undefined))?.text,
-      learning: await learning.status(courseId).catch(() => undefined),
-      mentions: (await media.mentions(courseId).catch(() => undefined))?.mentions,
-    });
-  };
+  const notesFor = (courseId: string) => courseNotes({ manifest: (id) => library.manifest(id), media, learning: (id) => learning.status(id) }, courseId);
   // WBS-107: the syllabus read by the app (school page linked from the LMS, LMS text, posted files), read only.
   const syllabus = new SyllabusService({
     root: join(dataRoot, 'syllabus'), ...(labFetch() ? { fetch: labFetch()! } : {}), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
@@ -1066,36 +1053,11 @@ app.whenReady().then(async () => {
   // WBS-061: read once; a development run shows which code it is in the top bar.
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
   /** One course as readable folders and files: for Drive, and for `~/YOLO UNIV` on this Mac. */
-  const projectionOf = async (course: Course, terms: Record<string, string>, { recordings: withRecordings, videos }: { recordings: boolean; videos: boolean }) => {
-    let sure = true;
-    const read = async <T,>(work: () => Promise<T> | T, fallback: T): Promise<T> => { try { return await work(); } catch { sure = false; return fallback; } };
-    const manifest = await library.manifest(course.id).catch(() => undefined);
-    if (!manifest) return undefined;
-    const label = terms[course.termId] ??= termLabel(manifest);
-    const notes = [...await read(() => notesFor(course.id), []), ...await read(() => memos.notes(course.id), []), ...await read(() => study.weekNotes(course.id), [])];
-    let originals: { asset: MediaAsset; path: string; weekId?: string | undefined; modifiedAt?: string | undefined }[] = [];
-    if (withRecordings || videos) {
-      const listed = await read(() => media.list(course.id), undefined);
-      const status = await learning.status(course.id).catch(() => undefined);
-      originals = (await read(() => media.originals(course.id), [])).filter((o) => o.asset.source.type === "recording" ? withRecordings : o.asset.source.type === "lms_video" && videos)
-        .map((o) => ({ ...o, weekId: mediaWeek(o.asset, { manifest, media: listed, learning: status }), modifiedAt: o.asset.createdAt }));
-    }
-    const drafts = await read(() => assignments.driveFiles(course.id).map((d) => {
-      const pdf = d.pdf ? (() => { try { const st = statSync(d.pdf!.path); return { path: d.pdf!.path, fingerprint: `${st.size}:${st.mtimeMs}` }; } catch { return undefined; } })() : undefined;
-      return { ...d, pdf };
-    }), []);
-    const outputs = await read(() => artifacts.driveFiles(course.id).map((j) => ({ id: j.id, kind: j.scope.kind, weekId: j.scope.weekId, assignmentId: j.scope.assignmentId, title: j.title, files: j.files })), []);
-    const rawVault = await read(() => assignmentDir!.raw(course.id), { folders: new Map<string, { id: string; kind: "lms" | "custom"; title: string }>(), files: [] });
-    const assignmentFiles = rawVault.files.map((file) => ({ file, folderTitle: rawVault.folders.get(file.folderId)?.title ?? "과제" }));
-    const learningText = learningDoc(qualifiedCourseTitle(manifest.course.title), await read(() => learning.status(course.id), undefined));
-    const projection = projectCourse({
-      manifest, externals: await read(() => externals?.entries(course.id) ?? [], []), notes, knowledge: await read(() => knowledge.markdown(course.id), undefined),
-      syllabus: syllabusDoc(qualifiedCourseTitle(manifest.course.title), await read(() => syllabus.get(course.id), undefined), await read(() => timetable.meetings(course.id), [])),
-      learning: learningText,
-      originals, drafts, artifacts: outputs, assignmentFiles, termLabel: label, storagePath: (key) => join(dataRoot, "library", key),
-    });
-    return { projection, sure, learning: learningText?.text };
-  };
+  const projectionOf = (course: Course, terms: Record<string, string>, include: { recordings: boolean; videos: boolean }) => courseFiles({
+    manifest: (id) => library.manifest(id), media, memos, study, knowledge, drafts: assignments, artifacts, assignmentFiles: assignmentDir!, syllabus,
+    externals: async (id) => externals?.entries(id) ?? [], learning: (id) => learning.status(id), meetings: (id) => timetable.meetings(id),
+    storagePath: (key) => join(dataRoot, "library", key),
+  }, course, terms, include);
   // The readable copy on this Mac, kept while the student's Claude Code is connected.
   const workingCopy = new WorkingCopy({ root: join(agent ? app.getPath("userData") : homedir(), "YOLO UNIV"), stateFile: join(dataRoot, "working-copy.json") });
   const courseFolder = async (courseId: string) => {

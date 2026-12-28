@@ -127,9 +127,18 @@ export class StudyNotes {
     return (await this.list(courseId)).some((n) => n.weekId === weekId && n.kind === kind);
   }
 
-  /** The notes as week notes, for the course chat. */
+  /** The saved notes as course files: a week's notes in that week, exam packs (made for several weeks) without one. */
   async weekNotes(courseId: string): Promise<WeekNote[]> {
-    return (await this.list(courseId)).map((n) => ({ weekId: n.weekId, kind: "note" as const, key: `study:${n.weekId}:${n.kind}`, modifiedAt: n.generatedAt, title: studyLabel(n.kind), text: n.markdown }));
+    const notes: WeekNote[] = (await this.list(courseId)).map((n) => ({ weekId: n.weekId, kind: "note", key: `study:${n.weekId}:${n.kind}`, modifiedAt: n.generatedAt, title: studyLabel(n.kind), text: n.markdown }));
+    const exams = await this.exams(courseId);
+    if (!exams.length) return notes;
+    const weeks = (await this.#o.manifest(courseId))?.weeks.toSorted((a, b) => a.order - b.order) ?? [];
+    for (const e of exams) {
+      const labels = weeks.filter((w) => e.weekIds.includes(w.id)).map((w) => w.label);
+      const range = labels.length > 1 ? `${labels[0]}~${labels.at(-1)}` : labels[0];
+      notes.push({ kind: "note", key: `study:exam:${e.id}`, modifiedAt: e.generatedAt, title: `시험 대비 노트${range ? ` (${range})` : ""}`, text: e.markdown });
+    }
+    return notes;
   }
 
   async exams(courseId: string): Promise<ExamPack[]> {

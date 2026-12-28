@@ -156,7 +156,7 @@ test("changed on both sides: the later edit wins", async () => {
   const id = drive.byName("내 메모.md")[0]!.id;
   drive.userEdit(id, "drive later");
   await run([memo("app earlier", "2026-11-02T00:00:00Z")]);
-  assert.deepEqual(inbound.calls, [`memo ${W1} drive later`]);
+  assert.deepEqual(inbound.calls.filter((c) => c.startsWith("memo")), [`memo ${W1} drive later`]);
   drive.userEdit(id, "drive earlier");
   await run([memo("app later", "2030-01-01T00:00:00Z")]);
   assert.equal(drive.files.get(id)!.data.toString(), "app later");
@@ -580,4 +580,70 @@ test("the LMS server's folders (서버, 받은 녹음) are never taken in as the
   assert.deepEqual(inbound.calls, []);
   assert.equal(Object.keys(state.ignored).length, 0);
   assert.deepEqual(notices, []);
+});
+
+const memoEntry = (text: string, modifiedAt?: string) => entry("memo:w1", "01 1주차", "내 메모.md", text, { type: "memo", weekId: W1 }, modifiedAt ? { modifiedAt } : {});
+
+test("a file whose record on this Mac is lost (not deleted by the student) stays in Drive", async () => {
+  const { drive, engine, state, notices } = setup();
+  const save = async () => undefined;
+  await engine.run(state, view([memoEntry("소중한 메모"), entry("external:e1", "01 1주차", "논문.pdf", "p")]), save);
+  // The memo's own store file is gone from the disk; the list of added files is there and no longer has the paper.
+  await engine.run(state, { ...view([]), lost: async (key) => key.startsWith("memo:") }, save);
+  assert.equal(drive.byName("내 메모.md").length, 1, "lost on this Mac, kept in Drive");
+  assert.equal(drive.byName("논문.pdf").length, 0, "taken off by the student in the app");
+  await engine.run(state, { ...view([]), lost: async () => true }, save);
+  assert.equal(notices.filter((n) => n.includes("기록을 찾지 못한")).length, 1, "said once");
+  drive.calls = [];
+  await engine.run(state, view([memoEntry("소중한 메모")]), save);
+  assert.deepEqual(drive.calls, [], "the same Drive file is used again once the record is back");
+});
+
+test("changed on both sides: the later edit stays and the other one is kept as a copy", async () => {
+  // Drive is later: what was written in the app becomes the copy.
+  const a = setup();
+  await a.run([memoEntry("처음")]);
+  a.drive.userEdit(a.drive.byName("내 메모.md")[0]!.id, "휴대폰에서 고침");
+  await a.run([memoEntry("앱에서 고침", "2026-11-01T00:00:00Z")]);
+  assert.equal(a.inbound.memos.get(W1), "휴대폰에서 고침");
+  assert.deepEqual(a.inbound.externals.map((e) => [e.title, e.text, e.weekId]), [["내 메모 (충돌 사본)", "앱에서 고침", W1]]);
+  assert.match(a.notices.join("\n"), /충돌 사본/);
+
+  // The app is later: what was written in Drive becomes the copy.
+  const b = setup();
+  await b.run([memoEntry("처음")]);
+  b.drive.userEdit(b.drive.byName("내 메모.md")[0]!.id, "휴대폰에서 고침");
+  await b.run([memoEntry("앱에서 고침", "2027-01-01T00:00:00Z")]);
+  assert.equal(b.drive.files.get(b.drive.byName("내 메모.md")[0]!.id)!.data.toString(), "앱에서 고침");
+  assert.deepEqual(b.inbound.externals.map((e) => [e.title, e.text]), [["내 메모 (충돌 사본)", "휴대폰에서 고침"]]);
+});
+
+test("the same change on both sides is not a conflict", async () => {
+  const { drive, inbound, run } = setup();
+  await run([memoEntry("처음")]);
+  drive.userEdit(drive.byName("내 메모.md")[0]!.id, "같은 내용");
+  await run([memoEntry("같은 내용", "2027-01-01T00:00:00Z")]);
+  assert.deepEqual(inbound.externals, []);
+  drive.calls = [];
+  await run([memoEntry("같은 내용", "2027-01-01T00:00:00Z")]);
+  assert.deepEqual(drive.calls, []);
+});
+
+test("an LMS file replaced by the professor while the student wrote on it in Drive: both are kept", async () => {
+  const { drive, inbound, run } = setup();
+  await run([entry("asset:1", "01 1주차", "OT.pdf", "v1")]);
+  drive.userEdit(drive.byName("OT.pdf")[0]!.id, "v1 + 필기");
+  await run([entry("asset:1", "01 1주차", "OT.pdf", "v2", { type: "copy" }, { modifiedAt: "2027-01-01T00:00:00Z" })]);
+  assert.equal(drive.files.get(drive.byName("OT.pdf")[0]!.id)!.data.toString(), "v2");
+  assert.deepEqual(inbound.externals.map((e) => [e.title, e.text]), [["OT (충돌 사본)", "v1 + 필기"]]);
+});
+
+test("taken off in the app but edited in Drive since: the edited file comes back as the student's own", async () => {
+  const { drive, inbound, run } = setup();
+  await run([entry("external:e1", "01 1주차", "논문.pdf", "p", { type: "external", resourceId: "e1" })]);
+  const id = drive.byName("논문.pdf")[0]!.id;
+  drive.userEdit(id, "p + 필기");
+  await run([]);
+  assert.equal(drive.files.get(id)!.trashed, false);
+  assert.deepEqual(inbound.externals.map((e) => [e.title, e.text]), [["논문.pdf", "p + 필기"]]);
 });

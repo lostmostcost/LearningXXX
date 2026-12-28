@@ -80,6 +80,7 @@ import { artifactSources } from './artifact-sources.ts';
 import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
 import { learningDoc, syllabusDoc } from "./drive/course-docs.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
+import { lostRecord } from "./drive/lost-records.ts";
 import { loadOAuthClient } from "./drive/google-auth.ts";
 import { projectCourse, termLabel, type Category, type CourseProjection } from "./drive/projection.ts";
 import { mediaWeek } from "./week-notes.ts";
@@ -1048,7 +1049,8 @@ app.whenReady().then(async () => {
         if (sure) certain.add(course.id);
       }
       // Originals stay in Drive after the app tidies them from this Mac, or after uploading them is turned off.
-      return { courses, certain, keepRemote: new Set<Category>(["media"]), terms: next };
+      const account = library.accountKey();
+      return { courses, certain, keepRemote: new Set<Category>(["media"]), terms: next, ...(account ? { lost: (key: string, courseId: string) => lostRecord(dataRoot, account, key, courseId) } : {}) };
     },
   });
   if (!agent) driveSync.start();

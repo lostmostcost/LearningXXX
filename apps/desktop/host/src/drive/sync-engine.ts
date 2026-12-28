@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { AssignmentFileRole } from "@learningxxx/contracts";
 import { ROLE_FOLDER_NAME, type StoredAssignmentFile } from "../assignment-directory.ts";
@@ -11,7 +12,8 @@ import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type Co
  * Two-way Google Drive sync for one LMS account.
  *
  * - App → Drive: every projected file is created, updated, moved or renamed
- *   to match the app; a file the app no longer has goes to Drive's trash.
+ *   to match the app; a file the student took off in the app goes to Drive's
+ *   trash. One whose record this Mac lost stays (see lost-records.ts).
  * - Drive → app: an edit to a memo or to the student's own file updates it;
  *   a student's assignment file moved to another assignment folder, of the same
  *   course or another one (참고·자료 or AI 초안), is filed there in the app too;
@@ -19,7 +21,8 @@ import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type Co
  *   in as the student's own copy "(Drive에서 고침)"; a new file in a course
  *   folder becomes the student's own file in that week; a deletion takes the
  *   memo/own file off the course (restorable) or stops uploading the rest.
- * - Both sides changed: the later edit wins.
+ * - Both sides changed: the later edit stays, and the other one is kept as the
+ *   student's own file "(충돌 사본)".
  *
  * State is saved after every step, so a crash or a lost connection resumes
  * where it stopped.
@@ -70,6 +73,8 @@ export interface SyncState {
   removed: Removed[];
   /** Files in Drive the app cannot take in: id → name. */
   ignored: Record<string, string>;
+  /** Files kept in Drive because their record on this Mac is missing (see lost-records.ts), at the last sync. */
+  lost?: number | undefined;
   lastSyncAt?: string | undefined;
 }
 
@@ -103,6 +108,8 @@ export interface LocalView {
   certain: ReadonlySet<string>;
   /** Kinds the student turned off: already-uploaded files stay in Drive. */
   keepRemote: ReadonlySet<Category>;
+  /** A file missing here because its record was lost, not because the student took it off: its Drive copy stays. */
+  lost?: (key: string, courseId: string) => Promise<boolean>;
 }
 
 export interface Progress { done: number; total?: number; current?: string | undefined }
@@ -119,7 +126,9 @@ const hex = (s: string) => createHash("sha256").update(s).digest("hex");
 export const keyHash = (key: string) => hex(key).slice(0, 32);
 const fpHash = (fp: string) => hex(fp).slice(0, 32);
 const pathOf = (segments: readonly string[]) => segments.join("/");
-const editedTitle = (name: string) => { const ext = extname(name); return `${ext ? name.slice(0, -ext.length) : name} (Drive에서 고침)`; };
+const suffixed = (name: string, suffix: string) => { const ext = extname(name); return `${ext ? name.slice(0, -ext.length) : name} (${suffix})`; };
+const editedTitle = (name: string) => suffixed(name, "Drive에서 고침");
+const conflictTitle = (name: string) => suffixed(name, "충돌 사본");
 
 /** Korean particle after a name: 받침 decides 은/는, 을/를, 이/가. Names ending in a letter or digit read as 받침-less except for a few sounds. */
 export function josa(name: string, withFinal: string, without: string): string {
@@ -267,6 +276,7 @@ export class SyncEngine {
     total = fresh.filter((f) => !inServerFolder(f)).length + [...entries.keys()].filter((k) => !state.files[k] || entries.get(k)!.fingerprint !== state.files[k]!.fp || edited.has(k)).length
       + Object.keys(state.files).filter((k) => deleted.has(k) || (!entries.has(k) && local.certain.has(state.files[k]!.courseId) && !local.keepRemote.has(state.files[k]!.category))).length;
     if (total) this.#progress({ done: 0, total });
+    let kept = 0;
     for (const key of Object.keys(state.files)) {
       const s = state.files[key]!, entry = entries.get(key);
       if (deleted.has(key)) {
@@ -279,6 +289,10 @@ export class SyncEngine {
       }
       if (!entry) {
         if (!local.certain.has(s.courseId) || local.keepRemote.has(s.category)) continue;
+        if (await local.lost?.(key, s.courseId)) { kept++; continue; }
+        // Edited in Drive after it was taken off here: the edit comes back as the student's own file (step 5).
+        const changed = edited.get(key);
+        if (changed) { fresh.push(changed); delete state.files[key]; await save(); continue; }
         await this.#drive.update(s.id, { trashed: true }).catch((e: unknown) => { if (!(e instanceof DriveError && e.kind === "missing")) throw e; });
         delete state.files[key];
         await step(s.name);
@@ -291,10 +305,17 @@ export class SyncEngine {
       const relocated = moved.has(key) && !localChanged && await this.#relocate(state, entry, local);
       if (moved.has(key) && !relocated && !localChanged && entry.category === "assignment") this.#notice(`드라이브에서 옮긴 '${entry.name}'${josa(entry.name, "은", "는")} 그 자리로 옮길 수 없어 앱의 과제 폴더로 되돌렸습니다. 다른 과제 폴더(참고·자료나 AI 초안) 안으로는 과목이 달라도 옮길 수 있습니다.`);
       if (remote && localChanged) {
-        const localAt = entry.modifiedAt ? Date.parse(entry.modifiedAt) : this.#now().getTime();
-        if (Date.parse(remote.modifiedTime) > localAt) { this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 드라이브 판을 남겼습니다.`); await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue; }
-        this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 앱 판을 남겼습니다(이전 판은 드라이브 판 기록에 있습니다).`);
-        await this.#upload(state, key, s, entry); await step(entry.name);
+        if (await this.#sameContent(remote, entry)) {
+          Object.assign(s, { fp: entry.fingerprint, md5: remote.md5, modified: remote.modifiedTime });
+        } else {
+          const localAt = entry.modifiedAt ? Date.parse(entry.modifiedAt) : this.#now().getTime();
+          const driveWins = s.native === true || Date.parse(remote.modifiedTime) > localAt;
+          const copy = driveWins ? await this.#keepAppVersion(entry) : await this.#keepDriveVersion(entry, remote);
+          this.#notice(`앱과 드라이브에서 모두 바뀐 '${entry.name}': 나중에 고친 ${driveWins ? "드라이브" : "앱"} 판을 남겼습니다.${copy ? ` 다른 판은 '${copy}'에 보관했습니다.` : driveWins ? "" : " 이전 판은 드라이브 판 기록에 있습니다."}`);
+          if (driveWins) { await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue; }
+          await this.#upload(state, key, s, entry);
+        }
+        await step(entry.name);
       } else if (remote) {
         await this.#editedInDrive(state, key, s, entry, remote); await step(entry.name); continue;
       } else if (localChanged) {
@@ -304,6 +325,10 @@ export class SyncEngine {
       if (relocated) { await save(); continue; } // The app follows the move; the next sync's projection already matches.
       await this.#place(state, key, entry);
     }
+
+    // Said once, not at every sync while the record is still missing.
+    if (kept && kept !== state.lost) this.#notice(`이 Mac에서 기록을 찾지 못한 파일 ${kept}개는 드라이브에 그대로 두었습니다.`);
+    state.lost = kept || undefined;
 
     // 4. Files new to Drive (or found again after a reinstall).
     for (const [key, entry] of entries) {
@@ -456,6 +481,45 @@ export class SyncEngine {
       await this.#drive.download(f.id, path, f.mimeType === GOOGLE_DOC ? "text/markdown" : undefined);
       return await use(path);
     } finally { await rm(path, { force: true }); }
+  }
+
+  /** The same bytes on both sides, by Drive's own checksum. */
+  async #sameContent(remote: RemoteFile, entry: LocalEntry): Promise<boolean> {
+    if (!remote.md5) return false;
+    const content = entry.content(), hash = createHash("md5");
+    if (content.kind === "bytes") hash.update(content.data);
+    else for await (const chunk of createReadStream(content.path)) hash.update(chunk as Buffer);
+    return hash.digest("hex") === remote.md5;
+  }
+
+  /** The app's version, about to be replaced by the one from Drive. Read-only files are not replaced, so they need no copy. */
+  async #keepAppVersion(entry: LocalEntry): Promise<string | undefined> {
+    const edit = entry.edit;
+    if (edit.type === "copy" || edit.type === "assignment_submission" || (edit.type === "assignment_draft" && !edit.fileId)) return undefined;
+    const content = entry.content();
+    if (content.kind === "file") return this.#keepCopy(entry, content.path);
+    if (!content.data.byteLength) return undefined;
+    const path = join(this.#tmp, `${randomUUID()}${extname(entry.name) || ".md"}`);
+    try { await writeFile(path, content.data, { mode: 0o600 }); return await this.#keepCopy(entry, path); }
+    finally { await rm(path, { force: true }); }
+  }
+
+  /** The Drive version, about to be replaced by the app's. */
+  async #keepDriveVersion(entry: LocalEntry, remote: RemoteFile): Promise<string | undefined> {
+    if (!remote.size || remote.size > MAX_IMPORT) return undefined;
+    return this.#download(remote, (path) => this.#keepCopy(entry, path));
+  }
+
+  /** One version of a file as the student's own "(충돌 사본)", next to the original. Undefined when the app cannot take the kind in. */
+  async #keepCopy(entry: LocalEntry, path: string): Promise<string | undefined> {
+    const title = conflictTitle(entry.name), edit = entry.edit;
+    const fileId = edit.type === "assignment_ref" || edit.type === "assignment_draft" || edit.type === "assignment_submission" ? edit.fileId : undefined;
+    if (fileId && this.#inbound.copyProtectedAssignmentEdit) {
+      if (!(this.#inbound.supportedAssignment ?? this.#inbound.supported)(entry.name)) return undefined;
+      return (await this.#inbound.copyProtectedAssignmentEdit(entry.courseId, fileId, path, title)).title;
+    }
+    if (!this.#inbound.supported(entry.name)) return undefined;
+    return (await this.#inbound.importExternal({ courseId: entry.courseId, weekId: entry.weekId, path, name: entry.name, title })).title;
   }
 
   async #editedInDrive(state: SyncState, key: string, s: FileState, entry: LocalEntry, remote: RemoteFile) {

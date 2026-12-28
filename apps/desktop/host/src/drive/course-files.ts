@@ -1,9 +1,9 @@
 import { statSync } from "node:fs";
 import type { CollectionManifest, Course, CourseLearningStatus, CourseMeeting, MediaAsset } from "@learningxxx/contracts";
 import { qualifiedCourseTitle } from "@learningxxx/contracts";
-import type { ArtifactWorkflows } from "../artifact-workflows.ts";
+import type { MadeArtifacts } from "../made-artifacts.ts";
 import type { AssignmentDirectory } from "../assignment-directory.ts";
-import type { AssignmentWorkspaces } from "../assignment-workspaces.ts";
+import type { AssignmentDrafts } from "../assignment-drafts.ts";
 import type { CourseKnowledgeService } from "../course-knowledge.ts";
 import type { ExternalEntry } from "../external-materials.ts";
 import type { MediaService } from "../media-service.ts";
@@ -27,8 +27,8 @@ export interface CourseFileSources {
   memos: Pick<MemoService, "notes">;
   study: Pick<StudyNotes, "weekNotes">;
   knowledge: Pick<CourseKnowledgeService, "markdown">;
-  drafts: Pick<AssignmentWorkspaces, "driveFiles">;
-  artifacts: Pick<ArtifactWorkflows, "driveFiles">;
+  drafts: Pick<AssignmentDrafts, "driveFiles">;
+  artifacts: Pick<MadeArtifacts, "driveFiles">;
   assignmentFiles: Pick<AssignmentDirectory, "raw">;
   externals: (courseId: string) => Promise<ExternalEntry[]>;
   learning: (courseId: string) => Promise<CourseLearningStatus | undefined>;

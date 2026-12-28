@@ -8,7 +8,7 @@ const mcp = (m: Partial<McpStatus>): McpStatus => ({ enabled: true, listening: t
 const drive = (d: Partial<DriveSyncStatus>) => ({ configured: true, available: true, connected: true, access: "file", needsReconnect: false, phase: "idle", paused: false, uploadRecordings: false, uploadVideos: false, files: 0, notices: [], removed: [], ignored: 0, ...d }) as DriveSyncStatus;
 const ready: Readiness = {
   courses: 3, collecting: false,
-  credentials: { school: true, schoolRejected: false, canvasToken: false, heygen: false, available: true },
+  credentials: { school: true, schoolRejected: false, canvasToken: false, available: true },
   claude: { state: "ready", message: "", version: "2.1.317", checkedAt: at },
   engine: { state: "ready", message: "" }, mcp: mcp({}), drive: drive({}),
   timetable: { total: 3, withTimes: 2 }, timetableConfirmed: true,

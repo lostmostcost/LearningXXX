@@ -23,7 +23,6 @@ export const Session = z
     workspaceKey: z.string().min(1),
     title: z.string().min(1).max(200),
     awaitingTitle: z.literal(true).optional(),
-    assignmentChat: z.literal(true).optional(),
     createdAt: UtcTimestamp,
     lastUsedAt: UtcTimestamp,
     /**

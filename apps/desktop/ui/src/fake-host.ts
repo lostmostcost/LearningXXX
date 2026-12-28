@@ -104,21 +104,6 @@ export function installFakeHost(courseTitle: string): void {
   const engineStatus = () => ({ state: fixtureEngine, message: fixtureEngine === 'installing' ? '음성 모델 준비 중 · 합성 예시' : fixtureEngine === 'ready' ? '이 Mac에서 자동 전사할 준비가 됐습니다.' : '전사 엔진 또는 음성 모델 준비가 필요합니다.' });
   const fixtureMemos = new Map<string, { text: string; updatedAt: string | null; canUndo: boolean }>();
   const memoKey = (p: Record<string, unknown>) => `${String(p.courseId)}/${String(p.weekId ?? '')}`;
-  const assignmentSessions = new Map<string, string>();
-  const assignmentState = (p: Record<string, unknown>) => {
-    const entry = FIXTURE_MANIFEST.items.find(e => e.resource.id === p.assignmentId);
-    if (!entry?.assignment) return fail('NOT_FOUND', '합성 과제를 찾을 수 없습니다.');
-    let sessionId = assignmentSessions.get(entry.resource.id);
-    if (!sessionId || p.reset) {
-      sessionId = crypto.randomUUID();
-      sessions.push({ appSessionId: sessionId, engine: 'chat', mode: 'course', courseId: FIXTURE_MANIFEST.course.id,
-        title: '새 대화', awaitingTitle: true, assignmentChat: true, workspaceKey: `native-sessions/${sessionId}`,
-        createdAt: now(), lastUsedAt: now(), status: 'idle' });
-      assignmentSessions.set(entry.resource.id, sessionId);
-    }
-    return ok({ sessionId, title: entry.resource.title, phase: 'idle', error: '', sourceToken: 'a'.repeat(64),
-      sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
-  };
   // Google Drive sync: synthetic account and history only; nothing leaves the page.
   let mcpEnabled = false, mcpUsed = false;
   const mcpStatus = () => ({ enabled: mcpEnabled, listening: mcpEnabled, sessions: 0, installed: mcpEnabled, used: mcpUsed, folder: '/Users/student/.claude/skills/yolo-univ' });
@@ -202,8 +187,8 @@ export function installFakeHost(courseTitle: string): void {
     },
     "library.courses": () => ok({ courses: fresh && !collection ? [] : [FIXTURE_MANIFEST.course] }),
     "library.manifest": ({ courseId }) => ok({ manifest: (!fresh || collection) && courseId === FIXTURE_MANIFEST.course.id ? FIXTURE_MANIFEST : undefined }),
-    'assignment.open': assignmentState,
-    'assignment.state': assignmentState,
+    'assignment.drafts': () => ok({ drafts: [] }), 'assignment.showPdf': () => ok({}),
+    'artifacts.list': () => ok({ made: [] }), 'artifacts.open': () => ok({}),
     'assignment.files': (p) => ok(vaultList(String(p.courseId))),
     'assignment.createFolder': (p) => {
       const title = String(p.title ?? '').trim();

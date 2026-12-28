@@ -6,12 +6,12 @@ import { dirname, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { CollectionManifest, Course } from "@learningxxx/contracts";
 import { createDirectoryStore } from "@learningxxx/collector";
-import { ArtifactWorkflows } from "../src/artifact-workflows.ts";
 import { AssignmentDirectory } from "../src/assignment-directory.ts";
-import { AssignmentWorkspaces } from "../src/assignment-workspaces.ts";
+import { AssignmentDrafts } from "../src/assignment-drafts.ts";
 import { CourseKnowledgeService } from "../src/course-knowledge.ts";
 import { courseFiles } from "../src/drive/course-files.ts";
 import { SyncEngine, emptyState, type Inbound } from "../src/drive/sync-engine.ts";
+import { MadeArtifacts } from "../src/made-artifacts.ts";
 import { MediaService } from "../src/media-service.ts";
 import { MemoService } from "../src/memos.ts";
 import { StudyNotes } from "../src/study-notes.ts";
@@ -105,8 +105,8 @@ function openStores(data: string) {
     memos: new MemoService({ root: join(data, "memos"), accountKey, manifest: read }),
     study: new StudyNotes({ root: join(data, "study-notes"), accountKey, manifest: read }),
     knowledge: new CourseKnowledgeService({ root: join(data, "course-knowledge"), accountKey }),
-    drafts: new AssignmentWorkspaces({ root: join(data, "assignment-workspaces"), sessionsRoot: join(data, "native-sessions"), accountKey, manifest: read, getSession: () => { throw new Error("no session"); }, createSession: () => { throw new Error("no session"); }, busy: () => false, sources: async () => [], generate: never, print: never, show: async () => {} }),
-    artifacts: new ArtifactWorkflows({ root: join(data, "artifact-workflows"), accountKey, manifest: read, sources: async () => [], engine: () => { throw new Error("no engine"); }, beforeExport: never, show: async () => {} }),
+    drafts: new AssignmentDrafts({ root: join(data, "assignment-workspaces"), accountKey, show: async () => {} }),
+    artifacts: new MadeArtifacts({ root: join(data, "artifact-workflows"), accountKey, show: async () => {} }),
     assignmentFiles: new AssignmentDirectory({ root: join(data, "assignment-files"), libraryRoot, accountKey, store: createDirectoryStore(libraryRoot), manifest: read, courses: async () => [{ id: COURSE }], choosePaths: async () => undefined, show: async () => {} }),
     externals: async () => [], learning: async () => undefined, syllabus: { get: async () => ({ course: undefined }) as never }, meetings: async () => [],
     storagePath: (key: string) => join(libraryRoot, key),

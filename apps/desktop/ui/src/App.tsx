@@ -11,9 +11,9 @@ import { screenContextLabel, screenViewing, type ScreenContext } from './screen-
 import { Dashboard, Icon, entriesOf } from "./StudyUI.tsx";
 import brandLogo from "../../../../assets/branding/yolo-univ-logo.png";
 import { RichChatPanel } from "./RichChatPanel.tsx";
-import { AssignmentPanel, useAssignment } from "./AssignmentPanel.tsx";
+import { AssignmentPanel, type AssignmentTab } from "./AssignmentPanel.tsx";
 import { AssignmentVaultPanel, AssignmentVaultSidebar, useAssignmentVault } from "./AssignmentVault.tsx";
-import { ArtifactPanel } from './ArtifactPanel.tsx';
+import { MadeVideos } from './MadeVideos.tsx';
 import { CourseKnowledge } from "./CourseKnowledge.tsx";
 import { SyllabusInfo } from "./SyllabusInfo.tsx";
 import { MemoPanel } from "./MemoPanel.tsx";
@@ -81,12 +81,10 @@ export function App() {
   const [section,setSection]=useState<WorkspaceSection>("book");
   const [tools, setTools] = useState<WorkspaceTools>({ chat: false, memo: false });
   const toolsOpen = tools.memo;
-  const [assignmentChat, setAssignmentChat] = useState(true);
   const chatReturn = useRef<HTMLElement>(null);
   const openTool = (tool: keyof WorkspaceTools) => {
     if (tool === 'chat' && !tools.chat) {
       chatReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setAssignmentChat(true);
     }
     setTools(value => tool === 'memo' ? { chat: false, memo: true } : { ...value, chat: true });
   };
@@ -105,7 +103,6 @@ export function App() {
   const [weekIndex,setWeekIndex]=useState(0);
   // WBS-082: the course summary (course.md) open in the viewer instead of a material.
   const [knowledgeOpen,setKnowledgeOpen]=useState(false);
-  const [explanationOpen, setExplanationOpen] = useState(false);
   const [tray,setTray]=useState(false);
 
   const courseEpoch=useRef(0);
@@ -116,7 +113,7 @@ export function App() {
   const [selected, setSelected] = useState<Entry>();
   /** Per-course assignment directory view in the 과제 section (all course assignment files, or a custom folder). */
   const [taskVaultView, setTaskVaultView] = useState<{ kind: "all" } | { kind: "custom"; folderId: string }>();
-  const [assignmentTab, setAssignmentTab] = useState<'instructions' | 'files' | 'draft' | 'submit'>();
+  const [assignmentTab, setAssignmentTab] = useState<AssignmentTab>();
   const [preselectSubmitFileId, setPreselectSubmitFileId] = useState<string>();
   /** A downloaded online lecture playing in the viewer instead of a document. */
   const [playing, setPlaying] = useState<MediaAsset>();
@@ -140,7 +137,7 @@ export function App() {
   const [mediaAssetId, setMediaAssetId] = useState<string>();
   const { refresh: refreshMedia } = lectures;
   const recordingsChanged = useCallback(() => void refreshMedia(), [refreshMedia]);
-  const selectEntry=(entry:Entry, sourceLibrary=library)=>{setTaskVaultView(undefined);setAssignmentTab(undefined);setPreselectSubmitFileId(undefined);setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection(s=>s==='tasks'&&entry.resource.kind==='assignment'||s==='notice'&&entry.resource.kind==='notice'?s:'book');setSelected(entry);const index=sourceLibrary?.weeks.findIndex(w=>w.week.id===entry.resource.weekId)??-1;setWeekIndex(index);};
+  const selectEntry=(entry:Entry, sourceLibrary=library)=>{setTaskVaultView(undefined);setAssignmentTab(undefined);setPreselectSubmitFileId(undefined);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection(s=>s==='tasks'&&entry.resource.kind==='assignment'||s==='notice'&&entry.resource.kind==='notice'?s:'book');setSelected(entry);const index=sourceLibrary?.weeks.findIndex(w=>w.week.id===entry.resource.weekId)??-1;setWeekIndex(index);};
   const now = new Date();
   const refs = useRef<Partial<Record<Panel, HTMLElement | null>>>({});
   // LMS completion/attendance/submission badges; read again after each collection (WBS-055).
@@ -181,11 +178,9 @@ export function App() {
   // screen's resource to chat, memo and LMS view tracking.
   const sectionEntry = section === 'book' || section === 'tasks' && selected?.resource.kind === 'assignment' || section === 'notice' && selected?.resource.kind === 'notice' ? selected : undefined;
   const visibleEntry = home ? undefined : sectionEntry;
-  const showingResource = section !== 'book' || !explanationOpen && !knowledgeOpen && !playing;
+  const showingResource = section !== 'book' || !knowledgeOpen && !playing;
   const assignmentScope = (IN_APP || FIXTURE_MODE) && !!visibleEntry && showingResource && library && visibleEntry.resource.kind === 'assignment' && selectedItem?.kind !== 'quiz' ? { courseId: library.course.id, assignmentId: visibleEntry.resource.id } : undefined;
-  const assignment = useAssignment(assignmentScope);
   const vault = useAssignmentVault((IN_APP || FIXTURE_MODE) ? library?.course.id : undefined);
-  useEffect(() => { if (!library?.weeks[weekIndex]) setExplanationOpen(false); }, [library?.course.id, weekIndex]);
   // WBS-056: an LMS PDF whose page is actually drawn in the viewer is a view the LMS records
   // (once per item; retry on failure). A PDF that cannot be opened is not.
   const { recordView } = learning;
@@ -228,12 +223,12 @@ export function App() {
   }, [shownPdf, selectedItem, recordView]);
   // WBS-082: what is open, sent with each chat message so "이번 주"·"이 자료" mean this.
   const screenContext = useMemo<ScreenContext>(() => {
-    const resource = section === 'book' && explanationOpen ? { title: '주차 설명 영상' } : section === 'book' && knowledgeOpen ? { title: '과목 요약' }
+    const resource = section === 'book' && knowledgeOpen ? { title: '과목 요약' }
       : section === 'book' && playing ? { title: playing.title } : visibleEntry ? { title: visibleEntry.resource.title,
         ...(shownPdf && shownPage ? { page: shownPage.page } : {}) } : undefined;
     const week = (visibleEntry?.resource.weekId ? library?.weeks.find(w => w.week.id === visibleEntry.resource.weekId) : library?.weeks[weekIndex])?.week.label;
     return { section: home ? semester : knowledgeOpen && section === 'book' ? 'review' : section, courseId: library?.course.id, courseTitle: activeCourseTitle ? courseLabel(activeCourseTitle, duplicateNames) : undefined, week, resource };
-  }, [home, semester, section, library, activeCourseTitle, duplicateNames, visibleEntry, weekIndex, knowledgeOpen, explanationOpen, playing, shownPdf, shownPage]);
+  }, [home, semester, section, library, activeCourseTitle, duplicateNames, visibleEntry, weekIndex, knowledgeOpen, playing, shownPdf, shownPage]);
   const viewing = useMemo(() => screenViewing(screenContext), [screenContext]);
   // WBS-088: after the library is read again (e.g. a file moved week), keep showing the same material.
   useEffect(() => {
@@ -272,7 +267,7 @@ export function App() {
     setPreselectSubmitFileId(undefined);
     setPlaying(undefined);
     setKnowledgeOpen(false);
-    setExplanationOpen(false);
+    
     setActiveSessionId(undefined);
     const next=FIXTURE_MODE?buildLibrary(FIXTURE_MANIFEST):(await loadLocalLibrary(courseId)).library;
     if(epoch===courseEpoch.current){setLibrary(next);return next;}
@@ -326,7 +321,7 @@ export function App() {
     if (!push.courseId) { setSemester('home'); setHome(true); return; }
     const id = push.courseId, to = push.section ?? "book";
     if (to === 'media') setMediaMode('capture');
-    setExplanationOpen(false); setPlaying(undefined); setKnowledgeOpen(false); setHome(false); setSection(to);
+     setPlaying(undefined); setKnowledgeOpen(false); setHome(false); setSection(to);
     void chooseCourse(id);
   }), [chooseCourse]);
   // Alerts: items taken off the dashboard list get no deadline alerts.
@@ -368,7 +363,7 @@ export function App() {
     const entries = [...library.notices, ...library.other, ...library.weeks.flatMap((w) => w.entries)];
     const entry = entries.find((e) => e.assets.some((a) => a.id === selection.assetId));
     if (!entry) return false;
-    setExplanationOpen(false);
+    
     setSelected(entry);
     setLocation({ id: crypto.randomUUID(), assetId: selection.assetId, page: selection.page ?? 1 });
     setHome(false); setSection('book');
@@ -403,13 +398,12 @@ export function App() {
         {children}
       </section>
     );
-  const openExplanation = () => { if (!library?.weeks[weekIndex]) return; setHome(false); setSection('book'); setExplanationOpen(true); setKnowledgeOpen(false); setPlaying(undefined); setTray(false);  };
   const navigateSection = (id: SemesterPage | WorkspaceSection | "review") => {
     setHome(isSemesterPage(id));
     setTools(value => ({ chat: false, memo: narrow ? false : value.memo }));
     setTray(false);
     if (isSemesterPage(id)) { setSemester(id); return; }
-    setExplanationOpen(false);
+    
     setKnowledgeOpen(id === 'review');
     if (id === 'review') setPlaying(undefined);
     setSection(id === 'review' ? 'book' : id);
@@ -472,7 +466,7 @@ export function App() {
       <div className={`workspace section-${home ? 'home' : section}${toolsOpen ? ' has-tools' : ''}`} inert={tools.chat} data-tools-layout style={toolsWidth !== undefined && !narrow ? { '--tools-width': `${toolsWidth}px` } as React.CSSProperties : undefined}>
       <div className="workspace-main" hidden={narrow && toolsOpen}>
       <section className="home-view" aria-label="학기 작업공간" tabIndex={-1} ref={el => { refs.current.home = el; }} hidden={!home}>
-      {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry,weekLabel)=>{setExplanationOpen(false);setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
+      {home?<Dashboard page={semester} onPage={setSemester} fixture={FIXTURE_MODE} courses={courses} start={{collecting,syncText:status,onCollect:()=>void collect()}} onOpen={(id,entry,weekLabel)=>{setPlaying(undefined);setKnowledgeOpen(false);setHome(false);setSection('book');void chooseCourse(id).then(next => {
         if (!next || courseRef.current !== id) return;
         if (weekLabel !== undefined) {
           // 기타 자료 also contains the videos whose LMS week has no matching label.
@@ -497,7 +491,7 @@ export function App() {
       <main className={`panels mode-${section} ${knowledgeOpen && section === 'book' ? 'show-review' : ''}`} hidden={home || section === 'media'}>
         {section === 'book' && !knowledgeOpen && library && <div className="week-browser" aria-label="주차 자료 목록">
           <label>학습 주차 <select aria-label="학습 주차" value={weekIndex} onChange={event => {
-            setWeekIndex(Number(event.target.value)); setSelected(undefined); setPlaying(undefined); setExplanationOpen(false); setTray(true);
+            setWeekIndex(Number(event.target.value)); setSelected(undefined); setPlaying(undefined);  setTray(true);
           }}>{library.weeks.map((w,i) => <option key={w.week.id} value={i}>{w.week.label}</option>)}<option value={-1}>기타 자료</option></select></label>
           <button className="week-list-toggle" aria-expanded={tray} onClick={() => setTray(!tray)}>자료 목록</button>
           <div className={`week-items ${tray ? 'expanded' : ''}`}>
@@ -511,7 +505,7 @@ export function App() {
               const empty=week&&!library?.weeks[weekIndex]?.entries.length&&!videos.length;
               return <>
                 {empty?<p className="meta week-empty">이 주차에는 아직 자료가 없습니다.</p>:null}
-                {videos.map(row=>{const lmsItem=learning.status?.items.find(i=>i.sourceRef===`commons:${row.sourceId}`);return <div className="lecture-group" key={row.sourceId}><VideoFile row={row} lms={<Badges item={lmsItem}/>} playing={playing?.id!==undefined&&playing.id===row.asset?.id} onDownload={(id)=>void lectures.download(id)} onPlay={(asset)=>{setExplanationOpen(false);setSelected(undefined);setHome(false);setSection('book');setKnowledgeOpen(false);setPlaying(asset);setTray(false);}} />
+                {videos.map(row=>{const lmsItem=learning.status?.items.find(i=>i.sourceRef===`commons:${row.sourceId}`);return <div className="lecture-group" key={row.sourceId}><VideoFile row={row} lms={<Badges item={lmsItem}/>} playing={playing?.id!==undefined&&playing.id===row.asset?.id} onDownload={(id)=>void lectures.download(id)} onPlay={(asset)=>{setSelected(undefined);setHome(false);setSection('book');setKnowledgeOpen(false);setPlaying(asset);setTray(false);}} />
                   {canWatch(lmsItem)?<button className="watch-lms" title="LMS 공식 플레이어로 시청(출석 반영)" onClick={()=>void watch(lmsItem.moduleItemId)}><Icon name="play"/>LMS에서 시청</button>:null}
                 </div>;})}
               </>;
@@ -521,7 +515,7 @@ export function App() {
           {lectures.loading?<p className="meta">동영상 강의 목록을 학교 서버에서 확인하는 중…</p>:null}
           {lectures.notice?<p className="meta" role="status">동영상 강의: {lectures.notice} <button className="link-button" onClick={()=>void lectures.reload()}>다시 확인</button></p>:null}
           {IN_APP && !FIXTURE_MODE && <details className="add-materials-box"><summary>내 자료 추가</summary><AddMaterials key={library.course.id} courseId={library.course.id} weeks={weekList} weekId={library.weeks[weekIndex]?.week.id} onDone={() => void refresh()}/></details>}
-          {IN_APP && !FIXTURE_MODE && library.weeks[weekIndex] && <button onClick={openExplanation}>이 주차 설명 영상 만들기</button>}
+          {library.weeks[weekIndex] ? <MadeVideos courseId={library.course.id} weekId={library.weeks[weekIndex]!.week.id}/> : null}
           </div>
         </div>}
         {panel("library", "과목과 자료", library ? (
@@ -558,7 +552,7 @@ export function App() {
         {panel("viewer", "자료 뷰어", (
           section === 'info' && library ? <SyllabusInfo key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weekLabel={weekIndex >= 0 ? library.weeks[weekIndex]?.week.label : undefined}
             onOpenFile={(resourceId) => { const entry = entriesOf(library).find((e) => e.resource.id === resourceId); if (entry) selectEntry(entry); }} />
-          : section === 'book' && explanationOpen && library && library.weeks[weekIndex] ? <><div className="artifact-page-head"><button onClick={() => setExplanationOpen(false)}>자료로 돌아가기</button></div><ArtifactPanel key={`${library.course.id}/${library.weeks[weekIndex]!.week.id}`} scope={{ courseId: library.course.id, kind: 'video', weekId: library.weeks[weekIndex]!.week.id }} title={`${library.weeks[weekIndex]!.week.label} 설명 영상`} /></> : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : section === 'tasks' && taskVaultView && library ? <AssignmentVaultPanel
+          : section === 'book' && knowledgeOpen && library && !playing ? <CourseKnowledge key={library.course.id} courseId={library.course.id} courseTitle={library.course.title} weeks={weekList} weekId={weekIndex >= 0 ? library.weeks[weekIndex]?.week.id : undefined} /> : section === 'book' && playing && library && playing.courseId === library.course.id ? <VideoViewer courseId={library.course.id} asset={playing} /> : section === 'tasks' && taskVaultView && library ? <AssignmentVaultPanel
               key={`${library.course.id}/${taskVaultView.kind === 'custom' ? taskVaultView.folderId : 'all'}`}
               courseId={library.course.id}
               folderId={taskVaultView.kind === 'custom' ? taskVaultView.folderId : undefined}
@@ -575,7 +569,9 @@ export function App() {
               onFolderDeleted={() => setTaskVaultView({ kind: 'all' })}
             /> : assignmentScope ? <AssignmentPanel
               key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`}
-              workspace={assignment}
+              courseId={assignmentScope.courseId}
+              assignmentId={assignmentScope.assignmentId}
+              ask={`${activeCourseTitle ?? ''} ${visibleEntry!.resource.title} 같이 하자`.trim()}
               instructions={materialViewer}
               tabOverride={assignmentTab}
               onTabChange={setAssignmentTab}
@@ -588,7 +584,6 @@ export function App() {
                 loading={vault.loading}
                 error={vault.error}
                 onReload={vault.reload}
-                onChanged={() => assignment.refresh()}
                 onSubmitFile={visibleEntry?.resource.source === "lms" && visibleEntry.assignment ? (file) => { setPreselectSubmitFileId(file.id); setAssignmentTab('submit'); } : undefined}
               />}
               submission={visibleEntry?.resource.source === "lms" && visibleEntry.assignment && <AssignmentSubmit
@@ -600,7 +595,6 @@ export function App() {
                 onConsumedPreselect={() => setPreselectSubmitFileId(undefined)}
                 onSubmitted={vault.reload}
               />}
-              presentation={<ArtifactPanel key={`${assignmentScope.courseId}/${assignmentScope.assignmentId}`} scope={{ courseId: assignmentScope.courseId, kind: 'slides', assignmentId: assignmentScope.assignmentId }} title="과제 발표 초안 만들기" />}
             /> : materialViewer
         ))}
       </main>
@@ -629,10 +623,8 @@ export function App() {
         </header>
         {window.host ? <RichChatPanel visible={tools.chat} courses={courses} screenLabel={screenContextLabel(screenContext)} viewing={viewing}
           selectedAssets={visibleEntry && showingResource ? visibleEntry.assets.map(a => ({ id: a.id, name: a.originalName })) : []} courseId={library?.course.id}
-          activeId={assignmentScope && assignmentChat ? assignment.state?.sessionId : activeSessionId}
-          onActiveId={id => { setAssignmentChat(false); setActiveSessionId(id); }}
-          assignmentId={assignmentScope ? assignment.state?.sessionId : undefined} onAssignment={() => setAssignmentChat(true)}
-          fixed={!!assignmentScope && assignmentChat} blocked={assignment.state?.phase === 'generating' && !!assignmentScope && assignmentChat}
+          activeId={activeSessionId}
+          onActiveId={setActiveSessionId}
           selectionRequest={selectionRequest} onSelectionUsed={selectionUsed} /> : <p className="empty-tool">앱 안에서 실행하면 채팅할 수 있습니다.</p>}
       </section>
     </div>

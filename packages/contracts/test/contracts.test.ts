@@ -99,17 +99,8 @@ describe("producer → consumer round trip", () => {
   it("every IPC channel round-trips a valid request through the host validator", () => {
     const sid = crypto.randomUUID();
     const samples: { [K in C.IpcChannel]: C.IpcRequest<K> } = {
-      'artifacts.inputs': { courseId: sid, kind: 'video', weekId: sid },
-      'artifacts.prepare': { courseId: sid, kind: 'slides', assignmentId: sid, sourceToken: 'a'.repeat(64), allowMissing: false },
-      'artifacts.list': { courseId: sid }, 'artifacts.state': { courseId: sid, id: sid },
-      'artifacts.export': { courseId: sid, id: sid, reviewToken: 'a'.repeat(64) },
-      'artifacts.cancel': { courseId: sid, id: sid }, 'artifacts.open': { courseId: sid, id: sid, file: 'pdf', how: 'reveal' },
-      'artifacts.runtime': {}, 'artifacts.setup': { which: 'video' },
-      'assignment.open': { courseId: sid, assignmentId: sid },
-      'assignment.state': { courseId: sid, assignmentId: sid },
-      'assignment.generate': { courseId: sid, assignmentId: sid, sourceToken: 'a'.repeat(64), allowMissing: false },
-      'assignment.cancel': { courseId: sid, assignmentId: sid },
-      'assignment.export': { courseId: sid, assignmentId: sid, revision: sid },
+      'artifacts.list': { courseId: sid }, 'artifacts.open': { courseId: sid, id: sid, file: 'pdf', how: 'reveal' },
+      'assignment.drafts': { courseId: sid, assignmentId: sid },
       'assignment.showPdf': { courseId: sid, assignmentId: sid, revision: sid, how: 'reveal' },
       'assignment.files': { courseId: sid },
       'assignment.createFolder': { courseId: sid, title: '발표 과제' },
@@ -145,7 +136,7 @@ describe("producer → consumer round trip", () => {
       "credentials.clear": { which: "school" },
       "library.asset": { courseId: sid, assetId: crypto.randomUUID() },
       "submit.choose": { courseId: sid, resourceId: sid }, "submit.prepareVaultFile": { courseId: sid, resourceId: sid, fileId: sid }, "submit.confirm": { planId: sid }, "submit.schedule": { planId: sid, minutesBefore: 60 }, "submit.rules": {}, "submit.cancelRule": { ruleId: sid },
-      "credentials.saveHeygenKey": { key: "synthetic-key-123" }, "credentials.heygenVoices": {}, "credentials.setHeygenVoice": { voiceId: "v_1" }, "credentials.heygenPreview": { voiceId: "v_1" },
+      
       "tasks.list": {}, "tasks.save": { text: "교재 사기", dueAt: "2026-12-31T14:59:00Z" }, "tasks.remove": { id: sid }, "tasks.import": { tasks: [{ id: sid, text: "교재 사기", done: false }] },
       "mcp.status": {}, "mcp.setEnabled": { enabled: true },
       "tasks.setHidden": { accountKey: "acct_abcdefgh", keys: ["c:1"] },

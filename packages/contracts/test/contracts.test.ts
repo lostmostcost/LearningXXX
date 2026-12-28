@@ -190,7 +190,7 @@ describe("producer → consumer round trip", () => {
       "app.preferences": {},
       "app.openSettings": { pane: "screen" },
       "app.claudeStatus": { refresh: true },
-      "app.claudeSetup": {},
+      "app.claudeSetup": {}, "app.claudeAsk": {},
       "app.loginItem": {},
       "app.setLoginItem": { enabled: true },
       "alerts.skip": { keys: ["c:1"] },

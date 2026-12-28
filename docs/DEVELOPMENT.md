@@ -96,7 +96,7 @@ macOS의 프로젝트 Node에서 실제 앱을 로컬 합성 LMS에 연결한다
 node apps/desktop/host/scripts/app-control.mjs --mode local \
   --lms-date 2026-09-09T12:00:00+09:00 --profile /private/tmp/yolo-lms-lab-profile
 node apps/desktop/host/scripts/lms-lab-smoke.mjs
-node apps/desktop/host/scripts/mcp-smoke.mjs   # 로컬 MCP. --claude "질문"을 더하면 이 Mac의 Claude Code에도 묻는다(여러 번 쓰면 동시에). 저장·녹음 도구까지 허락하려면 --allow
+node apps/desktop/host/scripts/mcp-smoke.mjs   # 로컬 MCP. --claude "질문"을 더하면 이 Mac의 Claude Code에도 묻는다(여러 번 쓰면 동시에). 저장·녹음 도구까지 허락하려면 --allow, 빌드한 앱 묶음으로 시험하려면 --app "build/release/YOLO UNIV.app"
 ```
 
 | 기준 시각 (한국) | 확인할 상태 |
@@ -119,7 +119,7 @@ node apps/desktop/host/scripts/mcp-smoke.mjs   # 로컬 MCP. --claude "질문"�
 1. Google Cloud Console에서 프로젝트를 만들고 **Google Drive API**를 사용 설정한다.
 2. OAuth 동의 화면: 외부, 범위에 `.../auth/drive` 추가. 검증 전에는 테스트 사용자로 등록한 계정만 로그인할 수 있고 7일마다 다시 연결해야 한다.
 3. 사용자 인증 정보 → OAuth 클라이언트 ID → 애플리케이션 유형 **데스크톱 앱**. JSON을 내려받는다.
-4. 내려받은 파일을 `apps/desktop/host/google-oauth-client.json`(또는 패키지된 앱 루트)에 두거나, 환경 변수 `YOLO_GOOGLE_CLIENT_ID`, `YOLO_GOOGLE_CLIENT_SECRET`을 준다. 이 파일은 `.gitignore`에 있고 커밋하지 않는다.
+4. 내려받은 파일을 `apps/desktop/host/google-oauth-client.json`(또는 패키지된 앱 루트)에 두거나, 환경 변수 `YOLO_GOOGLE_CLIENT_ID`, `YOLO_GOOGLE_CLIENT_SECRET`을 준다. 이 파일은 `.gitignore`에 있고 커밋하지 않는다. 배포 묶음(`infra/release/build-mac-app.mjs`)은 `apps/desktop/host`의 이 파일을 넣고, `driveAccess`가 없으면 `file`로 적는다.
 5. 앱이 만든 파일만 다루는 `drive.file` 권한으로 묻게 하려면 그 파일에 `"driveAccess": "file"`을 더하거나 `YOLO_GOOGLE_DRIVE_ACCESS=file`을 준다. 이때 동의 화면의 범위도 `.../auth/drive.file`로 등록한다. [잃는 기능](decisions/local-mcp-and-drive.md)
 
 fixture·agent 모드에서는 구글에 연결하지 않는다. 화면은 브라우저 미리보기 `?guidedPreview&drive=connected`(연결된 상태) 또는 `&drive=unconfigured`로 볼 수 있다.

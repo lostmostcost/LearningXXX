@@ -146,6 +146,7 @@ const CHANNELS = new Set([
   "app.openSettings",
   "app.claudeStatus",
   "app.claudeSetup",
+  "app.claudeAsk",
   "app.loginItem",
   "app.setLoginItem",
   "alerts.skip",

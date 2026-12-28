@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { LocalMcp } from "../src/mcp/local-server.ts";
-import { startRelay } from "../src/mcp/relay.ts";
+import { launchApp, startRelay } from "../src/mcp/relay.ts";
 import { createToolRunner } from "../src/mcp/run-tools.ts";
 import { TOOLS } from "../src/mcp/tool-list.ts";
 import { connectionDir, connectionFile, readConnection } from "../src/mcp/wire.ts";
@@ -37,7 +37,7 @@ test("the relay lists its tools without the app, and says where to switch the co
   assert.equal((await c.request("no/such")).error.code, -32601);
   const refused = await c.call("today");
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0]!.text, /연결 켜기/);
+  assert.match(refused.content[0]!.text, /Claude Code에 연결/);
 });
 
 test("switched on: calls reach the app, also many at once; switched off: sessions end and the key is gone", async () => {
@@ -286,4 +286,14 @@ test("handing in is prepared and shown, never done; a file the LMS would refuse 
 
 test("the relay carries none of the app: no Electron, no data code", () => {
   for (const file of ["relay.ts", "relay-main.ts", "tool-list.ts", "wire.ts"]) assert.doesNotMatch(readFileSync(new URL(`../src/mcp/${file}`, import.meta.url), "utf8"), /from "(electron|@learningxxx\/|\.\.\/(?!\.\.\/package\.json))/, file);
+});
+
+test("a closed installed app is started as an app, not as Node like the relay", () => {
+  const before = process.env.ELECTRON_RUN_AS_NODE; process.env.ELECTRON_RUN_AS_NODE = "1";
+  try {
+    let seen: { args: string[]; env: NodeJS.ProcessEnv } | undefined;
+    launchApp("/Applications/YOLO UNIV.app/Contents/MacOS/YOLO UNIV", "/Applications/YOLO UNIV.app/Contents/Resources/app/apps/desktop/host", (_file, args, { env }) => { seen = { args, env }; });
+    assert.deepEqual(seen!.args, ["-g", "-j", "-a", "/Applications/YOLO UNIV.app", "--args", "--mcp-background"]);
+    assert(!("ELECTRON_RUN_AS_NODE" in seen!.env)); assert.equal(seen!.env.PATH, process.env.PATH);
+  } finally { if (before === undefined) delete process.env.ELECTRON_RUN_AS_NODE; else process.env.ELECTRON_RUN_AS_NODE = before; }
 });

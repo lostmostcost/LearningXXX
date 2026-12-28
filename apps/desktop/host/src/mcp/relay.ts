@@ -21,7 +21,7 @@ export interface RelayOptions {
 }
 
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const NOT_ENABLED = "YOLO UNIV 앱에서 Claude Code 연결이 꺼져 있습니다. 앱의 설정 → Claude Code에서 '연결 켜기'를 눌러 주세요.";
+const NOT_ENABLED = "YOLO UNIV 앱에서 Claude Code 연결이 꺼져 있습니다. 앱의 설정 → Claude Code에서 'Claude Code에 연결'을 눌러 주세요.";
 const NOT_RUNNING = "YOLO UNIV 앱에 연결하지 못했습니다. 앱을 열고 다시 시도해 주세요.";
 
 class Told extends Error {}
@@ -115,10 +115,11 @@ export function startRelay(o: RelayOptions): void {
 }
 
 /** Starts the installed app through macOS, or the development app through this Electron. */
-export function launchApp(execPath: string, hostDir: string): void {
-  const bundle = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)?.[1];
-  if (bundle && resolve(hostDir).startsWith(`${bundle}/`)) { execFile("/usr/bin/open", ["-g", "-j", "-a", bundle, "--args", BACKGROUND_ARG], () => undefined); return; }
+export function launchApp(execPath: string, hostDir: string, open: (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => void = (file, args, options) => { execFile(file, args, options, () => undefined); }): void {
+  // The relay itself runs as Node by this variable. `open` hands its environment on, and the app would start as Node too.
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const bundle = /^(.*\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath)?.[1];
+  if (bundle && resolve(hostDir).startsWith(`${bundle}/`)) { open("/usr/bin/open", ["-g", "-j", "-a", bundle, "--args", BACKGROUND_ARG], { env }); return; }
   spawn(execPath, [hostDir, BACKGROUND_ARG], { env, detached: true, stdio: "ignore" }).on("error", () => undefined).unref();
 }
 

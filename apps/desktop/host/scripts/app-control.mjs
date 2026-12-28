@@ -12,19 +12,20 @@ const require = createRequire(import.meta.url);
 const host = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 if (args.includes('--help')) {
-  console.log(`Usage: node apps/desktop/host/scripts/app-control.mjs [--mode fixture|local] [--fixture default|fresh] [--flow debug|assist] [--lms-date ISO-8601] [--lms-auth signed-in|signed-out] [--lms-ui hidden|visible] [--profile /private/test-profile] [--out /private/evidence]
+  console.log(`Usage: node apps/desktop/host/scripts/app-control.mjs [--mode fixture|local] [--fixture default|fresh] [--flow debug|assist] [--lms-date ISO-8601] [--lms-auth signed-in|signed-out] [--lms-ui hidden|visible] [--profile /private/test-profile] [--out /private/evidence] [--app "/path/YOLO UNIV.app"]
 Builds the host and UI locally, then reads JSONL commands from stdin.
 Each successful command returns a fresh snapshot. Use only its current control IDs.
 Commands: snapshot, click(target), focus(target), fill(target,text), select(target,value), selectText(target,text), scroll(target,dy), key(key,shift?), wait(ms<=5000), resize(width,height), render(name), stop.
 Example: {"op":"snapshot"}\n{"op":"render","name":"home"}\n{"op":"stop"}
 Fixture: synthetic data, production renderer, no network/credentials/CLI. --fixture fresh starts as a Mac that just installed the app (no Claude Code, no transcription engine, no saved school login). Local: real services in a dedicated test profile, never the normal user's profile. --profile can reuse a profile created by this tool. Native dialog flows stop with NATIVE_REQUIRED.
+--app drives a built app bundle (infra/release/build-mac-app.mjs) as it is instead of building this checkout.
 No state setters, raw IPC, selectors, script execution or permission auto-approval.`);
   console.log('Default flow debug follows visible user steps. Explicit flow assist adds catalog and navigate(courseId?,resourceId?,section?,tab?) navigation shortcuts. Assist evidence is not user-journey verification. Confirmation/native boundaries remain.');
   process.exit(0);
 }
 const options = new Map();
 for (let i = 0; i < args.length; i += 2) {
-  if (!['--mode', '--fixture', '--flow', '--profile', '--out', '--lms-date', '--lms-auth', '--lms-ui'].includes(args[i]) || !args[i + 1] || options.has(args[i])) throw new Error('Invalid or duplicate option; use --help');
+  if (!['--mode', '--fixture', '--flow', '--profile', '--out', '--lms-date', '--lms-auth', '--lms-ui', '--app'].includes(args[i]) || !args[i + 1] || options.has(args[i])) throw new Error('Invalid or duplicate option; use --help');
   options.set(args[i], args[i + 1]);
 }
 const mode = options.get('--mode') ?? 'fixture';
@@ -50,6 +51,10 @@ try { mkdirSync(out, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') th
 const stat = lstatSync(out);
 if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('--out must be an owned private directory (0700)');
 const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
+const bundle = options.get('--app');
+// A bundle does not carry the synthetic lecture video.
+if (bundle) env.YOLO_LAB_HOST = host;
+if (!bundle) {
 // Worktree-local tools, no dependency installation, no network or root-manifest changes.
 const esbuild = require('esbuild');
 const vite = join(host, '../ui/node_modules/vite/bin/vite.js');
@@ -57,7 +62,8 @@ const build = spawnSync(process.execPath, [vite, 'build'], { cwd: join(host, '..
 if (build.status !== 0) process.exit(build.status ?? 1);
 await esbuild.build({ entryPoints: [join(host, 'src/main.ts')], bundle: true, platform: 'node', format: 'cjs', external: ['@anthropic-ai/claude-agent-sdk', 'electron', 'pdfjs-dist'], outfile: join(host, 'dist/main.cjs') });
 await esbuild.build({ entryPoints: [join(host, 'src/mcp/relay-main.ts')], bundle: true, platform: 'node', format: 'cjs', outfile: join(host, 'dist/mcp-relay.cjs') });
-const child = spawn(require('electron'), [host, `--agent-stdio=${mode}`, `--agent-flow=${flow}`, `--agent-fixture=${fixture}`, `--agent-profile=${realpathSync(profile)}`, `--agent-output=${realpathSync(out)}`,
+}
+const child = spawn(bundle ? join(resolve(bundle), 'Contents/MacOS/YOLO UNIV') : require('electron'), [...(bundle ? [] : [host]), `--agent-stdio=${mode}`, `--agent-flow=${flow}`, `--agent-fixture=${fixture}`, `--agent-profile=${realpathSync(profile)}`, `--agent-output=${realpathSync(out)}`,
   ...(labDate === undefined ? [] : [`--agent-lms-date=${labDate}`]), ...(labAuth === 'signed-out' ? ['--agent-lms-signed-out'] : []), ...(labUi === 'visible' ? ['--agent-lms-visible'] : [])], { env, stdio: ['pipe', 'pipe', 'inherit'] });
 const startup = setTimeout(() => { console.error('Agent startup timed out; no commands will be replayed'); child.kill('SIGTERM'); }, 20_000);
 let pending = '';

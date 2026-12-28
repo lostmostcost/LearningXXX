@@ -82,8 +82,15 @@ try {
     // First-run card: the timetable read from the syllabus is confirmed with the card's own button, which closes the card.
     await until(s => s.text.includes('시간표 확인') && s.controls.some(c => c.name === '맞아요'));
     await click('맞아요');
-    await until(s => !s.text.includes('시작하기') && !s.controls.some(c => c.name === '맞아요'));
-    checks.push('Getting started: timetable confirmed from the card, card closes');
+    await until(s => !s.controls.some(c => c.name === '맞아요'));
+    await click('구글 계정으로 연결');
+    await until(s => !s.controls.some(c => c.name === '구글 계정으로 연결'));
+    await command({ op: 'render', name: 'getting-started' });
+    await click('Claude Code에 연결');
+    await until(s => s.controls.some(c => c.name === '터미널에서 물어보기'));
+    await click('터미널에서 물어보기');
+    await until(s => !s.text.includes('시작하기'));
+    checks.push('Getting started: timetable, Drive, Claude Code and the first question from the card, then it closes');
     await click('일정');
     await until(s => s.controls.some(c => c.name === '수업 시간 편집'));
     await click('수업 시간 편집');

@@ -1,10 +1,10 @@
-import type { ClaudeReadiness, CredentialStatus, SttStatus } from "@learningxxx/contracts";
+import type { ClaudeReadiness, CredentialStatus, DriveSyncStatus, McpStatus, SttStatus } from "@learningxxx/contracts";
 
 /**
  * Getting started: what a student who just installed the app still has to
  * do, in order. Pure, so the card and its tests read the same rules.
  */
-export type StepId = "school" | "timetable" | "claude" | "engine";
+export type StepId = "school" | "timetable" | "drive" | "claude" | "ask" | "engine";
 export type StepState = "done" | "todo" | "working" | "blocked" | "skipped";
 export interface Step { id: StepId; title: string; state: StepState; detail: string; optional: boolean }
 
@@ -15,6 +15,9 @@ export interface Readiness {
   syncText?: string | undefined;
   credentials?: CredentialStatus | undefined;
   claude?: ClaudeReadiness | undefined;
+  mcp?: McpStatus | undefined;
+  /** `unavailable`: Drive cannot be used in this run, and why. */
+  drive?: DriveSyncStatus | { unavailable: string } | undefined;
   engine?: SttStatus | undefined;
   /** Courses in the timetable and how many have class times; undefined while loading. */
   timetable?: { total: number; withTimes: number } | undefined;
@@ -62,18 +65,44 @@ function timetableStep(r: Readiness): Step {
   return { ...base, state: "todo", detail: `강의계획서에서 찾은 시간표입니다(${found}). 맞는지 보고, 시간이 없거나 틀린 과목은 고치세요. ${uses}` };
 }
 
+function driveStep(r: Readiness): Step {
+  const base = { id: "drive" as const, title: "구글 드라이브 연결", optional: false };
+  const why = "강의 자료·노트·과제 초안을 내 구글 드라이브의 YOLO UNIV 폴더에 보관합니다. Mac을 바꾸거나 파일을 잃어도 다시 받을 수 있습니다. 녹음과 영상은 설정에서 켤 때만 올립니다.";
+  const d = r.drive;
+  if (!d) return { ...base, state: "working", detail: "구글 드라이브 상태를 확인하는 중…" };
+  if ("unavailable" in d) return { ...base, state: "skipped", detail: d.unavailable };
+  if (!d.configured) return { ...base, state: "skipped", detail: "이 앱 빌드에는 구글 연결 설정이 없습니다. 자료는 이 Mac에만 저장됩니다." };
+  if (!d.available) return { ...base, state: "blocked", detail: "이 Mac의 키체인을 쓸 수 없어 구글 로그인을 저장할 수 없습니다. 자료는 이 Mac에만 저장됩니다." };
+  if (d.phase === "connecting") return { ...base, state: "working", detail: "브라우저에 열린 구글 화면에서 계정을 고르고 드라이브 권한을 허용하세요." };
+  if (d.needsReconnect) return { ...base, state: "blocked", detail: "구글이 로그인을 끝냈습니다. 다시 연결하면 이어서 보관합니다." };
+  if (d.connected) return { ...base, state: "done", detail: `연결됨${d.email ? ` · ${d.email}` : ""}. 앱이 켜져 있는 동안 알아서 보관합니다.` };
+  return { ...base, state: "todo", detail: `${why}${d.lastError ? ` 지난 시도: ${d.lastError}` : ""}` };
+}
+
+/** The app's plugin is in Claude Code, and the app answers it. */
+export const mcpConnected = (m: McpStatus | undefined) => !!m?.enabled && m.installed;
+
 function claudeStep(r: Readiness): Step {
   const base = { id: "claude" as const, title: "Claude Code 연결", optional: false };
-  const why = "채팅·정리본·번역·과제 초안은 학생 본인의 Claude 구독(Pro·Max)으로 이 Mac에서 실행됩니다.";
-  const c = r.claude;
-  if (!c) return { ...base, state: "working", detail: "이 Mac의 Claude Code를 확인하는 중…" };
-  switch (c.state) {
-    case "ready": return { ...base, state: "done", detail: `연결됨${c.version ? ` · Claude Code ${c.version}` : ""}` };
-    case "not_installed": return { ...base, state: "todo", detail: `${why} 아래 버튼을 누르면 터미널에서 공식 설치와 로그인을 차례로 안내합니다.` };
-    case "not_logged_in": return { ...base, state: "todo", detail: `${why} 아래 버튼을 누르면 터미널에서 Claude Code가 열립니다. 구독 계정으로 로그인하세요.` };
-    case "blocked": return { ...base, state: "blocked", detail: c.message };
-    case "failed": return { ...base, state: "blocked", detail: c.message };
-  }
+  const why = "공부는 내 Claude Code에서 합니다. 할 일과 강의 자료를 읽고, 노트와 과제 초안을 저장하게 합니다.";
+  const c = r.claude, m = r.mcp;
+  if (!c || !m) return { ...base, state: "working", detail: "이 Mac의 Claude Code를 확인하는 중…" };
+  if (c.state === "not_installed") return { ...base, state: "todo", detail: `${why} 먼저 Claude Code가 필요합니다. 아래 버튼을 누르면 터미널에서 공식 설치와 로그인을 차례로 안내합니다. 유료 구독(Pro·Max) 계정이 있어야 합니다.` };
+  if (c.state === "not_logged_in") return { ...base, state: "todo", detail: `${why} 아래 버튼을 누르면 터미널에서 Claude Code가 열립니다. 구독 계정(Pro·Max)으로 로그인하세요.` };
+  if (m.problem) return { ...base, state: "blocked", detail: m.problem };
+  const note = c.state === "ready" ? "" : ` ${c.message}`;
+  if (mcpConnected(m)) return { ...base, state: "done", detail: `연결됨${c.version ? ` · Claude Code ${c.version}` : ""}.${note}` };
+  return { ...base, state: "todo", detail: `${why} 읽은 내용은 내 Claude 계정의 대화로 들어갑니다. 비밀번호는 주지 않습니다.${note}` };
+}
+
+/** Said to Claude Code; the host opens Terminal with the same words. */
+export const FIRST_QUESTION = "나 오늘 뭐부터 해야 해?";
+
+function askStep(r: Readiness): Step {
+  const base = { id: "ask" as const, title: "첫 질문 해 보기", optional: false };
+  if (r.mcp?.used) return { ...base, state: "done", detail: "Claude Code가 이 앱의 자료로 답했습니다. 복습, 과제, 시험 준비도 말로 시작하면 됩니다." };
+  if (!mcpConnected(r.mcp)) return { ...base, state: "todo", detail: "Claude Code를 연결하면 여기서 첫 질문을 해 볼 수 있습니다." };
+  return { ...base, state: "todo", detail: `Claude Code에서 새 대화를 열고 “${FIRST_QUESTION}”라고 물어보세요. 이미 열려 있던 대화에는 적용되지 않습니다. 도구를 쓸지 물으면 허용하세요.` };
 }
 
 function engineStep(r: Readiness): Step {
@@ -89,7 +118,7 @@ function engineStep(r: Readiness): Step {
 }
 
 export function gettingStartedSteps(r: Readiness): Step[] {
-  return [schoolStep(r), timetableStep(r), claudeStep(r), engineStep(r)];
+  return [schoolStep(r), timetableStep(r), driveStep(r), claudeStep(r), askStep(r), engineStep(r)];
 }
 
 const finished = (s: Step) => s.state === "done" || s.state === "skipped";

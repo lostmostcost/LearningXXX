@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,8 @@ export interface LocalMcpOptions {
 }
 
 const HELLO_MS = 5_000;
+/** Its presence tells that Claude Code once asked something, also after a restart. */
+const USED = "used";
 /** macOS refuses longer socket paths (sun_path is 104 bytes). */
 const MAX_SOCKET_PATH = 103;
 
@@ -45,6 +47,7 @@ export class LocalMcp {
   status() {
     return {
       enabled: readConnection(this.#dir) !== undefined, listening: this.#server !== undefined, sessions: this.#sessions.size,
+      used: this.#lastUsedAt !== undefined || existsSync(join(this.#dir, USED)),
       ...(this.#lastUsedAt ? { lastUsedAt: this.#lastUsedAt } : {}), ...(this.#problem ? { problem: this.#problem } : {}),
     };
   }
@@ -115,6 +118,7 @@ export class LocalMcp {
       }
       if (typeof message.id !== "number" || typeof message.tool !== "string") { socket.destroy(); return; }
       const id = message.id;
+      if (!this.#lastUsedAt) try { writeFileSync(join(this.#dir, USED), "", { mode: 0o600 }); } catch { /* asked again next time */ }
       this.#lastUsedAt = (this.#o.now?.() ?? new Date()).toISOString();
       this.#o.run(message.tool, message.args ?? {}).then((text) => send({ id, text }), (error: unknown) => send({ id, isError: true, text: (error as { appError?: { message?: string } }).appError?.message ?? "YOLO UNIV 앱에서 오류가 났습니다. 앱을 열어 확인해 주세요." }));
     }, () => socket.destroy());

@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { DriveSyncStatus, McpStatus } from "@learningxxx/contracts";
 import { allFinished, gettingStartedSteps, progressText, readDismissed, readTimetableConfirmed, writeDismissed, writeTimetableConfirmed, type Readiness } from "../src/getting-started.ts";
 
 const at = "2026-12-10T00:00:00.000Z";
+const mcp = (m: Partial<McpStatus>): McpStatus => ({ enabled: true, listening: true, sessions: 0, installed: true, used: true, folder: "/f", ...m });
+const drive = (d: Partial<DriveSyncStatus>) => ({ configured: true, available: true, connected: true, access: "file", needsReconnect: false, phase: "idle", paused: false, uploadRecordings: false, uploadVideos: false, files: 0, notices: [], removed: [], ignored: 0, ...d }) as DriveSyncStatus;
 const ready: Readiness = {
   courses: 3, collecting: false,
   credentials: { school: true, schoolRejected: false, canvasToken: false, heygen: false, available: true },
   claude: { state: "ready", message: "", version: "2.1.317", checkedAt: at },
-  engine: { state: "ready", message: "" },
+  engine: { state: "ready", message: "" }, mcp: mcp({}), drive: drive({}),
   timetable: { total: 3, withTimes: 2 }, timetableConfirmed: true,
 };
 const state = (r: Readiness) => Object.fromEntries(gettingStartedSteps(r).map(s => [s.id, s.state]));
 
 test("a Mac that just installed the app has every step to do", () => {
-  const fresh: Readiness = { courses: 0, collecting: false, claude: { state: "not_installed", message: "", checkedAt: at }, engine: { state: "missing", message: "" } };
-  assert.deepEqual(state(fresh), { school: "todo", timetable: "todo", claude: "todo", engine: "todo" });
-  assert.equal(progressText(gettingStartedSteps(fresh)), "0/4 완료");
+  const fresh: Readiness = { courses: 0, collecting: false, claude: { state: "not_installed", message: "", checkedAt: at }, engine: { state: "missing", message: "" }, mcp: mcp({ enabled: false, installed: false, used: false }), drive: drive({ connected: false }) };
+  assert.deepEqual(state(fresh), { school: "todo", timetable: "todo", drive: "todo", claude: "todo", ask: "todo", engine: "todo" });
+  assert.equal(progressText(gettingStartedSteps(fresh)), "0/6 완료");
   assert.equal(allFinished(gettingStartedSteps(fresh)), false);
 });
 
@@ -23,12 +26,12 @@ test("finished once courses exist, Claude Code is ready and the engine is ready 
   assert.equal(allFinished(gettingStartedSteps(ready)), true);
   assert.equal(allFinished(gettingStartedSteps({ ...ready, engine: { state: "unsupported", message: "Intel Mac" } })), true);
   assert.equal(allFinished(gettingStartedSteps({ ...ready, engine: { state: "failed", message: "uv 없음" } })), false);
-  assert.match(gettingStartedSteps({ ...ready, engine: { state: "failed", message: "uv 없음" } })[3]!.detail, /지난 시도: uv 없음/);
+  assert.match(gettingStartedSteps({ ...ready, engine: { state: "failed", message: "uv 없음" } })[5]!.detail, /지난 시도: uv 없음/);
 });
 
 test("unknown answers stay in progress rather than finished", () => {
-  const r = { ...ready, claude: undefined, engine: undefined, timetable: undefined };
-  assert.deepEqual(state(r), { school: "done", timetable: "working", claude: "working", engine: "working" });
+  const r = { ...ready, claude: undefined, engine: undefined, timetable: undefined, drive: undefined };
+  assert.deepEqual(state(r), { school: "done", timetable: "working", drive: "working", claude: "working", ask: "done", engine: "working" });
   assert.equal(allFinished(gettingStartedSteps(r)), false);
 });
 
@@ -43,7 +46,7 @@ test("school step follows collection, a refused password and a failed run", () =
 });
 
 test("Claude Code states the student can act on", () => {
-  for (const [s, expected] of [["not_logged_in", "todo"], ["blocked", "blocked"], ["failed", "blocked"]] as const) {
+  for (const [s, expected] of [["not_installed", "todo"], ["not_logged_in", "todo"], ["blocked", "done"], ["failed", "done"]] as const) {
     assert.equal(state({ ...ready, claude: { state: s, message: "m", checkedAt: at } }).claude, expected);
   }
 });
@@ -72,4 +75,24 @@ test("the timetable step waits for courses, then for the student's yes; the yes 
   assert.equal(readTimetableConfirmed(storage, "acct_a"), true);
   assert.equal(readTimetableConfirmed(storage, "acct_b"), false);
   assert.equal(readTimetableConfirmed(storage, undefined), false);
+});
+
+test("Claude Code is done when the app's plugin is in it, and the first question when it was asked", () => {
+  const off = mcp({ enabled: false, installed: false, used: false });
+  assert.deepEqual([state({ ...ready, mcp: off }).claude, state({ ...ready, mcp: off }).ask], ["todo", "todo"]);
+  assert.deepEqual([state({ ...ready, mcp: mcp({ used: false }) }).claude, state({ ...ready, mcp: mcp({ used: false }) }).ask], ["done", "todo"]);
+  assert.equal(state({ ...ready, mcp: mcp({ installed: false }) }).claude, "todo");
+  const failed = gettingStartedSteps({ ...ready, mcp: { ...off, problem: "먼저 설치하세요" } }).find(s => s.id === "claude")!;
+  assert.deepEqual([failed.state, failed.detail], ["blocked", "먼저 설치하세요"]);
+});
+
+test("Drive: what the student can do now, and builds without Google do not hold the card open", () => {
+  const at = (d: Readiness["drive"]) => state({ ...ready, drive: d }).drive;
+  assert.equal(at(drive({ connected: false })), "todo");
+  assert.equal(at(drive({ connected: false, phase: "connecting" })), "working");
+  assert.equal(at(drive({ needsReconnect: true })), "blocked");
+  assert.equal(at(drive({ available: false })), "blocked");
+  assert.equal(at(drive({ configured: false, connected: false })), "skipped");
+  assert.equal(at({ unavailable: "시험 실행" }), "skipped");
+  assert.match(gettingStartedSteps({ ...ready, drive: drive({ connected: false, lastError: "취소됨" }) })[2]!.detail, /지난 시도: 취소됨/);
 });

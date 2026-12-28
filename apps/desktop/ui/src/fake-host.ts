@@ -123,8 +123,8 @@ export function installFakeHost(courseTitle: string): void {
       sources: [{ id: 'instructions', title: '과제 안내', status: 'available', required: true, characters: 150 }], versions: [] });
   };
   // Google Drive sync: synthetic account and history only; nothing leaves the page.
-  let mcpEnabled = false;
-  const mcpStatus = () => ({ enabled: mcpEnabled, listening: mcpEnabled, sessions: 0, command: "claude mcp add --scope user yolo-univ --env ELECTRON_RUN_AS_NODE=1 -- '/Applications/YOLO UNIV.app/Contents/MacOS/YOLO UNIV' '/Applications/YOLO UNIV.app/Contents/Resources/app/apps/desktop/host/dist/mcp-relay.cjs'" });
+  let mcpEnabled = false, mcpUsed = false;
+  const mcpStatus = () => ({ enabled: mcpEnabled, listening: mcpEnabled, sessions: 0, installed: mcpEnabled, used: mcpUsed, folder: '/Users/student/.claude/skills/yolo-univ' });
   const driveStart = new URLSearchParams(window.location.search).get('drive');
   let fakeDrive: DriveSyncStatus = {
     configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', access: new URLSearchParams(window.location.search).get('driveAccess') === 'file' ? 'file' as const : 'full' as const, needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
@@ -312,6 +312,7 @@ export function installFakeHost(courseTitle: string): void {
     'timetable.set': (p) => { if (p.meetings === null) fixtureOwnTimes = undefined; else fixtureOwnTimes = p.meetings as typeof fixtureOwnTimes; return ok({ courses: fixtureTimes() }); },
     // The fixture's save dialog: as if the student chose the default file.
     'calendar.export': () => ok({ saved: true, deadlines: 3, classes: 2, fileName: 'YOLO UNIV 학기 일정.ics' }),
+    'app.claudeAsk': () => { mcpUsed = true; return ok({}); },
     'app.claudeSetup': () => { fakeClaude = fakeClaude === 'not_installed' ? 'not_logged_in' : 'ready'; return ok({}); },
     'stt.prepare': () => { fixtureEngine = 'installing'; setTimeout(() => { if (fixtureEngine === 'installing') { fixtureEngine = 'ready'; fixtureJob = SAMPLE_JOBS[2]!; } }, 1800); return ok(engineStatus()); },
     'stt.cancel': () => { fixtureEngine = 'missing'; return ok(engineStatus()); },

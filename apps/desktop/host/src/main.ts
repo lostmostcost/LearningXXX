@@ -63,6 +63,7 @@ import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
+import { OwnTasks } from "./own-tasks.ts";
 import { Timetable } from "./timetable.ts";
 import { Submissions } from "./submissions.ts";
 import { Preferences } from "./preferences.ts";
@@ -615,6 +616,10 @@ app.whenReady().then(async () => {
   });
   const submitTimer = setInterval(() => { void submissions.tick().catch(() => undefined); }, 60_000);
   // WBS-085: class times (the student's own, else from course.md).
+  const ownTasks = new OwnTasks({ root: join(dataRoot, 'own-tasks'), accountKey: () => library.accountKey(), onChange: () => {
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: 'tasks.changed' });
+    void driveSync?.trigger();
+  } });
   const timetable = new Timetable({ root: join(dataRoot, 'timetable'), accountKey: () => library.accountKey(), courses: () => library.courses(), found: async (courseId) => {
     // WBS-107: the syllabus's stated times first (read from the school the first time), else course.md's.
     const stated = await syllabus.meetings(courseId, true);
@@ -1115,6 +1120,11 @@ app.whenReady().then(async () => {
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
+    "tasks.list": () => ownTasks.list(),
+    "tasks.save": (request) => ownTasks.save(request),
+    "tasks.remove": ({ id }) => ownTasks.remove(id),
+    "tasks.import": ({ tasks }) => ownTasks.import(tasks),
+    "tasks.setHidden": async ({ accountKey, keys }) => { await ownTasks.setHidden(accountKey, keys); return {}; },
     "alerts.skip": async ({ keys }) => { await notifier?.setSkip(keys); return {}; },
     "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
     // WBS-081: files a conversation made, listed and opened by id only.

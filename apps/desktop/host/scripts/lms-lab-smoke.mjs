@@ -25,9 +25,9 @@ async function visit(date, run, auth = 'signed-in') {
     if (result.snapshot) screenshot = result.snapshot;
     return result;
   };
+  const send = (command) => { child.stdin.write(JSON.stringify(command) + '\n'); return receive(); };
   const cmd = async (command) => {
-    child.stdin.write(JSON.stringify(command) + '\n');
-    const result = await receive();
+    const result = await send(command);
     assert.equal(result.ok, true, JSON.stringify(result));
     return result;
   };
@@ -43,24 +43,24 @@ async function visit(date, run, auth = 'signed-in') {
     assert(control, `Missing visible control ${name}\n${screenshot.controls.map(c => c.name).join(', ')}`);
     return control;
   };
-  const click = async (name, context) => {
-    await cmd({ op: 'snapshot' });
-    await cmd({ op: 'click', target: find(name, context).id });
+  // The screen moved on between reading it and acting: nothing was done, so look again. Any other refusal fails the run.
+  const act = async (pick, command) => {
+    for (let i = 0; ; i++) {
+      await cmd({ op: 'snapshot' });
+      const result = await send({ ...command, target: pick().id });
+      if (result.ok || i === 4 || !result.error?.startsWith('STALE_TARGET')) return assert.equal(result.ok, true, JSON.stringify(result));
+    }
   };
-  const select = async (name, value) => {
-    await cmd({ op: 'snapshot' });
-    await cmd({ op: 'select', target: find(name).id, value });
-  };
-  const fill = async (name, text) => {
-    await cmd({ op: 'snapshot' });
-    await cmd({ op: 'fill', target: find(name).id, text });
-  };
+  const click = (name, context) => act(() => find(name, context), { op: 'click' });
+  const select = (name, value) => act(() => find(name), { op: 'select', value });
+  const fill = (name, text) => act(() => find(name), { op: 'fill', text });
+  const scroll = (name, dy) => act(() => find(name), { op: 'scroll', dy });
   try {
     const ready = await receive();
     assert.equal(ready.flow, 'debug');
     assert.equal(ready.source, 'lms-lab');
     assert.equal(ready.labDate, date);
-    await run({ cmd, until, click, select, fill });
+    await run({ cmd, until, click, select, fill, scroll });
     await cmd({ op: 'stop' });
     assert.equal((await ended)[0], 0);
   } catch (error) {
@@ -70,8 +70,24 @@ async function visit(date, run, auth = 'signed-in') {
   }
 }
 
-await visit('2026-09-04T12:00:00+09:00', async ({ until, click, cmd }) => {
+/** 나의 할 일 is below the getting-started card on the home screen. */
+async function toOwnTasks({ until, cmd, scroll }) {
+  await until(s => s.text.includes('시간표 확인') && /(지금|다음) 수업/.test(s.text));
+  for (let i = 0; i < 6; i++) {
+    const { snapshot } = await cmd({ op: 'snapshot' });
+    if (snapshot.controls.some(c => c.name === '새 할 일' && !c.disabled)) break;
+    await scroll('오늘 화면', 400);
+  }
+  await until(s => s.controls.some(c => c.name === '새 할 일' && !c.disabled));
+}
+
+await visit('2026-09-04T12:00:00+09:00', async ({ until, click, fill, scroll, cmd }) => {
   await until(s => s.text.includes('수집 완료'));
+  await toOwnTasks({ until, cmd, scroll });
+  await fill('새 할 일', '실습 교재 사기');
+  await click('할 일 추가');
+  await until(s => s.controls.some(c => c.name === '할 일 삭제'));
+  await click('실습 교재 사기');
   await click('내 과목', '학기 탐색');
   await until(s => s.controls.some(c => /^실습 학기 · 디지털 논리\s+02분반$/.test(c.name)) &&
     s.controls.some(c => /^실습 학기 · 디지털 논리\s+03분반$/.test(c.name)));
@@ -87,8 +103,12 @@ await visit('2026-09-04T12:00:00+09:00', async ({ until, click, cmd }) => {
   await cmd({ op: 'render', name: 'before-opening' });
 });
 
-await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) => {
+await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, scroll, cmd }) => {
   await until(s => s.text.includes('수집 완료'));
+  await toOwnTasks({ until, cmd, scroll });
+  // 나의 할 일 is one of the app's records: still there, and still done, after a restart.
+  await until(s => s.controls.some(c => c.name.startsWith('실습 교재 사기') && c.checked !== false));
+  await cmd({ op: 'render', name: 'own-tasks-after-restart' });
   await click('자료 수집');
   await until(s => s.text.includes('수집 완료'));
   await click('일정', '학기 탐색');
@@ -132,6 +152,7 @@ await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, cmd }) =
   await until(s => s.controls.some(c => c.name === '이어 보기' && !c.disabled));
   await click('백그라운드 재생');
   await click('이어 보기');
+  await until(s => s.controls.some(c => c.name === '확인하고 시작' && !c.disabled));
   await click('확인하고 시작');
   await until(s => s.text.includes('모두 재생했습니다.'));
   await cmd({ op: 'render', name: 'lecture-completed' });

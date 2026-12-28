@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { ArtifactScope, ArtifactInput, ArtifactJob, ArtifactRuntime, ArtifactFile, checkArtifactScope } from './artifacts.ts';
 import { RunChanges } from "./files.ts";
-import { Id, SchemaVersion, UtcTimestamp } from "./common.ts";
+import { AccountKey, Id, SchemaVersion, UtcTimestamp } from "./common.ts";
+import { OwnTask } from "./todos.ts";
 import { AppError } from "./errors.ts";
 import { RunEvent } from "./events.ts";
 import { CatchUpPlan, CatchUpState, CourseLearningStatus, CourseMeeting, CourseSyllabus, Memo, WatchPlan, WatchRate, WatchState } from "./learning.ts";
@@ -369,6 +370,14 @@ export const IpcChannels = {
   /** Move to another week (null = 기타 자료), rename, or remove from the course (the app's copy only). */
   "materials.change": { request: z.object({ courseId: Id, resourceId: Id, weekId: Id.nullable().optional(), title: z.string().max(300).optional(), remove: z.boolean().optional() }), response: z.object({}) },
   /** WBS-085: class times per course — the student's own, else those found in course.md. */
+  /** 나의 할 일 of the current school account, and the LMS items taken off the to-do list (null: not handed over by the app yet). */
+  "tasks.list": { request: z.object({}), response: z.object({ tasks: z.array(OwnTask), hidden: z.array(z.string()).nullable() }) },
+  /** Without `id` a new one; with it, only the parts given change. */
+  "tasks.save": { request: z.object({ id: Id.optional(), text: z.string().trim().min(1).max(300).optional(), done: z.boolean().optional(), dueAt: UtcTimestamp.nullable().optional() }), response: z.object({ tasks: z.array(OwnTask) }) },
+  "tasks.remove": { request: z.object({ id: Id }), response: z.object({ tasks: z.array(OwnTask) }) },
+  /** The list the window kept before it was the app's record. */
+  "tasks.import": { request: z.object({ tasks: z.array(OwnTask.pick({ id: true, text: true, done: true })).max(500) }), response: z.object({ tasks: z.array(OwnTask) }) },
+  "tasks.setHidden": { request: z.object({ accountKey: AccountKey, keys: z.array(z.string().max(600)).max(2000) }), response: z.object({}) },
   "timetable.get": { request: z.object({}), response: TimetableCourses },
   /**
    * The semester as a calendar file: deadlines still to do (minus the dashboard's
@@ -621,6 +630,7 @@ export const HostPush = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("submit.auto"), courseId: Id, title: z.string(), ok: z.boolean(), message: z.string().optional() }),
   /** The student clicked a macOS alert about this course (or about the dashboard when no course). */
   /** Google Drive sync status changed (connecting, progress, finished, failed). */
+  z.object({ kind: z.literal("tasks.changed") }),
   z.object({ kind: z.literal("drive.status"), status: DriveSyncStatus }),
   z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book", "media"]).optional() }),
 ]);

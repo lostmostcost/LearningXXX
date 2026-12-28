@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { DriveSyncStatus } from "@learningxxx/contracts";
 import type { SecretCipher } from "../credential-store.ts";
+import { AppRecords } from "./app-records.ts";
 import { DriveError, GoogleDrive, type DriveClient } from "./drive-api.ts";
 import { DriveAuthError, authorize, refreshAccess, revoke, type FetchLike, type OAuthClient } from "./google-auth.ts";
 import { ServerBridge, type InboxEntry, type ServerBridgeOptions } from "./server-bridge.ts";
-import { SyncEngine, emptyState, type Inbound, type LocalView, type SyncState } from "./sync-engine.ts";
+import { SyncEngine, emptyState, fpHash, type Inbound, type LocalView, type SyncState } from "./sync-engine.ts";
 
 /**
  * WBS-free "Google Drive sync" service: the student's own Google sign-in, the
@@ -36,6 +37,8 @@ export interface DriveSyncOptions {
   /** The app's files as Drive should show them. */
   project: (input: { terms: Record<string, string>; recordings: boolean; videos: boolean }) => Promise<LocalView & { terms: Record<string, string> }>;
   inbound: Inbound;
+  /** `<userData>/data`: the app's own records there are kept in Drive too and come back from it (app-records.ts). */
+  dataRoot?: string;
   openExternal: (url: string) => Promise<void>;
   fetch?: FetchLike;
   drive?: (token: (force?: boolean) => Promise<string>) => DriveClient;
@@ -261,6 +264,13 @@ export class DriveSync {
     return this.#o.drive?.(token) ?? new GoogleDrive(token, this.#o.fetch);
   }
 
+  async #keepCopy({ courseId, weekId, name, title, text }: { courseId: string; weekId?: string | undefined; name: string; title: string; text: string }) {
+    const path = join(this.#o.root, "tmp", `${randomUUID()}.md`);
+    mkdirSync(join(this.#o.root, "tmp"), { recursive: true, mode: 0o700 });
+    try { writeFileSync(path, text, { mode: 0o600 }); await this.#o.inbound.importExternal({ courseId, weekId, path, name, title }); }
+    finally { rmSync(path, { force: true }); }
+  }
+
   async #sync(): Promise<void> {
     const secret = this.#secret(), account = this.#o.accountKey();
     if (!secret?.email || secret.needsReconnect || this.#settings.paused || !this.#o.client() || this.#connecting) return;
@@ -277,10 +287,23 @@ export class DriveSync {
       const about = await drive.about();
       if (about.email && about.email !== secret.email) throw new DriveError("연결된 구글 계정이 바뀌었습니다. 설정에서 다시 연결해 주세요.", "auth");
       this.#storage = about.usage !== undefined ? { usage: about.usage, ...(about.limit ? { limit: about.limit } : {}) } : undefined;
+      // The app's records first: what this Mac lost is back before anything is compared with Drive.
+      const progress = (p: { done: number; total?: number; current?: string }) => { this.#progress = p; this.#emit(); };
+      const records = this.#o.dataRoot ? new AppRecords({ dataRoot: this.#o.dataRoot, account, email: secret.email, tag: state.tag, drive, notice: (t) => this.#notice(t), progress, signal: abort.signal, keepCopy: (copy) => this.#keepCopy(copy) }) : undefined;
+      if (records) {
+        await records.pull();
+        await records.pullOriginals(fpHash);
+        if (!state.rootId) {
+          const kept = await records.syncRecord();
+          if (kept) { state.terms = { ...kept.terms, ...state.terms }; state.tombstones = [...new Set([...state.tombstones, ...kept.tombstones])]; }
+        }
+      }
       const view = await this.#o.project({ terms: state.terms, recordings: this.#settings.uploadRecordings, videos: this.#settings.uploadVideos });
       state.terms = { ...view.terms, ...state.terms };
       const engine = new SyncEngine({ drive, inbound: this.#o.inbound, tmpDir: join(this.#o.root, "tmp"), now: () => this.#now(), notice: (t) => this.#notice(t), progress: (p) => { this.#progress = p; this.#emit(); } });
-      await engine.run(state, view, save, abort.signal);
+      // Lists that come back only at the next start are not complete yet: nothing is taken out of Drive because of them.
+      await engine.run(state, records?.pending ? { ...view, certain: new Set() } : view, save, abort.signal);
+      if (state.rootId) await records?.push(state.rootId, { terms: state.terms, tombstones: state.tombstones });
       // The owner's LMS server: its news and the recordings sent through Drive. Never fails the sync.
       if (state.rootId) await this.#server(account)?.run(drive, state.rootId, abort.signal).catch(() => { abort.signal.throwIfAborted(); });
       this.#lastError = undefined;

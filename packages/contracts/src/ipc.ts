@@ -139,8 +139,12 @@ export const McpStatus = z.object({
   sessions: z.number().int().nonnegative(),
   lastUsedAt: z.string().optional(),
   problem: z.string().optional(),
-  /** What to paste into Terminal to add the app to Claude Code. */
-  command: z.string(),
+  /** The app's plugin is in Claude Code's folder. */
+  installed: z.boolean(),
+  /** Claude Code has asked this app something at least once. */
+  used: z.boolean(),
+  /** Where the plugin is. */
+  folder: z.string(),
 });
 export type McpStatus = z.infer<typeof McpStatus>;
 
@@ -221,6 +225,8 @@ export const IpcChannels = {
   "app.claudeStatus": { request: z.object({ refresh: z.boolean().optional() }), response: ClaudeReadiness },
   /** Opens Terminal with the official installer (when missing) and then `claude` to log in; the student finishes there. */
   "app.claudeSetup": { request: z.object({}), response: z.object({}) },
+  /** Opens Terminal with the student's Claude Code and a first question about their school work. */
+  "app.claudeAsk": { request: z.object({}), response: z.object({}) },
   /** Opening at Mac login (menu bar only, no window). Only the installed app can register; macOS may ask the student to allow it. */
   "app.loginItem": { request: z.object({}), response: LoginItem },
   "app.setLoginItem": { request: z.object({ enabled: z.boolean() }), response: LoginItem },

@@ -7,20 +7,22 @@
  */
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { pluginFiles } from '../src/mcp/plugin.ts';
 
 const electron = createRequire(import.meta.url)('electron');
 const questions = process.argv.flatMap((a, i) => a === '--claude' ? [process.argv[i + 1]] : []);
 const dir = mkdtempSync(join(tmpdir(), 'lx-mcp-')), profile = join(dir, 'profile');
-const relay = fileURLToPath(new URL('../dist/mcp-relay.cjs', import.meta.url));
-const child = spawn(process.execPath, [fileURLToPath(new URL('./app-control.mjs', import.meta.url)), '--mode', 'local', '--lms-date', '2026-09-09T12:00:00+09:00', '--profile', profile, '--out', dir], { stdio: ['pipe', 'pipe', 'inherit'] });
+// `--app "/path/YOLO UNIV.app"`: the built bundle instead of this checkout.
+const bundle = process.argv.includes('--app') ? process.argv[process.argv.indexOf('--app') + 1] : undefined;
+const runner = bundle ? join(bundle, 'Contents/MacOS/YOLO UNIV') : electron;
+const relay = bundle ? join(bundle, 'Contents/Resources/app/apps/desktop/host/dist/mcp-relay.cjs') : fileURLToPath(new URL('../dist/mcp-relay.cjs', import.meta.url));
+const child = spawn(process.execPath, [fileURLToPath(new URL('./app-control.mjs', import.meta.url)), '--mode', 'local', '--lms-date', '2026-09-09T12:00:00+09:00', '--profile', profile, '--out', dir, ...(bundle ? ['--app', bundle] : [])], { stdio: ['pipe', 'pipe', 'inherit'] });
 const ended = once(child, 'close');
 const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
 let screen;
@@ -41,7 +43,7 @@ const click = async (name) => {
 
 /** A Claude Code session, as far as the relay can tell. */
 function session() {
-  const p = spawn(electron, [relay, `--profile=${profile}`], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const p = spawn(runner, [relay, `--profile=${profile}`], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
   const answers = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
   let id = 0;
   const ask = async (method, params = {}) => { p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params })}\n`); return JSON.parse((await answers.next()).value).result; };
@@ -56,8 +58,18 @@ try {
   assert.equal((await claude.ask('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'yolo-univ');
   assert.match((await claude.call('today')).text, /연결이 꺼져 있습니다/);
 
-  await click('설정'); await click('Claude Code'); await until('설정 화면', (s) => s.controls.some((c) => c.name === '연결 켜기'));
-  await click('연결 켜기'); await until('켜짐', (s) => s.controls.some((c) => c.name === '연결 끄기'));
+  // A new profile: the start card on the first screen has the button.
+  await until('시작하기', (s) => s.controls.some((c) => c.name === 'Claude Code에 연결'));
+  await send({ op: 'render', name: 'start-card' });
+  await click('Claude Code에 연결'); await until('첫 질문', (s) => s.controls.some((c) => c.name === '터미널에서 물어보기'));
+  await send({ op: 'render', name: 'start-card-connected' });
+  await click('설정'); await click('Claude Code'); await until('연결됨', (s) => s.controls.some((c) => c.name === '연결 해제'));
+  // The button put the plugin where Claude Code looks for it; a Claude Code with that folder finds it (no login, no request).
+  const claudeHome = join(profile, 'claude-config'), plugin = join(claudeHome, 'skills/yolo-univ');
+  const found = await new Promise((resolve) => execFile('claude', ['plugin', 'list'], { env: { ...process.env, CLAUDE_CONFIG_DIR: claudeHome }, cwd: dir }, (error, out) => resolve(error?.code === 'ENOENT' ? undefined : out)));
+  const server = JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers['yolo-univ'];
+  assert.deepEqual([realpathSync(server.command), realpathSync(server.args[0])], [realpathSync(runner), realpathSync(relay)]);
+  if (found === undefined) console.log('Claude Code is not on this Mac: the plugin was not looked up'); else assert.match(found, /yolo-univ/, found);
   const today = await claude.call('today');
   assert.equal(today.isError, false, today.text);
   const courses = JSON.parse((await claude.call('courses')).text).과목;
@@ -133,11 +145,7 @@ try {
   console.log(today.text.slice(0, 1800));
 
   if (questions.length) {
-    // The plugin as the app hands it over. Only its reading tools are allowed by its own flows; --allow adds the others.
-    const plugin = join(dir, 'plugin');
-    for (const [path, text] of await pluginFiles({ source: fileURLToPath(new URL('../claude-plugin', import.meta.url)), version: '0.0.0', command: electron, args: [relay, `--profile=${profile}`], env: { ELECTRON_RUN_AS_NODE: '1' } })) {
-      mkdirSync(dirname(join(plugin, path)), { recursive: true }); writeFileSync(join(plugin, path), text);
-    }
+    // The plugin as the button wrote it. Only its reading tools are allowed by its own flows; --allow adds the others.
     console.log(execFileSync('claude', ['plugin', 'validate', plugin], { encoding: 'utf8' }));
     // Only this server, under the name the plugin gives it: never the connectors of the account on this Mac.
     const config = join(dir, 'mcp.json');
@@ -158,7 +166,11 @@ try {
     }
   }
 
-  await click('연결 끄기'); await until('꺼짐', (s) => s.controls.some((c) => c.name === '연결 켜기'));
+  await click('연결 해제'); await until('해제 확인', (s) => s.text.includes('연결을 해제할까요?'));
+  await send({ op: 'render', name: 'disconnect' });
+  await send({ op: 'click', target: screen.controls.findLast((c) => c.name === '연결 해제').id });
+  await until('해제됨', (s) => s.controls.some((c) => c.name === 'Claude Code에 연결'));
+  assert(!existsSync(plugin), 'The plugin stayed in Claude Code after disconnecting');
   assert.match((await claude.call('today')).text, /연결이 꺼져 있습니다/);
   await claude.end();
   await send({ op: 'stop' });

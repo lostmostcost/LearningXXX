@@ -75,6 +75,11 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
+/** What a new student asks first; the today skill answers it. */
+export const FIRST_QUESTION = "나 오늘 뭐부터 해야 해?";
+/** Opened in the folder with the student's files, so that Claude Code may read them there. */
+export interface FirstQuestion { question: string; folder: string }
+
 const INSTALL_URL = "https://claude.ai/install.sh";
 
 /**
@@ -82,7 +87,7 @@ const INSTALL_URL = "https://claude.ai/install.sh";
  * installing, so nothing is downloaded without the student seeing it. Login
  * itself happens in the official CLI; the app never sees the account.
  */
-export function setupScript(installedPath: string | undefined, home: string): string {
+export function setupScript(installedPath: string | undefined, home: string, ask?: FirstQuestion): string {
   const claude = installedPath ?? join(home, ".local/bin/claude");
   const lines = [
     "#!/bin/zsh",
@@ -100,7 +105,13 @@ export function setupScript(installedPath: string | undefined, home: string): st
       "echo",
     );
   }
-  lines.push(
+  if (ask) lines.push(
+    "echo 'Claude Code를 열고 첫 질문을 보냅니다. 처음이면 로그인과 폴더를 믿을지 묻는 화면이 먼저 나옵니다.'",
+    "echo",
+    `cd ${shellQuote(ask.folder)} 2>/dev/null || cd`,
+    `exec ${shellQuote(claude)} ${shellQuote(ask.question)}`,
+  );
+  else lines.push(
     "echo 'Claude Code를 엽니다. 처음이면 구독 계정(Pro·Max)으로 로그인하세요.'",
     "echo '로그인을 마치면 /exit 를 입력해 닫고, YOLO UNIV로 돌아가 \"다시 확인\"을 누르세요.'",
     "echo",
@@ -113,6 +124,7 @@ export interface SetupDeps {
   env: NodeJS.ProcessEnv;
   home: string;
   tmp: string;
+  ask?: FirstQuestion;
   locate?: typeof defaultLocate;
   open?: (file: string) => Promise<void>;
 }
@@ -126,6 +138,6 @@ export async function openClaudeSetup(deps: SetupDeps): Promise<void> {
   const located = (deps.locate ?? defaultLocate)(deps.env, deps.home);
   const folder = await mkdtemp(join(deps.tmp, "yolo-univ-claude-"));
   const file = join(folder, "Claude Code 준비.command");
-  await writeFile(file, setupScript(located.ok ? located.path : undefined, deps.home), { mode: 0o700 });
+  await writeFile(file, setupScript(located.ok ? located.path : undefined, deps.home, deps.ask), { mode: 0o700 });
   await (deps.open ?? openInTerminal)(file);
 }

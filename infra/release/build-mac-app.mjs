@@ -62,6 +62,10 @@ try {
   copy('packages/learning-artifacts/src');
   copy('services/transcriber/setup.sh');
   copy('services/transcriber/python');
+  // The Google sign-in of the owner's project, kept out of the repository. Students are asked only for the app's own files.
+  const google = join(root, 'apps/desktop/host/google-oauth-client.json');
+  if (existsSync(google)) writeFileSync(join(stage, 'google-oauth-client.json'), `${JSON.stringify({ driveAccess: 'file', ...JSON.parse(readFileSync(google, 'utf8')) })}\n`);
+  else console.warn('  no google-oauth-client.json: students cannot connect Google Drive in this build');
   const skip = new Set(['.pnpm', '.bin', '.modules.yaml', '@learningxxx']); // workspace packages are bundled into main.cjs
   for (const entry of readdirSync(join(deployed, 'node_modules'))) {
     if (skip.has(entry)) continue;

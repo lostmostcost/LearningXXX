@@ -19,7 +19,7 @@ import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopC
 import { AttachmentService } from "./attachment-service.ts";
 import { runGuiCliProbe } from "./gui-cli-probe.ts";
 import { createCliRunner } from "./cli-runner.ts";
-import { createClaudeReadiness, openClaudeSetup } from "./claude-readiness.ts";
+import { createClaudeReadiness, openClaudeSetup, FIRST_QUESTION } from "./claude-readiness.ts";
 import { Notifier, seoulTime, type Alert } from "./notifier.ts";
 import { MenuBar } from "./menu-bar.ts";
 import { classesStarting } from "./class-reminder.ts";
@@ -64,7 +64,9 @@ import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
+import { ClaudeConnection, notInstalled, PluginFolder } from "./mcp/connection.ts";
 import { LocalMcp } from "./mcp/local-server.ts";
+import { PLUGIN_NAME, pluginFiles } from "./mcp/plugin.ts";
 import { PdfTexts } from "./mcp/search.ts";
 import { StudentFiles, type StudentFilesOptions } from "./student-files.ts";
 import { RecordingRemote } from "./recording-remote.ts";
@@ -135,7 +137,7 @@ const agentNativeChannels = new Set([
   'mail.open',
   'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
-  'app.openSettings', 'app.claudeSetup', 'app.setLoginItem', 'calendar.export', 'submit.choose',
+  'app.openSettings', 'app.claudeSetup', 'app.claudeAsk', 'app.setLoginItem', 'calendar.export', 'submit.choose',
   'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
 ]);
 let closing = false;
@@ -665,10 +667,15 @@ app.whenReady().then(async () => {
   };
   let runTool: ReturnType<typeof createToolRunner> | undefined;
   const localMcp = new LocalMcp({ userData: app.getPath("userData"), run: (tool, args) => runTool!(tool, args) });
-  const mcpStatus = () => {
-    const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
-    return { ...localMcp.status(), command: ["claude mcp add --scope user yolo-univ --env ELECTRON_RUN_AS_NODE=1 --", quote(process.execPath), quote(join(__dirname, "mcp-relay.cjs")), ...(agent ? [quote(`--profile=${app.getPath("userData")}`)] : [])].join(" ") };
-  };
+  const claudeConnection = new ClaudeConnection({
+    mcp: localMcp, blocked: () => notInstalled(process.execPath),
+    // A test run never writes into this Mac user's own Claude Code.
+    folder: new PluginFolder(join(agent ? join(app.getPath("userData"), "claude-config") : process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills", PLUGIN_NAME)),
+    files: () => pluginFiles({
+      source: join(__dirname, "../claude-plugin"), version: app.getVersion(), command: process.execPath,
+      args: [join(__dirname, "mcp-relay.cjs"), ...(agent ? [`--profile=${app.getPath("userData")}`] : [])], env: { ELECTRON_RUN_AS_NODE: "1" },
+    }),
+  });
   const timetable = new Timetable({ root: join(dataRoot, 'timetable'), accountKey: () => library.accountKey(), courses: () => library.courses(), found: async (courseId) => {
     // WBS-107: the syllabus's stated times first (read from the school the first time), else course.md's.
     const stated = await syllabus.meetings(courseId, true);
@@ -1248,15 +1255,16 @@ app.whenReady().then(async () => {
     "app.openSettings": async ({ pane }) => { await shell.openExternal(PRIVACY_PANES[pane]); return {}; },
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
-    "mcp.status": async () => mcpStatus(),
+    "mcp.status": () => claudeConnection.status(),
     "recording.answered": async ({ id, error }) => { recordingRemote.answered(id, error); return {}; },
-    "mcp.setEnabled": async ({ enabled }) => { await localMcp.setEnabled(enabled); if (enabled) void refreshWorkingCopy?.().catch(() => undefined); return mcpStatus(); },
+    "mcp.setEnabled": async ({ enabled }) => { await (enabled ? claudeConnection.connect() : claudeConnection.disconnect()); if (enabled) void refreshWorkingCopy?.().catch(() => undefined); return claudeConnection.status(); },
     "tasks.list": () => ownTasks.list(),
     "tasks.save": (request) => ownTasks.save(request),
     "tasks.remove": ({ id }) => ownTasks.remove(id),
     "tasks.import": ({ tasks }) => ownTasks.import(tasks),
     "tasks.setHidden": async ({ accountKey, keys }) => { await ownTasks.setHidden(accountKey, keys); return {}; },
     "alerts.skip": async ({ keys }) => { await notifier?.setSkip(keys); return {}; },
+    "app.claudeAsk": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir(), ask: { question: FIRST_QUESTION, folder: workingCopy.root } }); return {}; },
     "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
     // WBS-081: files a conversation made, listed and opened by id only.
     "chat.outputs": ({ appSessionId }) => chatOutputs.list(appSessionId),
@@ -1388,7 +1396,7 @@ app.whenReady().then(async () => {
       return answer;
     },
   } });
-  if (!diagnostic) { await localMcp.resume(); void refreshWorkingCopy().catch(() => undefined); }
+  if (!diagnostic) { await claudeConnection.resume(); void refreshWorkingCopy().catch(() => undefined); }
   const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
   if (filesSmokeDir !== undefined) {
     await runFilesSmoke(uiEntry, filesSmokeDir);

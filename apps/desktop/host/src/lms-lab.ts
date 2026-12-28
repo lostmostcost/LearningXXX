@@ -9,7 +9,7 @@ let transport: typeof fetch | undefined;
 export const labFetch = () => transport;
 
 export async function activateLmsLab(partition: string, profile: string, hostRoot: string, signedOut: boolean): Promise<void> {
-  const video = await readFile(join(hostRoot, 'test/fixtures/lms-lecture.mp4'));
+  const video = await readFile(join(process.env.YOLO_LAB_HOST ?? hostRoot, 'test/fixtures/lms-lecture.mp4'));
   const service = await startLmsLab({ video, statePath: join(profile, 'lms-state.json'), now: () => new Date() });
   app.once('quit', service.close);
   const isolated = session.fromPartition(partition);

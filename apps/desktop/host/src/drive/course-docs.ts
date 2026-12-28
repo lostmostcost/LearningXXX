@@ -6,6 +6,7 @@
  * app already read.
  */
 import type { CourseLearningStatus, CourseMeeting, CourseSyllabus, LearningItem } from "@learningxxx/contracts";
+import { itemState, kindLabel } from "../briefing.ts";
 import { syllabusText } from "../syllabus-parse.ts";
 
 export interface CourseDoc {
@@ -14,10 +15,10 @@ export interface CourseDoc {
   stable: string;
 }
 
-const seoul = (utc: string) => new Date(utc).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+export const seoul = (utc: string) => new Date(utc).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
 const cell = (v: string) => v.replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " / ").trim() || "—";
 const row = (cells: readonly string[]) => `| ${cells.map(cell).join(" | ")} |`;
-const table = (head: readonly string[], rows: readonly (readonly string[])[]) => [row(head), row(head.map(() => "---")), ...rows.map(row)];
+export const table = (head: readonly string[], rows: readonly (readonly string[])[]) => [row(head), row(head.map(() => "---")), ...rows.map(row)];
 const doc = (body: string[], stamp?: string): CourseDoc => {
   const stable = body.join("\n").trim();
   return { stable, text: stamp ? `${stable}\n\n---\n${stamp}\n` : `${stable}\n` };
@@ -47,24 +48,6 @@ export function syllabusDoc(courseTitle: string, syllabus: CourseSyllabus | unde
   return doc(lines, at ? `앱이 계획서를 읽은 시각: ${seoul(at)}` : undefined);
 }
 
-const KIND: Record<LearningItem["kind"], string> = { material: "자료", video: "온라인 강의", live: "실시간 강의", file: "파일", assignment: "과제", quiz: "퀴즈", other: "기타" };
-const ATTEND: Record<string, string> = { attendance: "출석", none: "미출석", absent: "결석" };
-const SUBMIT: Record<string, string> = { unsubmitted: "미제출", submitted: "제출", pending_review: "채점 대기", graded: "채점됨" };
-
-function state(item: LearningItem): string {
-  const parts: string[] = [];
-  if (item.usesAttendance && item.attendance) parts.push(ATTEND[item.attendance] ?? item.attendance);
-  if (item.submission) {
-    const s = item.submission;
-    parts.push(s.missing ? "놓침" : SUBMIT[s.state] ?? s.state);
-    if (s.late) parts.push("지각");
-    if (s.score !== undefined && s.score !== null) parts.push(`${s.score}${s.pointsPossible ? ` / ${s.pointsPossible}` : ""}점`);
-  }
-  if (!parts.length && item.completed !== null) parts.push(item.completed ? "완료" : "미완료");
-  if (item.progressSec !== undefined && item.durationSec) parts.push(`시청 ${Math.min(100, Math.round((item.progressSec / item.durationSec) * 100))}%`);
-  return parts.join(" · ");
-}
-
 /** 학습 현황.md: what the LMS shows of this course's progress, week by week. */
 export function learningDoc(courseTitle: string, status: CourseLearningStatus | undefined, now: Date = new Date()): CourseDoc | undefined {
   if (!status || (!status.items.length && !status.grade)) return undefined;
@@ -78,13 +61,13 @@ export function learningDoc(courseTitle: string, status: CourseLearningStatus | 
   if (status.grade) lines.push(`- LMS 현재 점수: ${status.grade.currentScore ?? "비공개"}${status.grade.currentGrade ? ` (${status.grade.currentGrade})` : ""}`);
   lines.push("");
   if (left.length) {
-    lines.push("## 남은 마감", "", ...table(["마감", "항목", "종류", "상태"], left.toSorted((a, b) => a.dueAt!.localeCompare(b.dueAt!)).map((i) => [seoul(i.dueAt!), i.title, KIND[i.kind], state(i)])), "");
+    lines.push("## 남은 마감", "", ...table(["마감", "항목", "종류", "상태"], left.toSorted((a, b) => a.dueAt!.localeCompare(b.dueAt!)).map((i) => [seoul(i.dueAt!), i.title, kindLabel(i.kind), itemState(i)])), "");
   }
   const weeks = new Map<string, LearningItem[]>();
   for (const i of items) { const w = i.weekLabel ?? "주차 없음"; weeks.set(w, [...(weeks.get(w) ?? []), i]); }
   if (weeks.size) {
     lines.push("## 주차별 항목", "");
-    for (const [week, list] of weeks) lines.push(`### ${week}`, "", ...table(["항목", "종류", "열림", "마감", "상태"], list.map((i) => [i.title, KIND[i.kind], i.unlockAt ? seoul(i.unlockAt) : "", i.dueAt ? seoul(i.dueAt) : "", state(i)])), "");
+    for (const [week, list] of weeks) lines.push(`### ${week}`, "", ...table(["항목", "종류", "열림", "마감", "상태"], list.map((i) => [i.title, kindLabel(i.kind), i.unlockAt ? seoul(i.unlockAt) : "", i.dueAt ? seoul(i.dueAt) : "", itemState(i)])), "");
   }
   if (status.errors.length) lines.push("## 읽지 못한 부분", "", ...status.errors.map((e) => `- ${e.message}`), "");
   return doc(lines, `앱이 LMS에서 읽은 시각: ${seoul(status.fetchedAt)}`);

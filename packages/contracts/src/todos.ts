@@ -1,4 +1,16 @@
+import { z } from "zod";
+import { Id, UtcTimestamp } from "./common.ts";
 import type { CourseLearningStatus, LearningItem } from "./learning.ts";
+
+/** 나의 할 일: written by the student, or by their AI for them. */
+export const OwnTask = z.object({
+  id: Id,
+  text: z.string().min(1).max(300),
+  done: z.boolean(),
+  dueAt: UtcTimestamp.nullable(),
+  updatedAt: UtcTimestamp,
+});
+export type OwnTask = z.infer<typeof OwnTask>;
 
 /**
  * The to-do list as the LMS counts it, shared by the dashboard and the

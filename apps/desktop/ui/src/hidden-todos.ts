@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import type { LearningItem } from "@learningxxx/contracts";
+import { invoke } from "./host-api.ts";
 
 /**
  * WBS-084: to-do items the student took off the list (does not apply, or
- * past and no longer wanted). Kept on this Mac per school account, like 나의
- * 할 일; the LMS is never told anything, and every item can be put back.
+ * past and no longer wanted). Kept per school account with 나의 할 일 in the
+ * app's records (and so in Drive); the copy here is what the window reads.
+ * The LMS is never told anything, and every item can be put back.
  */
 
 export const HIDDEN_EVENT = "learningxxx:hidden-todos";
@@ -44,6 +46,7 @@ export function useHiddenTodos(accountKeys: readonly string[]) {
     const next = new Set(readHidden(window.localStorage, accountKey));
     if (next.has(key)) next.delete(key); else next.add(key);
     setError(writeHidden(window.localStorage, accountKey, next) ? "" : "이 기기에 저장하지 못했습니다.");
+    void invoke("tasks.setHidden", { accountKey, keys: [...next].slice(-2000) }).then((r) => { if (!r.ok) setError(r.error.message); });
     window.dispatchEvent(new Event(EVENT));
   }, []);
   return { isHidden, toggle, error };

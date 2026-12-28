@@ -1,4 +1,4 @@
-import type { SyncRun, DriveSyncStatus, HostPush, IpcChannel, IpcResponse, Run, RunEvent, Session } from "@learningxxx/contracts";
+import type { SyncRun, DriveSyncStatus, HostPush, IpcChannel, IpcResponse, OwnTask, Run, RunEvent, Session } from "@learningxxx/contracts";
 import { SAMPLE_MEDIA, SAMPLE_TRANSCRIPT, SAMPLE_JOBS, SAMPLE_RECORDINGS } from "./transcript-fixtures.ts";
 import type { Recording } from "@learningxxx/contracts";
 import { syntheticAudio } from "./TranscriptDemo.tsx";
@@ -66,6 +66,7 @@ export function installFakeHost(courseTitle: string): void {
   let fakeLoginItem = false;
   let fixtureOwnTimes: { day: string; start: string; end: string; place?: string }[] | undefined;
   const fixtureTimes = () => fresh && !collection ? [] : [{ courseId: FIXTURE_MANIFEST.course.id, title: FIXTURE_MANIFEST.course.title, ...(fixtureOwnTimes ? { meetings: fixtureOwnTimes, source: 'manual' } : { meetings: [{ day: '화', start: '09:00', end: '10:15', place: '합성관 101' }], source: 'syllabus' }) }];
+  let fixtureTasks: OwnTask[] = [];
   let fakeAutomation = { transcribe: true, correct: false, readable: false, mentions: false, courseMd: false, review: false, preview: false, alerts: true, autoSync: true, menuBar: true, classAlerts: true };
   let fakeCredentials = { school: true, schoolRejected: false, canvasToken: false, available: true };
   const fakeTranslations = new Map<string, string[]>();
@@ -293,6 +294,16 @@ export function installFakeHost(courseTitle: string): void {
     'mail.draft': (p) => ok({ subject: `[${FIXTURE_MANIFEST.course.title}] ${p.kind === 'absence' ? '결석 사유 말씀드립니다' : '문의드립니다'}`, body: `합성교수 교수님, 안녕하세요.\n[학과] [학번] [이름]입니다.\n\n${p.detail}\n\n확인 부탁드립니다. 감사합니다.\n[이름] 드림`, to: 'synthetic.prof@example.ac.kr', professor: '합성교수' }),
     'mail.open': () => ok({}),
     // A synthetic timetable as if read from the syllabus; the student may change it.
+    'tasks.list': () => ok({ tasks: fixtureTasks, hidden: [] }),
+    'tasks.save': (p) => {
+      const old = fixtureTasks.find(t => t.id === p.id), base = old ?? { id: crypto.randomUUID(), text: '', done: false, dueAt: null, updatedAt: '' };
+      const next = { ...base, ...(typeof p.text === 'string' ? { text: p.text } : {}), ...(typeof p.done === 'boolean' ? { done: p.done } : {}), updatedAt: new Date().toISOString() };
+      fixtureTasks = old ? fixtureTasks.map(t => t.id === old.id ? next : t) : [...fixtureTasks, next];
+      return ok({ tasks: fixtureTasks });
+    },
+    'tasks.remove': (p) => { fixtureTasks = fixtureTasks.filter(t => t.id !== p.id); return ok({ tasks: fixtureTasks }); },
+    'tasks.import': () => ok({ tasks: fixtureTasks }),
+    'tasks.setHidden': () => ok({}),
     'timetable.get': () => ok({ courses: fixtureTimes() }),
     'timetable.set': (p) => { if (p.meetings === null) fixtureOwnTimes = undefined; else fixtureOwnTimes = p.meetings as typeof fixtureOwnTimes; return ok({ courses: fixtureTimes() }); },
     // The fixture's save dialog: as if the student chose the default file.

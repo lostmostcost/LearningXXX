@@ -99,6 +99,7 @@ async function filled(drive: FakeDrive) {
   first.put(`course-knowledge/${A}/${C}/course.md`, "# 과목 정리\n");
   first.put(`course-knowledge/${A}/${C}/meta.json`, { generatedAt: "2026-10-02T00:00:00Z", fingerprint: "f", meetings: [] });
   first.put(`timetable/${A}.json`, { courses: { [C]: [] } });
+  first.put(`own-tasks/${A}.json`, { tasks: [{ id: T1, text: "교재 사기", done: false, dueAt: null, updatedAt: "2026-10-02T00:00:00Z" }], hidden: ["c:1"] });
   first.put("media/recordings.json", { recordings: [{ id: M1, courseId: C }], assets: [audio] });
   first.put(`media/accounts/${A}/catalog.json`, { assets: [audio], downloads: [], imports: [{ sha256: sha("audio"), transcriptId: T1, docs: ["readable_app"], createdAt: "x" }], corrections: [], mentions: [], removed: [] });
   first.put(`media/accounts/${A}/imports/${sha("audio")}/transcript.json`, { id: T1, segments: [{ startMs: 0, endMs: 1, text: "전사" }] });
@@ -192,7 +193,7 @@ test("only named records are uploaded, and a tampered record from Drive is not u
   await app.sync.trigger();
   const folder = drive.byName(DATA_FOLDER)[0]!, names = [...drive.files.values()].filter((f) => f.parents.includes(folder.id)).map((f) => f.name);
   assert.ok(names.includes(`memos~@~${C}~${W1}.json`));
-  assert.ok(names.every((n) => /^(library~courses|memos~@|study-notes~@|course-knowledge~@|external-materials~@|assignment-files~@|timetable~@|media~|sync\.json)/.test(n)), names.join());
+  assert.ok(names.every((n) => /^(library~courses|memos~@|study-notes~@|course-knowledge~@|external-materials~@|assignment-files~@|timetable~@|own-tasks~@|media~|sync\.json)/.test(n)), names.join());
   assert.ok(![...drive.files.values()].some((f) => f.data.includes("비밀")));
 
   // Someone with access to the Drive points a record at a file outside the app, and adds an unknown one.

@@ -67,6 +67,7 @@ const RULES: Rule[] = [
   { path: new RegExp(`^external-materials/@/${U}\\.json$`), merge: either("items:resourceId") },
   { path: new RegExp(`^assignment-files/@/${U}\\.json$`), merge: mergeAssignments },
   { path: /^timetable\/@\.json$/, merge: (l, r) => ({ ...r, ...l, courses: { ...(r.courses as Json | undefined), ...(l.courses as Json | undefined) } }) },
+  { path: /^own-tasks\/@\.json$/, merge: (l, r) => ({ ...r, ...l, tasks: union(l.tasks, r.tasks, field("id")), ...(l.hidden || r.hidden ? { hidden: [...new Set([l.hidden, r.hidden].flatMap((x) => Array.isArray(x) ? x : []))] } : {}) }) },
   { path: new RegExp(`^syllabus/@/${U}/syllabus\\.json$`) },
   { path: new RegExp(`^learning-status/@/${U}\\.json$`) },
   { path: /^media\/recordings\.json$/, atStart: true, merge: either("recordings:id", "assets:id") },
@@ -78,7 +79,7 @@ const RULES: Rule[] = [
 ];
 const ruleOf = (path: string) => RULES.find((r) => r.path.test(path));
 /** Where records are; only these folders are walked. */
-const ROOTS = ["library/courses", "memos/@", "study-notes/@", "course-knowledge/@", "external-materials/@", "assignment-files/@", "timetable", "syllabus/@", "learning-status/@", "media/accounts/@/corrections", "media/accounts/@/imports", "media/accounts/@/transcription"];
+const ROOTS = ["library/courses", "memos/@", "study-notes/@", "course-knowledge/@", "external-materials/@", "assignment-files/@", "timetable", "own-tasks", "syllabus/@", "learning-status/@", "media/accounts/@/corrections", "media/accounts/@/imports", "media/accounts/@/transcription"];
 const FILES = ["media/recordings.json", "media/accounts/@/catalog.json"];
 
 /** Kept over a wipe: the names given to semesters, and the files the student deleted in Drive (not uploaded again). */
@@ -239,7 +240,7 @@ export class AppRecords {
     for (const root of ROOTS) {
       const names = await readdir(this.#file(root), { recursive: true }).catch(() => [] as string[]);
       for (const name of names) {
-        const path = `${root}/${name}`.replace(`timetable/${this.#o.account}.json`, "timetable/@.json");
+        const path = name === `${this.#o.account}.json` ? `${root}/@.json` : `${root}/${name}`;
         if (ruleOf(path)) out.push(path);
       }
     }

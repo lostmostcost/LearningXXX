@@ -5,8 +5,9 @@ import { extname, join } from "node:path";
 import type { AssignmentFileRole } from "@learningxxx/contracts";
 import { ROLE_FOLDER_NAME, type StoredAssignmentFile } from "../assignment-directory.ts";
 import type { ExternalEntry } from "../external-materials.ts";
-import { DATA_FOLDER, dataTag } from "./app-records.ts";
+import { DATA_FOLDER } from "./app-records.ts";
 import { DriveError, FOLDER, GOOGLE_DOC, type DriveClient, type RemoteFile } from "./drive-api.ts";
+import type { SummaryState } from "./summary-files.ts";
 import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type CourseProjection, type LocalEntry } from "./projection.ts";
 
 /**
@@ -71,6 +72,8 @@ export interface SyncState {
   files: Record<string, FileState>;
   /** Keys not uploaded any more (deleted in Drive, or replaced by an edited copy). */
   tombstones: string[];
+  /** 안내.md, 할 일.md, 새 공지.md (summary-files.ts). */
+  summary?: SummaryState | undefined;
   removed: Removed[];
   /** Files in Drive the app cannot take in: id → name. */
   ignored: Record<string, string>;
@@ -207,7 +210,7 @@ export class SyncEngine {
       const rootId = state.rootId!;
       if (gone.includes(rootId) || all.some((f) => f.id === rootId && f.trashed)) {
         // The whole YOLO UNIV folder was deleted: start over with a new one instead of emptying the app.
-        Object.assign(state, emptyState(state.email, state.tag), { rootId: undefined, pageToken: undefined, lastSyncAt: undefined, terms: state.terms, removed: state.removed, tombstones: state.tombstones });
+        Object.assign(state, emptyState(state.email, state.tag), { rootId: undefined, pageToken: undefined, lastSyncAt: undefined, terms: state.terms, removed: state.removed, tombstones: state.tombstones, summary: undefined });
         this.#notice(`드라이브의 '${ROOT_FOLDER}' 폴더가 지워져 새 폴더에 다시 올립니다. 앱의 자료는 그대로입니다.`);
         await save();
         return this.run(state, local, save, signal);
@@ -254,8 +257,8 @@ export class SyncEngine {
           continue;
         }
         if (f.trashed || !inside) continue;
-        // The app's own records (앱 데이터) have their own sync.
-        if (f.appProperties.ya === dataTag(state.tag)) continue;
+        // The app's own records (앱 데이터) and the summary files are written on their own.
+        if (f.appProperties.ya?.startsWith(`${state.tag}-`)) continue;
         if (f.appProperties.ya === state.tag && f.appProperties.yk) { adopt.set(f.appProperties.yk, f); continue; }
         if (state.ignored[f.id] === undefined) fresh.push(f);
       }

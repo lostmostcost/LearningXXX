@@ -8,6 +8,7 @@ import { AppRecords } from "./app-records.ts";
 import { DriveError, GoogleDrive, type DriveClient } from "./drive-api.ts";
 import { DriveAuthError, authorize, refreshAccess, revoke, type FetchLike, type OAuthClient } from "./google-auth.ts";
 import { ServerBridge, type InboxEntry, type ServerBridgeOptions } from "./server-bridge.ts";
+import { writeSummary, type SummaryFile } from "./summary-files.ts";
 import { SyncEngine, emptyState, fpHash, type Inbound, type LocalView, type SyncState } from "./sync-engine.ts";
 
 /**
@@ -35,7 +36,7 @@ export interface DriveSyncOptions {
   client: () => OAuthClient | undefined;
   accountKey: () => string | undefined;
   /** The app's files as Drive should show them. */
-  project: (input: { terms: Record<string, string>; recordings: boolean; videos: boolean }) => Promise<LocalView & { terms: Record<string, string> }>;
+  project: (input: { terms: Record<string, string>; recordings: boolean; videos: boolean }) => Promise<LocalView & { terms: Record<string, string>; summary?: readonly SummaryFile[] }>;
   inbound: Inbound;
   /** `<userData>/data`: the app's own records there are kept in Drive too and come back from it (app-records.ts). */
   dataRoot?: string;
@@ -304,6 +305,7 @@ export class DriveSync {
       // Lists that come back only at the next start are not complete yet: nothing is taken out of Drive because of them.
       await engine.run(state, records?.pending ? { ...view, certain: new Set() } : view, save, abort.signal);
       if (state.rootId) await records?.push(state.rootId, { terms: state.terms, tombstones: state.tombstones });
+      if (state.rootId && view.summary) { state.summary = await writeSummary(drive, { rootId: state.rootId, tag: state.tag, files: view.summary, state: state.summary }); await save(); }
       // The owner's LMS server: its news and the recordings sent through Drive. Never fails the sync.
       if (state.rootId) await this.#server(account)?.run(drive, state.rootId, abort.signal).catch(() => { abort.signal.throwIfAborted(); });
       this.#lastError = undefined;

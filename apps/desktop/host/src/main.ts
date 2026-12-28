@@ -63,6 +63,8 @@ import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
+import { buildBriefing } from "./briefing.ts";
+import { summaryFiles } from "./drive/summary-files.ts";
 import { OwnTasks } from "./own-tasks.ts";
 import { Timetable } from "./timetable.ts";
 import { Submissions } from "./submissions.ts";
@@ -620,6 +622,14 @@ app.whenReady().then(async () => {
     for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: 'tasks.changed' });
     void driveSync?.trigger();
   } });
+  /** To-dos, deadlines and new notices of the current school account, as the home screen counts them. */
+  const briefing = async (noticeDays?: number) => {
+    const account = library.accountKey(), own = await ownTasks.list();
+    const sources = await Promise.all((await library.courses()).filter((c) => c.accountKey === account).map(async (course) => ({
+      course, status: await learning.status(course.id).catch(() => undefined), manifest: await library.manifest(course.id).catch(() => undefined),
+    })));
+    return buildBriefing({ sources, own: own.tasks, hidden: new Set(own.hidden ?? []), now: new Date(), ...(noticeDays ? { noticeDays } : {}) });
+  };
   const timetable = new Timetable({ root: join(dataRoot, 'timetable'), accountKey: () => library.accountKey(), courses: () => library.courses(), found: async (courseId) => {
     // WBS-107: the syllabus's stated times first (read from the school the first time), else course.md's.
     const stated = await syllabus.meetings(courseId, true);
@@ -1059,7 +1069,8 @@ app.whenReady().then(async () => {
       }
       // Originals stay in Drive after the app tidies them from this Mac, or after uploading them is turned off.
       const account = library.accountKey();
-      return { courses, certain, keepRemote: new Set<Category>(["media"]), terms: next, ...(account ? { lost: (key: string, courseId: string) => lostRecord(dataRoot, account, key, courseId) } : {}) };
+      const summary = await briefing().then((b) => summaryFiles(b, courses)).catch(() => undefined);
+      return { courses, certain, ...(summary ? { summary } : {}), keepRemote: new Set<Category>(["media"]), terms: next, ...(account ? { lost: (key: string, courseId: string) => lostRecord(dataRoot, account, key, courseId) } : {}) };
     },
   });
   if (!agent) driveSync.start();

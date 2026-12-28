@@ -80,6 +80,7 @@ import { artifactSources } from './artifact-sources.ts';
 import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
 import { learningDoc, syllabusDoc } from "./drive/course-docs.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
+import { prepareRecords } from "./drive/app-records.ts";
 import { lostRecord } from "./drive/lost-records.ts";
 import { loadOAuthClient } from "./drive/google-auth.ts";
 import { projectCourse, termLabel, type Category, type CourseProjection } from "./drive/projection.ts";
@@ -190,6 +191,9 @@ app.whenReady().then(async () => {
     return;
   }
   const dataRoot = join(app.getPath("userData"), "data");
+  // Records brought back from Drive for services that read theirs once, before any of them does.
+  // Never in the way of opening the app: what could not be put in place stays set aside for the next start.
+  if (!diagnostic) try { prepareRecords(dataRoot); } catch (error) { console.error("[drive] records not prepared:", error instanceof Error ? error.message : error); }
   let sessions: SessionService;
   let loginWindow: BrowserWindow | undefined;
   // Sign-in steps and HTTP statuses go to the terminal (never IDs, passwords or cookie values).
@@ -980,7 +984,7 @@ app.whenReady().then(async () => {
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
   // Google Drive sync: the student's own Google account, files in their own Drive (folders by term/course/week).
   driveSync = new DriveSync({
-    root: join(dataRoot, "drive-sync"),
+    root: join(dataRoot, "drive-sync"), dataRoot,
     cipher: labTime !== undefined ? { available: () => true, encrypt: text => Buffer.from(text), decrypt: data => data.toString() } : { available: () => safeStorage.isEncryptionAvailable(), encrypt: (plain) => safeStorage.encryptString(plain), decrypt: (data) => safeStorage.decryptString(data) },
     client: () => agent || labTime !== undefined ? undefined : loadOAuthClient(appRoot),
     accountKey: () => library.accountKey(),

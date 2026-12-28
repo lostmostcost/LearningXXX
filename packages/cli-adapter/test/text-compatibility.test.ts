@@ -13,7 +13,8 @@ function fixture(t: TestContext, scenario = 'text_ok') {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const cache = join(root, 'cache'), record = join(root, 'calls.jsonl');
   const env: NodeJS.ProcessEnv = { HOME: root, PATH: '/usr/bin:/bin', FAKE_SCENARIO: scenario, FAKE_VERSION: '2.1.322', FAKE_RECORD: record };
-  return { root, cli, cache, env, calls: () => existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [] };
+  return { root, cli, cache, env, // Whole lines only: the fake CLI may be in the middle of writing one.
+    calls: () => existsSync(record) ? readFileSync(record, 'utf8').split('\n').slice(0, -1).map(line => JSON.parse(line)) : [] };
 }
 async function until(predicate: () => boolean) {
   for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(r => setTimeout(r, 20)); }

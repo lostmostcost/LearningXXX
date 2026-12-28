@@ -5,6 +5,7 @@ import { extname, join } from "node:path";
 import type { AssignmentFileRole } from "@learningxxx/contracts";
 import { ROLE_FOLDER_NAME, type StoredAssignmentFile } from "../assignment-directory.ts";
 import type { ExternalEntry } from "../external-materials.ts";
+import { DATA_FOLDER, dataTag } from "./app-records.ts";
 import { DriveError, FOLDER, GOOGLE_DOC, type DriveClient, type RemoteFile } from "./drive-api.ts";
 import { ASSIGNMENTS_FOLDER, OUTPUTS_FOLDER, ROOT_FOLDER, type Category, type CourseProjection, type LocalEntry } from "./projection.ts";
 
@@ -120,11 +121,13 @@ const MAX_IMPORT = 300 * 1024 ** 2;
  * writes and the server bridge reads: never the student's own materials.
  */
 export const SERVER_FOLDERS: ReadonlySet<string> = new Set(["서버", "받은 녹음"]);
+/** Those, and the app's own records: nothing in them is the student's material. */
+const RESERVED_FOLDERS: ReadonlySet<string> = new Set([...SERVER_FOLDERS, DATA_FOLDER]);
 const MAX_MEMO_BYTES = 1_000_000;
 const MAX_REMOVED = 300;
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
 export const keyHash = (key: string) => hex(key).slice(0, 32);
-const fpHash = (fp: string) => hex(fp).slice(0, 32);
+export const fpHash = (fp: string) => hex(fp).slice(0, 32);
 const pathOf = (segments: readonly string[]) => segments.join("/");
 const suffixed = (name: string, suffix: string) => { const ext = extname(name); return `${ext ? name.slice(0, -ext.length) : name} (${suffix})`; };
 const editedTitle = (name: string) => suffixed(name, "Drive에서 고침");
@@ -251,6 +254,8 @@ export class SyncEngine {
           continue;
         }
         if (f.trashed || !inside) continue;
+        // The app's own records (앱 데이터) have their own sync.
+        if (f.appProperties.ya === dataTag(state.tag)) continue;
         if (f.appProperties.ya === state.tag && f.appProperties.yk) { adopt.set(f.appProperties.yk, f); continue; }
         if (state.ignored[f.id] === undefined) fresh.push(f);
       }
@@ -271,7 +276,7 @@ export class SyncEngine {
     const folderPaths = known();
     const inServerFolder = (f: RemoteFile) => {
       const path = f.parents.map((p) => folderPaths.get(p)).find((p) => p !== undefined);
-      return !!path && SERVER_FOLDERS.has(path.split("/")[0]!);
+      return !!path && RESERVED_FOLDERS.has(path.split("/")[0]!);
     };
     total = fresh.filter((f) => !inServerFolder(f)).length + [...entries.keys()].filter((k) => !state.files[k] || entries.get(k)!.fingerprint !== state.files[k]!.fp || edited.has(k)).length
       + Object.keys(state.files).filter((k) => deleted.has(k) || (!entries.has(k) && local.certain.has(state.files[k]!.courseId) && !local.keepRemote.has(state.files[k]!.category))).length;
@@ -283,13 +288,13 @@ export class SyncEngine {
         // Changed in the app since (uploaded again below), or already gone from the app: nothing to take off.
         if (!entry || entry.fingerprint !== s.fp) { delete state.files[key]; await save(); continue; }
         await this.#removedInDrive(state, key, s, entry, courseName(s.courseId));
-        delete state.files[key];
+        delete state.files[key]; entries.delete(key);
         await step(entry?.name);
         continue;
       }
       if (!entry) {
         if (!local.certain.has(s.courseId) || local.keepRemote.has(s.category)) continue;
-        if (await local.lost?.(key, s.courseId)) { kept++; continue; }
+        if (!state.tombstones.includes(key) && await local.lost?.(key, s.courseId)) { kept++; continue; }
         // Edited in Drive after it was taken off here: the edit comes back as the student's own file (step 5).
         const changed = edited.get(key);
         if (changed) { fresh.push(changed); delete state.files[key]; await save(); continue; }
@@ -332,12 +337,14 @@ export class SyncEngine {
 
     // 4. Files new to Drive (or found again after a reinstall).
     for (const [key, entry] of entries) {
-      if (state.files[key]) continue;
+      if (state.files[key] || state.tombstones.includes(key)) continue; // Replaced just now by the student's edited copy: not uploaded again.
       const parent = await this.#folder(state, entry.folder);
       const found = adopt.get(keyHash(key));
       if (found) {
         state.files[key] = { id: found.id, courseId: entry.courseId, category: entry.category, parent: found.parents[0] ?? parent, name: found.name, fp: found.appProperties.yf === fpHash(entry.fingerprint) ? entry.fingerprint : "", md5: found.md5, modified: found.modifiedTime };
         if (!state.files[key]!.fp) await this.#upload(state, key, state.files[key]!, entry);
+        // Same version by its tag but other bytes: edited in Drive while this Mac knew nothing of it. (Course documents carry the time they were read.)
+        else if (found.md5 && entry.category !== "course" && !(await this.#sameContent(found, entry))) { await this.#editedInDrive(state, key, state.files[key]!, entry, found); await step(entry.name); continue; }
         await this.#place(state, key, entry);
       } else {
         const f = await this.#drive.create(entry.name, parent, entry.content(), this.#tags(state, key, entry.fingerprint));
@@ -351,7 +358,7 @@ export class SyncEngine {
     for (const f of fresh) {
       const path = f.parents.map((p) => folderMap.get(p)).find((p) => p !== undefined) ?? "";
       const segments = path ? path.split("/") : [];
-      if (segments.length && SERVER_FOLDERS.has(segments[0]!)) continue;
+      if (segments.length && RESERVED_FOLDERS.has(segments[0]!)) continue;
       const course = local.courses.find((c) => c.folder.length <= segments.length && c.folder.every((s, i) => segments[i] === s));
       if (!course) { state.ignored[f.id] = f.name; this.#notice(`드라이브의 '${f.name}'${josa(f.name, "은", "는")} 과목 폴더 밖에 있어 가져오지 않았습니다.`); await save(); continue; }
       const native = f.mimeType === GOOGLE_DOC;

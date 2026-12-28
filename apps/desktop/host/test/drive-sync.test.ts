@@ -108,6 +108,7 @@ test("an LMS file edited in Drive comes in as the student's own copy; the origin
   await run([lms]);
   assert.deepEqual(inbound.calls, [`import OT.pdf ${W1} OT (Drive에서 고침)`]);
   assert.ok(state.tombstones.includes("asset:1"));
+  assert.equal(drive.byName("OT.pdf").length, 1, "the original is not uploaded a second time");
   assert.match(notices.join("\n"), /직접 추가한 자료/);
   await run([lms, ...inbound.entries()]);
   assert.equal(drive.byName("OT.pdf").length, 0);
@@ -140,6 +141,7 @@ test("deleting a memo or own file in Drive takes it off the app, restorable; del
   await run([entry("memo:w1", "01 1주차", "내 메모.md", "keep me", { type: "memo", weekId: W1 }), entry("asset:1", "01 1주차", "OT.pdf", "ot")]);
   assert.ok(inbound.calls.includes(`clear ${W1}`));
   assert.ok(state.tombstones.includes("asset:1"));
+  assert.equal(drive.byName("OT.pdf").length + drive.byName("내 메모.md").length, 0, "the same sync does not put them back");
   await run([entry("asset:1", "01 1주차", "OT.pdf", "ot")]);
   assert.equal(drive.byName("OT.pdf").length, 0, "not uploaded again");
   assert.ok(await engine.restore(state, "memo:w1"));
@@ -646,4 +648,12 @@ test("taken off in the app but edited in Drive since: the edited file comes back
   await run([]);
   assert.equal(drive.files.get(id)!.trashed, false);
   assert.deepEqual(inbound.externals.map((e) => [e.title, e.text]), [["논문.pdf", "p + 필기"]]);
+});
+
+test("a transcript deleted in Drive stays deleted there, though the app has no way to delete it", async () => {
+  const { drive, engine, state } = setup();
+  const save = async () => undefined, local = { ...view([entry("transcript:1", "01 1주차", "[녹음 전사] 1강.md", "전사")]), lost: async () => true };
+  await engine.run(state, local, save);
+  drive.userTrash(drive.byName("[녹음 전사] 1강.md")[0]!.id);
+  for (let i = 0; i < 3; i++) { await engine.run(state, local, save); assert.equal(drive.byName("[녹음 전사] 1강.md").length, 0); }
 });

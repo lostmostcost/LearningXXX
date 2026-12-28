@@ -59,7 +59,6 @@ try {
   copy('assets/branding/yolo-univ-icon.png');
   copy('assets/branding/yolo-univ-menubarTemplate.png');
   copy('assets/branding/yolo-univ-menubarTemplate@2x.png');
-  copy('packages/learning-artifacts/src');
   copy('services/transcriber/setup.sh');
   copy('services/transcriber/python');
   // The Google sign-in of the owner's project, kept out of the repository. Students are asked only for the app's own files.
@@ -87,7 +86,7 @@ try {
     load.resolve(specifier);
     console.log(`  resolves: ${specifier}`);
   }
-  for (const file of ['apps/desktop/ui/dist/index.html', 'apps/desktop/host/dist/mcp-relay.cjs', 'apps/desktop/host/src/preload.cjs', 'apps/desktop/host/claude-plugin/skills/today/SKILL.md', 'packages/learning-artifacts/src/model.mjs', 'services/transcriber/python/transcribe.py']) {
+  for (const file of ['apps/desktop/ui/dist/index.html', 'apps/desktop/host/dist/mcp-relay.cjs', 'apps/desktop/host/src/preload.cjs', 'apps/desktop/host/claude-plugin/skills/today/SKILL.md', 'services/transcriber/python/transcribe.py']) {
     if (!existsSync(join(stage, file))) throw new Error(`missing in bundle: ${file}`);
   }
 

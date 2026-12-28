@@ -1,7 +1,8 @@
 /** Uses the public debug CLI and visible controls on the real renderer. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -158,7 +159,26 @@ await visit('2026-09-09T12:00:00+09:00', async ({ until, click, select, scroll, 
   await cmd({ op: 'render', name: 'lecture-completed' });
 });
 
-await visit('2026-09-23T12:00:00+09:00', async ({ until, click, cmd }) => {
+/** A draft and an explanation video as an earlier version of the app left them on disk. */
+function leaveOldResults() {
+  const data = join(realpathSync(profile), 'data'), courses = join(data, 'library/courses');
+  const manifest = readdirSync(courses).map(id => JSON.parse(readFileSync(join(courses, id, 'current.json'), 'utf8'))).find(m => m.items.some(i => i.resource.title === '진리표 과제'));
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const { id: courseId, accountKey: account } = manifest.course, assignmentId = manifest.items.find(i => i.resource.title === '진리표 과제').resource.id;
+  const key = sha(`${account}\n${courseId}\n${assignmentId}`), draft = '55555555-5555-4555-8555-555555555551', video = '55555555-5555-4555-8555-555555555552';
+  const html = '<!doctype html><html lang="ko"><meta charset="utf-8"><body><h1>예전 버전에서 만든 합성 초안</h1><p>진리표 답안입니다.</p></body></html>';
+  mkdirSync(join(data, 'assignment-workspaces', key), { recursive: true });
+  writeFileSync(join(data, 'assignment-workspaces', key, `${draft}.html`), html);
+  writeFileSync(join(data, 'assignment-workspaces', `${key}.json`), JSON.stringify({ account, courseId, assignmentId, sessionId: draft, past: [], error: '', versions: [{ id: draft, createdAt: '2026-09-10T03:00:00.000Z', hash: sha(html), pdf: false }] }));
+  const directory = join(data, 'artifact-workflows/outputs', sha(account), sha(courseId), video);
+  mkdirSync(directory, { recursive: true }); mkdirSync(join(data, 'artifact-workflows/index'), { recursive: true });
+  writeFileSync(join(directory, 'explanation.mp4'), 'synthetic video');
+  writeFileSync(join(data, 'artifact-workflows/index', `${video}.json`), JSON.stringify({ id: video, scope: { courseId, kind: 'video', weekId: manifest.weeks[0].id }, createdAt: '2026-09-10T03:00:00.000Z', phase: 'completed', error: '', account, directory,
+    plan: { title: '진리표 읽기' }, files: ['mp4'], paths: { mp4: { relative: 'explanation.mp4', sha256: sha('synthetic video') } } }));
+}
+leaveOldResults();
+
+await visit('2026-09-23T12:00:00+09:00', async ({ until, click, select, cmd }) => {
   await until(s => s.text.includes('수집 완료'));
   await click('일정', '학기 탐색');
   await until(s => s.text.includes('디지털 논리 (02분반)') && s.text.includes('디지털 논리 (03분반)'));
@@ -166,9 +186,20 @@ await visit('2026-09-23T12:00:00+09:00', async ({ until, click, cmd }) => {
   await until(s => s.text.includes('진리표 과제') && /마감 (지남|지난)|기한 지남/.test(s.text));
   await cmd({ op: 'render', name: 'after-deadline' });
   await click(/^진리표 과제.*02분반/);
+  await click('전에 만든 초안');
+  await until(s => s.controls.some(c => c.name === '초안 판'));
+  await cmd({ op: 'wait', ms: 600 });
+  await cmd({ op: 'render', name: 'old-draft' });
+  await click(/^과제 파일함/);
+  await until(s => s.text.includes('과제 초안 (HTML)'));
+  await cmd({ op: 'render', name: 'old-draft-in-files' });
   await click('제출·예약');
   await until(s => /제출 대상 과목 · 실습 학기 · 디지털 논리 \(02분반\)/.test(s.text.replace(/\s+/g, ' ')));
   await cmd({ op: 'render', name: 'submission-section' });
+  await click('강의 자료', '과목 활동');
+  await select('학습 주차', '0');
+  await until(s => s.controls.some(c => c.name === '전에 만든 설명 영상 열기 · 진리표 읽기'));
+  await cmd({ op: 'render', name: 'old-video' });
 });
 
 await visit('2026-09-24T12:00:00+09:00', async ({ until, click, fill, cmd }) => {

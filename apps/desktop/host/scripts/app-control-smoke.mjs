@@ -110,7 +110,9 @@ try {
     await command({ op: 'render', name: 'schedule' });
     await click(/^마감 지난 과제/);
     await click(/^과제 1: 진리표 작성.*합성 과목/);
-    await click(/^초안 준비하기/);
+    assert(snapshot.text.includes('과제 1: 진리표 작성') && snapshot.text.includes('같이 하자'), 'how to start in Claude Code');
+    await click('과제 파일함 열기');
+    await command({ op: 'render', name: 'assignment-files' });
     await click('제출·예약');
     await click('제출할 파일 고르기');
     await click('지금 제출');
@@ -120,12 +122,11 @@ try {
     await click('취소');
     await command({ op: 'render', name: 'assignment-submission' });
     await click('채팅 열기');
-    await until(s => s.controls.some(c => c.name === '과제 전용 대화') && s.controls.some(c => c.name === 'Claude에게 메시지' && !c.disabled));
-    assert(!snapshot.controls.some(c => c.name === '대화 보관'));
+    await until(s => s.controls.some(c => c.name === '수업으로 복귀'));
     await click('수업으로 복귀');
     assert(snapshot.controls.some(c => c.name === '제출할 파일 고르기'));
-    checks.push('Assignment opens its bound chat and returns to the same submission tab');
-    checks.push('Schedule opens the matching assignment, moves through draft and submission, cancels the fixture file choice');
+    checks.push('Chat opened from an assignment returns to the same submission tab');
+    checks.push('Schedule opens the matching assignment, moves through its files and submission, cancels the fixture file choice');
 
     await click('학기 현황');
     await command({ op: 'render', name: 'course-overview' });

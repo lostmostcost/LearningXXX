@@ -1,5 +1,7 @@
 # SPEC-006 · 주차 설명 영상·과제 초안
 
+> **2026-12-29: 이 문서의 만들기 기능은 앱에서 뺐다.** 과제는 학생의 Claude Code가 돕는다([결정 문서 8절](../decisions/local-mcp-and-drive.md#8-앱-안의-ai)). 앱에 남은 것은 예전에 만든 초안(모든 판), 발표 파일, 설명 영상을 읽고 여는 기능이다(`src/assignment-drafts.ts`, `src/made-artifacts.ts`). 아래는 당시의 명세 기록이다.
+
 Source: https://app.notion.com/p/40dbd7ec20cd81e38167e782400993d1
 Approved CR: https://app.notion.com/p/40dbd7ec20cd814dbf14ed63c9ed2a69 / https://app.notion.com/p/40dbd7ec20cd81b39670ea19456888cf
 Snapshot: 2026-11-04 · live v0.2.0 · CR-091·093 사용자 직접 승인. 구현 상태는 WBS 참조.

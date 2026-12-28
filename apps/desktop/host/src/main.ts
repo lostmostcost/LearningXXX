@@ -1,7 +1,7 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type HostPush } from "@learningxxx/contracts";
-import type { CollectionManifest, Course, IpcResult, Recording } from '@learningxxx/contracts';
+import type { Course, IpcResult, Recording } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
@@ -80,13 +80,8 @@ import { allowsRendererPermission, WEB_PREFERENCES, WINDOW_SIZE } from "./window
 import { agentFixture, agentFlow, agentMode, attachAgent, startFixtureAgent } from './agent-runtime.ts';
 import { assertAgentProfile } from './agent-profile.ts';
 import { AssignmentDirectory, ASSIGNMENT_FILE_TYPES, isSupportedAssignmentFile } from "./assignment-directory.ts";
-import { AssignmentWorkspaces } from "./assignment-workspaces.ts";
-import { assignmentSources } from "./assignment-sources.ts";
-import { ASSIGNMENT_CSP, printAssignment } from "./assignment-printer.ts";
-import { ArtifactWorkflows, type ArtifactEngine } from './artifact-workflows.ts';
-import { ArtifactRuntimes } from './artifact-runtime.ts';
-import { artifactSources } from './artifact-sources.ts';
-import { runArtifactVoiceSmoke } from './artifact-smoke.ts';
+import { AssignmentDrafts, DRAFT_CSP } from "./assignment-drafts.ts";
+import { MadeArtifacts } from './made-artifacts.ts';
 import { courseFiles, courseNotes } from "./drive/course-files.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
 import { prepareRecords } from "./drive/app-records.ts";
@@ -178,7 +173,7 @@ function createWindow(quiet = false): BrowserWindow {
 
 // One app per Mac account: two copies would share the same recordings and
 // transcription queue. Diagnostic runs (smoke, probes) are exempt.
-const diagnostic = process.argv.some((arg) => /^--(artifact-voice-smoke|ui-smoke|files-smoke|probe-out|lms-probe|lms-status-probe|lms-watch|learning-status-dump|school-login-check|assignment-submit)=/.test(arg));
+const diagnostic = process.argv.some((arg) => /^--(ui-smoke|files-smoke|probe-out|lms-probe|lms-status-probe|lms-watch|learning-status-dump|school-login-check|assignment-submit)=/.test(arg));
 if (!diagnostic && !app.requestSingleInstanceLock()) {
   app.exit(agent ? 1 : 0);
 } else if (!diagnostic) {
@@ -244,20 +239,7 @@ app.whenReady().then(async () => {
       }
     },
   });
-  const artifactSmoke = process.argv.find(arg => arg.startsWith('--artifact-voice-smoke='))?.slice('--artifact-voice-smoke='.length);
-  if (artifactSmoke !== undefined) {
-    try {
-      const catalogOnly = process.argv.includes('--catalog-only');
-      await runArtifactVoiceSmoke(artifactSmoke, credentials, join(appRoot, 'packages/learning-artifacts'), join(__dirname, '..'), catalogOnly);
-      console.log(catalogOnly ? 'PASS: read-only voice catalog checked; no TTS' : 'PASS: one real Korean HeyGen narration rendered to MP4; synthetic plan, no model call');
-      app.exit(0);
-    } catch {
-      // Provider errors and credential-bearing exception objects never reach logs.
-      console.error('FAIL: explicit voice smoke did not complete; no automatic retry');
-      app.exit(1);
-    }
-    return;
-  }
+  credentials.forgetUnused();
   // WBS-071/083: preferred language and automation settings.
   const preferences = new Preferences(join(dataRoot, "preferences.json"));
   // WBS-100: one theme for every window, the native frame and dialogs; "system" follows macOS.
@@ -620,162 +602,31 @@ app.whenReady().then(async () => {
     })),
     pdfText: pdfPageTexts,
   });
-  let assignments: AssignmentWorkspaces;
-  const prepareCourse = async (id: string, cwd: string) => {
-    const binding = await courseWorkspaces.prepare(id, cwd), extra = await assignments?.context(id);
-    return binding && extra ? { ...binding, brief: binding.brief + extra, startupBrief: (binding.startupBrief ?? binding.brief) + extra } : binding;
-  };
-  conversations = new ConversationService({ prepareCourse, beforeSend: id => assignments?.beforeSend(id), root: join(dataRoot, 'native-sessions'), getSession: id => sessions.get(id), rename: (id, title) => sessions.rename({ appSessionId: id, title }), nativeActive: () => false,
+  conversations = new ConversationService({ prepareCourse: (id, cwd) => courseWorkspaces.prepare(id, cwd), root: join(dataRoot, 'native-sessions'), getSession: id => sessions.get(id), rename: (id, title) => sessions.rename({ appSessionId: id, title }), nativeActive: () => false,
     generateTitle: (prompt, reply, signal) => claudeText({ prompt: conversationTitlePrompt(prompt, reply), what: '대화 제목 만들기', signal }),
     acceptTitle: (id, title) => {
       if (!sessions.acceptAutomaticTitle(id, title)) return;
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: 'chat.title', appSessionId: id, title });
     },
   });
-  const isAssignmentQuiz = async (scope: { courseId: string; assignmentId?: string | undefined }, manifest: CollectionManifest) => {
-    const sourceId = manifest.items.find(i => i.resource.id === scope.assignmentId)?.resource.sourceId;
-    return /^quiz:/.test(sourceId ?? '') || ((await learning.status(scope.courseId))?.items.some(i => i.kind === 'quiz' && i.sourceRef === `assignment:${sourceId}`) ?? false);
-  };
-  const vaultSourcesFor = async (courseId: string) => {
-    const raw = await assignmentDir!.raw(courseId).catch(() => undefined);
-    if (!raw) return [];
-    return raw.files.map((f) => ({
-      id: f.id,
-      folderId: f.folderId,
-      folderTitle: raw.folders.get(f.folderId)?.title ?? '과제',
-      role: f.role,
-      archived: f.archived,
-      name: f.name,
-      title: f.title,
-      mediaType: f.mediaType,
-      bytes: async () => (await assignmentDir!.readFileBytes(courseId, f.id)).bytes,
-    }));
-  };
-  assignments = new AssignmentWorkspaces({
-    root: join(dataRoot, 'assignment-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), accountKey: () => library.accountKey(),
-    manifest: id => library.manifest(id), getSession: id => sessions.get(id), createSession: courseId => sessions.create({ mode: 'course', engine: 'chat', courseId }), busy: id => conversations.busy(id),
-    isQuiz: isAssignmentQuiz,
-    onDraftSaved: async ({ courseId, assignmentId, kind, path, createdAt }) => {
-      await assignmentDir?.upsertGenerated({
-        courseId, folderId: assignmentId, sourceKey: `draft:${assignmentId}:${kind}`,
-        name: kind === 'pdf' ? '과제 초안.pdf' : '과제 초안.html',
-        title: kind === 'pdf' ? '과제 초안 (PDF)' : '과제 초안 (HTML)',
-        mediaType: kind === 'pdf' ? 'application/pdf' : 'text/html',
-        origin: 'ai_draft', path, createdAt,
-      }).catch(() => undefined);
-    },
-    sources: async (scope, manifest) => assignmentSources(manifest, {
-      asset: async id => (await library.asset({ courseId: scope.courseId, assetId: id })).bytes, pdf: pdfPageTexts,
-      notes: [...await notesFor(scope.courseId), ...await memos.notes(scope.courseId), ...await study.weekNotes(scope.courseId)], summary: await knowledge.markdown(scope.courseId),
-      assignmentFiles: await vaultSourcesFor(scope.courseId),
-      currentAssignmentId: scope.assignmentId,
-    }),
-    generate: async (input, signal, assertCurrent) => {
-      // WBS-091 is a dependency-free engine; keep its source beside the local app, not in a global cache.
-      const engine = join(appRoot, 'packages/learning-artifacts/src');
-      const model = await import(pathToFileURL(join(engine, 'model.mjs')).href) as { snapshot(x: unknown): unknown; generationPrompt(x: unknown): string; validatePlan(x: unknown, s: unknown): unknown };
-      const documents = await import(pathToFileURL(join(engine, 'documents.mjs')).href) as { documentHtml(p: unknown, s: unknown): string };
-      assertCurrent();
-      try {
-        const snapshot = model.snapshot({ ...input, kind: 'document' });
-        const answer = await claudeText({ prompt: model.generationPrompt(snapshot), what: '과제 초안 만들기', signal });
-        assertCurrent();
-        const text = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(answer.trim())?.[1] ?? answer;
-        return documents.documentHtml(model.validatePlan(text, snapshot), snapshot);
-      } catch (error) {
-        if ((error as { appError?: unknown }).appError || signal.aborted) throw error;
-        const code = (error as { code?: string }).code;
-        const message = code === 'TOO_LARGE' ? '자료가 초기 생성 한도(전체 50만 자)를 넘습니다. 과제 채팅에서 원본을 나눠 검토해 주세요.' : code === 'MISSING_INSTRUCTIONS' ? '이 과제의 읽을 수 있는 안내가 필요합니다.' : '초안 형식·출처 검증에 실패했습니다. 이전 판은 보존했습니다. 다시 만들거나 과제 채팅에서 수정해 주세요.';
-        throw Object.assign(new Error(message), { appError: { code: 'INVALID_REQUEST', message, retryable: false } });
-      }
-    },
-    print: printAssignment,
-    show: async (path, how) => { if (how === 'reveal') shell.showItemInFolder(path); else { const error = await shell.openPath(path); if (error) throw new Error('PDF를 열지 못했습니다.'); } },
-  });
-  const artifactEngineRoot = join(appRoot, 'packages/learning-artifacts');
-  const artifactRuntime = new ArtifactRuntimes(artifactEngineRoot, join(__dirname, '..'));
-  const artifactModule = await import(pathToFileURL(join(artifactEngineRoot, 'src/workflow.mjs')).href) as { ArtifactWorkflow: new (options: unknown) => ArtifactEngine };
-  type NarrationInput = { text: string; signal: AbortSignal; assertCurrent?: (() => void) | undefined };
-  const voiceModule = await import(pathToFileURL(join(artifactEngineRoot, 'src/heygen.mjs')).href) as { createHeygenNarrator(options: { apiKey: () => string; voiceId: string; language: string }): (input: NarrationInput) => Promise<{ bytes: Buffer }> };
-  const artifacts = new ArtifactWorkflows({
-    root: join(dataRoot, 'artifact-workflows'), accountKey: () => library.accountKey(), manifest: id => library.manifest(id), isQuiz: isAssignmentQuiz,
-    sources: async (scope, manifest) => artifactSources(scope, manifest, {
-      asset: async id => (await library.asset({ courseId: scope.courseId, assetId: id })).bytes, pdf: pdfPageTexts,
-      notes: [...await notesFor(scope.courseId), ...await memos.notes(scope.courseId), ...await study.weekNotes(scope.courseId)], summary: await knowledge.markdown(scope.courseId),
-      ...(scope.kind === 'slides' ? { assignmentFiles: await vaultSourcesFor(scope.courseId) } : {}),
-    }),
-    engine: () => {
-      let fixedVoice: { key: string; voiceId: string } | undefined;
-      const assertVoice = () => {
-        if (!fixedVoice) return;
-        const current = credentials.heygen();
-        if (current?.key !== fixedVoice.key || current.voiceId !== fixedVoice.voiceId) throw Object.assign(new Error('voice changed'), { appError: { code: 'INVALID_REQUEST', message: 'HeyGen 키 또는 음성이 바뀌어 출력을 중단했습니다. 자동 재시도하지 않습니다.', retryable: false } });
-      };
-      return new artifactModule.ArtifactWorkflow({
-        root: join(dataRoot, 'artifact-workflows/outputs'), accountId: () => library.accountKey(),
-        generate: async ({ prompt, signal, assertCurrent }: { prompt: string; signal: AbortSignal; assertCurrent: () => void }) => {
-          assertCurrent(); const answer = await claudeText({ prompt, signal, what: '학습 자료 초안 만들기' }); assertCurrent();
-          return /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(answer.trim())?.[1] ?? answer;
-        },
-        narrate: async (input: NarrationInput) => {
-          const configured = credentials.heygen();
-          if (!configured?.voiceId) throw Object.assign(new Error('voice required'), { appError: { code: 'AUTH_REQUIRED', message: '설정에서 HeyGen 키와 설명 영상 음성을 선택하세요.', retryable: false } });
-          fixedVoice ??= { key: configured.key, voiceId: configured.voiceId };
-          const selected = fixedVoice;
-          const guard = () => {
-            input.signal.throwIfAborted(); input.assertCurrent?.();
-            assertVoice();
-          };
-          guard();
-          const result = await voiceModule.createHeygenNarrator({ apiKey: () => { guard(); return selected.key; }, voiceId: selected.voiceId, language: 'ko' })({ ...input, assertCurrent: guard });
-          guard(); return result;
-        },
-        media: {
-          duration: async (input: Parameters<ArtifactRuntimes['duration']>[0]) => { assertVoice(); const result = await artifactRuntime.duration(input); assertVoice(); return result; },
-          render: async (input: Parameters<ArtifactRuntimes['render']>[0]) => { assertVoice(); const result = await artifactRuntime.render(input); assertVoice(); return result; },
-        },
-        pptxPdf: artifactRuntime.pptxPdf.bind(artifactRuntime),
-      });
-    },
-    beforeExport: async (kind, signal) => {
-      await artifactRuntime.preflight(kind, signal);
-      if (kind === 'video') {
-        const configured = credentials.heygen();
-        if (!configured?.voiceId) throw Object.assign(new Error('voice required'), { appError: { code: 'AUTH_REQUIRED', message: '설정에서 HeyGen 키와 설명 영상 음성을 선택하세요.', retryable: false } });
-        const listed = await credentials.heygenVoices(signal);
-        if (!listed.voices.some(v => v.voiceId === configured.voiceId)) throw Object.assign(new Error('voice unavailable'), { appError: { code: 'INVALID_REQUEST', message: '설정에서 현재 키로 쓸 수 있는 음성을 다시 고르세요.', retryable: false } });
-      }
-      signal.throwIfAborted();
-    },
-    show: async (path, how) => { if (how === 'reveal') shell.showItemInFolder(path); else { const error = await shell.openPath(path); if (error) throw new Error('출력 파일을 열지 못했습니다.'); } },
-    onExported: async ({ courseId, assignmentId, jobId, title, files }) => {
-      for (const file of files) {
-        await assignmentDir?.upsertGenerated({
-          courseId, folderId: assignmentId, sourceKey: `artifact:${jobId}:${file.kind}`,
-          name: `[발표 초안] ${title}.${file.kind}`,
-          title: `[발표 초안] ${title} (${file.kind.toUpperCase()})`,
-          mediaType: file.kind === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-          origin: 'ai_slides', path: file.path,
-        }).catch(() => undefined);
-      }
-    },
-  });
+  // What earlier versions made in the app: kept readable, never made again here.
+  const show = async (path: string, how: 'open' | 'reveal') => { if (how === 'reveal') shell.showItemInFolder(path); else if (await shell.openPath(path)) throw new Error('파일을 열지 못했습니다.'); };
+  const drafts = new AssignmentDrafts({ root: join(dataRoot, 'assignment-workspaces'), accountKey: () => library.accountKey(), show });
+  const artifacts = new MadeArtifacts({ root: join(dataRoot, 'artifact-workflows'), accountKey: () => library.accountKey(), show });
   protocol.handle('assignment-preview', async request => {
     try {
       const url = new URL(request.url), ids = url.pathname.split('/').filter(Boolean);
       if (request.method !== 'GET' || url.hostname !== 'view' || url.search || ids.length !== 3 || !ids.every(id => /^[0-9a-f-]{36}$/i.test(id))) return new Response('', { status: 404 });
-      const html = await assignments.preview({ courseId: ids[0]!, assignmentId: ids[1]!, revision: ids[2]! });
-      return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': ASSIGNMENT_CSP, 'Cache-Control': 'no-store' } });
+      const html = await drafts.preview({ courseId: ids[0]!, assignmentId: ids[1]!, revision: ids[2]! });
+      return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': DRAFT_CSP, 'Cache-Control': 'no-store' } });
     } catch { return new Response('과제 초안을 불러오지 못했습니다. 과제 화면을 다시 열어 주세요.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }); }
   });
   const chatOutputs = new ChatOutputs({ workspace: (id) => conversations.workspace(id), openPath: (path) => shell.openPath(path), reveal: (path) => shell.showItemInFolder(path) });
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
-    clearInterval(submitTimer); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop(); assignments.stopAll();
-    const artifactStop = artifacts.stopAll(), runtimeStop = artifactRuntime.stop();
+    clearInterval(submitTimer); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop();
     void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
-      await Promise.allSettled([artifactStop, runtimeStop]);
       // Transcription first, so the running job is handed back to the queue before the engine goes away.
       await live.stop(); await media.stop(); await stt.stop();
     } })().catch(() => undefined).finally(() => app.quit());
@@ -957,7 +808,7 @@ app.whenReady().then(async () => {
   const build = await readBuildInfo(app.getAppPath(), app.isPackaged);
   /** One course as readable folders and files: for Drive, and for `~/YOLO UNIV` on this Mac. */
   const projectionOf = (course: Course, terms: Record<string, string>, include: { recordings: boolean; videos: boolean }) => courseFiles({
-    manifest: (id) => library.manifest(id), media, memos, study, knowledge, drafts: assignments, artifacts, assignmentFiles: assignmentDir!, syllabus,
+    manifest: (id) => library.manifest(id), media, memos, study, knowledge, drafts, artifacts, assignmentFiles: assignmentDir!, syllabus,
     externals: async (id) => externals?.entries(id) ?? [], learning: (id) => learning.status(id), meetings: (id) => timetable.meetings(id),
     storagePath: (key) => join(dataRoot, "library", key),
   }, course, terms, include);
@@ -1016,7 +867,7 @@ app.whenReady().then(async () => {
       const updated = await assignmentDir!.replaceFromDrive(courseId, fileId, path);
       if (meta?.htmlDraft && meta.assignmentId) {
         const html = await readFile(path, "utf8").catch(() => "");
-        if (html) await assignments.importExternalDraft(courseId, meta.assignmentId, html).catch(() => undefined);
+        if (html) await drafts.importExternalDraft(courseId, meta.assignmentId, html).catch(() => undefined);
       }
       return updated;
     },
@@ -1063,7 +914,7 @@ app.whenReady().then(async () => {
     },
   });
   if (!agent) driveSync.start();
-  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer, id => assignments.ownsSession(id)), "app.build": async () => build,
+  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer), "app.build": async () => build,
     "drive.status": async () => driveSync!.status(),
     "drive.connect": () => driveSync!.connect(),
     "drive.cancelConnect": async () => driveSync!.cancelConnect(),
@@ -1076,21 +927,12 @@ app.whenReady().then(async () => {
       if (!url) throw Object.assign(new Error("no folder"), { appError: { code: "NOT_FOUND", message: "아직 드라이브에 올린 폴더가 없습니다. 동기화가 한 번 끝난 뒤 열 수 있습니다.", retryable: false } });
       await shell.openExternal(url); return {};
     },
-    'artifacts.inputs': async request => artifacts.inputs(request),
-    'artifacts.prepare': async request => artifacts.prepare(request),
-    'artifacts.list': async request => artifacts.list(request.courseId),
-    'artifacts.state': async request => artifacts.state(request.courseId, request.id),
-    'artifacts.export': async request => artifacts.export(request.courseId, request.id, request.reviewToken),
-    'artifacts.cancel': async request => artifacts.cancel(request.courseId, request.id),
+    'artifacts.list': async ({ courseId }) => ({ made: artifacts.list(courseId) }),
     'artifacts.open': async request => artifacts.show(request.courseId, request.id, request.file, request.how),
-    'artifacts.runtime': async () => artifactRuntime.status(),
-    'artifacts.setup': async request => artifactRuntime.setup(request.which),
-    'assignment.open': request => assignments.open(request), 'assignment.state': request => assignments.state(request),
-    'assignment.generate': request => assignments.generate(request), 'assignment.cancel': request => assignments.cancel(request),
-    'assignment.export': request => assignments.export(request), 'assignment.showPdf': request => assignments.showPdf(request),
+    'assignment.drafts': async request => drafts.list(request), 'assignment.showPdf': request => drafts.showPdf(request),
     'assignment.files': async ({ courseId }) => {
       // Idempotently backfill existing drafts and slide outputs into AI 초안/ so older work appears right away.
-      for (const d of assignments.driveFiles(courseId)) {
+      for (const d of drafts.driveFiles(courseId)) {
         await assignmentDir!.upsertGenerated({ courseId, folderId: d.assignmentId, sourceKey: `draft:${d.assignmentId}:html`, name: '과제 초안.html', title: '과제 초안 (HTML)', mediaType: 'text/html', origin: 'ai_draft', path: d.html.path, createdAt: d.createdAt }).catch(() => undefined);
         if (d.pdf) await assignmentDir!.upsertGenerated({ courseId, folderId: d.assignmentId, sourceKey: `draft:${d.assignmentId}:pdf`, name: '과제 초안.pdf', title: '과제 초안 (PDF)', mediaType: 'application/pdf', origin: 'ai_draft', path: d.pdf.path, createdAt: d.createdAt }).catch(() => undefined);
       }

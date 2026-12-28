@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -34,12 +34,26 @@ function service(results: SchoolLoginResult[] = ["signed_in"], opts: { signedIn?
 test("saved details are encrypted on disk, owner-only, and status never carries values", async () => {
   const { svc, file } = service();
   const status = await svc.saveSchool({ schoolId: "2026000001", password: "synthetic-pw" });
-  assert.deepEqual(status, { school: true, schoolRejected: false, canvasToken: false, heygen: false, available: true });
+  assert.deepEqual(status, { school: true, schoolRejected: false, canvasToken: false, available: true });
   const raw = readFileSync(file);
   assert.equal(raw.includes(Buffer.from("synthetic-pw")), false);
   assert.equal(raw.includes(Buffer.from("2026000001")), false);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.doesNotMatch(JSON.stringify(status), /synthetic-pw|2026000001/);
+});
+
+test("a HeyGen key an earlier version saved is dropped at start, and nothing else", async () => {
+  const { svc, store: kept, file } = service();
+  svc.forgetUnused();
+  assert.equal(existsSync(file), false, "nothing saved, nothing written");
+  await svc.saveSchool({ schoolId: "2026000001", password: "synthetic-pw" });
+  const old = { ...kept.read(), heygenKey: "synthetic-key", heygenVoiceId: "v_1" };
+  writeFileSync(file, cipher().encrypt(JSON.stringify(old)));
+  svc.forgetUnused();
+  assert.deepEqual(kept.read(), { schoolId: "2026000001", schoolPassword: "synthetic-pw", schoolRejected: false });
+  writeFileSync(file, cipher().encrypt(JSON.stringify({ heygenKey: "synthetic-key" })));
+  svc.forgetUnused();
+  assert.equal(existsSync(file), false);
 });
 
 test("the school is asked once before saving; a rejection saves nothing", async () => {
@@ -94,8 +108,8 @@ test("Canvas token is saved only when Canvas accepts it, and can be cleared on i
   await good.svc.saveSchool({ schoolId: "id", password: "pw" });
   await good.svc.saveCanvasToken({ token: "synthetic-token-2" });
   assert.equal(good.svc.canvasToken(), "synthetic-token-2");
-  assert.deepEqual(good.svc.clear({ which: "canvasToken" }), { school: true, schoolRejected: false, canvasToken: false, heygen: false, available: true });
-  assert.deepEqual(good.svc.clear({ which: "school" }), { school: false, schoolRejected: false, canvasToken: false, heygen: false, available: true });
+  assert.deepEqual(good.svc.clear({ which: "canvasToken" }), { school: true, schoolRejected: false, canvasToken: false, available: true });
+  assert.deepEqual(good.svc.clear({ which: "school" }), { school: false, schoolRejected: false, canvasToken: false, available: true });
 });
 
 test("without Keychain-backed encryption nothing is saved", async () => {

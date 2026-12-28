@@ -24,7 +24,6 @@
     "@learningxxx/contracts": "workspace:*",
     "@learningxxx/transcriber": "workspace:*",
     "pdfjs-dist": "6.4.299",
-    "zod": "4.6.7",
-    "@learningxxx/learning-artifacts": "workspace:*"
+    "zod": "4.6.7"
   }
 }

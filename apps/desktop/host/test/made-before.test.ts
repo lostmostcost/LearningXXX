@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { CollectionManifest } from "@learningxxx/contracts";
+import { AssignmentDrafts } from "../src/assignment-drafts.ts";
 import { CourseKnowledgeService } from "../src/course-knowledge.ts";
+import { MadeArtifacts } from "../src/made-artifacts.ts";
 import { PdfTranslations } from "../src/pdf-translate.ts";
 import { StudyNotes } from "../src/study-notes.ts";
 
@@ -62,4 +65,61 @@ test("review, preview and exam notes are listed; a broken file does not hide the
   await writeFile(join(dir, `exam-${"f".repeat(16)}.json`), JSON.stringify({ weekIds: [WEEK], markdown: "# 시험", generatedAt: AT }));
   assert.deepEqual(await study.list(COURSE), [{ weekId: WEEK, kind: "review", markdown: "# 복습", generatedAt: AT }]);
   assert.deepEqual(await study.exams(COURSE), [{ id: "f".repeat(16), weekIds: [WEEK], markdown: "# 시험", generatedAt: AT }]);
+});
+
+const HOMEWORK = "44444444-4444-4444-8444-444444444444", FIRST = "55555555-5555-4555-8555-555555555551", SECOND = "55555555-5555-4555-8555-555555555552";
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+test("every saved version of an old assignment draft can be read, and an edit from Drive becomes the newest one", async () => {
+  const root = await mkdtemp(join(tmpdir(), "made-before-")); roots.push(root);
+  let account: string | undefined = ACCOUNT; const shown: string[] = [];
+  const drafts = new AssignmentDrafts({ root, accountKey: () => account, show: async (path, how) => { shown.push(`${how}:${path}`); } });
+  const scope = { courseId: COURSE, assignmentId: HOMEWORK }, key = sha(`${ACCOUNT}\n${COURSE}\n${HOMEWORK}`);
+  assert.deepEqual(drafts.list(scope), { drafts: [] });
+  assert.equal(await drafts.importExternalDraft(COURSE, HOMEWORK, "<p>edit</p>"), false, "no old draft, nothing to update");
+  // An app that was closed while it was making a draft left its phase behind.
+  const record = { account: ACCOUNT, courseId: COURSE, assignmentId: HOMEWORK, sessionId: FIRST, past: [SECOND], phase: "generating", error: "", versions: [
+    { id: FIRST, createdAt: "2026-11-01T00:00:00.000Z", hash: sha("<p>first</p>"), pdf: true }, { id: SECOND, createdAt: "2026-11-02T00:00:00.000Z", hash: sha("<p>second</p>"), pdf: false }] };
+  await mkdir(join(root, key));
+  await writeFile(join(root, `${key}.json`), JSON.stringify(record));
+  await writeFile(join(root, key, `${FIRST}.html`), "<p>first</p>"); await writeFile(join(root, key, `${FIRST}.pdf`), "%PDF-"); await writeFile(join(root, key, `${SECOND}.html`), "<p>second</p>");
+  assert.deepEqual(drafts.list(scope).drafts.map((d) => [d.id, d.pdf]), [[SECOND, false], [FIRST, true]]);
+  assert.equal(await drafts.preview({ ...scope, revision: FIRST }), "<p>first</p>");
+  await drafts.showPdf({ ...scope, revision: FIRST, how: "open" });
+  assert.deepEqual(shown, [`open:${join(root, key, `${FIRST}.pdf`)}`]);
+  await assert.rejects(drafts.showPdf({ ...scope, revision: SECOND, how: "open" }), /PDF/);
+
+  assert.equal(await drafts.importExternalDraft(COURSE, HOMEWORK, "<p>second</p>"), false, "unchanged");
+  assert.equal(await drafts.importExternalDraft(COURSE, HOMEWORK, "<p>from Drive</p>"), true);
+  const now = drafts.list(scope).drafts;
+  assert.equal(now.length, 3);
+  assert.equal(await drafts.preview({ ...scope, revision: now[0]!.id }), "<p>from Drive</p>");
+  assert.equal(drafts.driveFiles(COURSE)[0]?.html.sha256, sha("<p>from Drive</p>"));
+  const kept = JSON.parse(await readFile(join(root, `${key}.json`), "utf8"));
+  assert.deepEqual([kept.sessionId, kept.past], [FIRST, [SECOND]], "what an older app needs is still there");
+
+  await writeFile(join(root, key, `${FIRST}.html`), "tampered");
+  await assert.rejects(drafts.preview({ ...scope, revision: FIRST }), /변경/);
+  await rm(join(root, key, `${FIRST}.html`)); await writeFile(join(root, "private"), "<p>first</p>"); await symlink(join(root, "private"), join(root, key, `${FIRST}.html`));
+  await assert.rejects(drafts.preview({ ...scope, revision: FIRST }), /경계/);
+  account = "acct_other"; assert.deepEqual(drafts.list(scope), { drafts: [] }); assert.deepEqual(drafts.driveFiles(COURSE), []);
+});
+
+test("finished videos and slides are listed and open; unfinished, changed or foreign ones do not", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "made-before-"))); roots.push(root);
+  const directory = join(root, "outputs", sha(ACCOUNT), sha(COURSE), "job"); await mkdir(directory, { recursive: true }); await mkdir(join(root, "index"));
+  await writeFile(join(directory, "explanation.mp4"), "video");
+  const job = (id: string, more: object) => writeFile(join(root, "index", `${id}.json`), JSON.stringify({ id, scope: { courseId: COURSE, kind: "video", weekId: WEEK }, createdAt: AT, phase: "completed", error: "", account: ACCOUNT, directory,
+    plan: { title: "1주차 설명", scenes: [] }, files: ["mp4"], paths: { mp4: { relative: "explanation.mp4", sha256: sha("video") } }, ...more }));
+  await job(FIRST, {}); await job(SECOND, { phase: "needs_review", files: [], paths: {} }); await writeFile(join(root, "index", `${HOMEWORK}.json`), "{ broken");
+  let account = ACCOUNT; const shown: string[] = [];
+  const made = new MadeArtifacts({ root, accountKey: () => account, show: async (path) => { shown.push(path); } });
+  assert.deepEqual(made.list(COURSE), [{ id: FIRST, scope: { courseId: COURSE, kind: "video", weekId: WEEK }, createdAt: AT, title: "1주차 설명", files: ["mp4"] }]);
+  await made.show(COURSE, FIRST, "mp4", "open");
+  assert.deepEqual(shown, [join(directory, "explanation.mp4")]);
+  await assert.rejects(made.show(COURSE, FIRST, "pdf", "open"), /만든 파일이 아닙니다/);
+  await writeFile(join(directory, "explanation.mp4"), "changed");
+  await assert.rejects(made.show(COURSE, FIRST, "mp4", "open"), /변경/);
+  account = "acct_other"; assert.deepEqual(made.list(COURSE), []);
+  await assert.rejects(made.show(COURSE, FIRST, "mp4", "open"), /만든 파일이 아닙니다/);
 });

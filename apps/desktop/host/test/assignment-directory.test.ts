@@ -7,7 +7,6 @@ import { test } from "node:test";
 import { CollectionManifest } from "@learningxxx/contracts";
 import { CanvasClient, createDirectoryStore } from "@learningxxx/collector";
 import { AssignmentDirectory } from "../src/assignment-directory.ts";
-import { assignmentSources } from "../src/assignment-sources.ts";
 import { CourseWorkspaceService } from "../src/course-workspace.ts";
 import { Submissions } from "../src/submissions.ts";
 
@@ -289,7 +288,7 @@ test("syncSubmissions downloads LMS attachments & online text, protects credenti
   assert.equal(erdSubs.find((f) => f.name === "erd_v2.pdf")?.archived, false);
 });
 
-test("assignment directory feeds AssignmentSources, CourseWorkspace snapshots, and Submissions.prepareVaultFile", async () => {
+test("assignment directory feeds CourseWorkspace snapshots, and Submissions.prepareVaultFile", async () => {
   const { base, libraryRoot, manifest, dir } = setupDir();
   const srcFile = join(base, "schema.sql");
   writeFileSync(srcFile, "CREATE TABLE Course (id INT PRIMARY KEY);\n");
@@ -300,27 +299,7 @@ test("assignment directory feeds AssignmentSources, CourseWorkspace snapshots, a
     bytes: Buffer.from("<html><body><h1>ERD 초안</h1></body></html>", "utf8"),
   });
 
-  // 1. AssignmentSources includes vault files cleanly (current assignment first, not marked required LMS instructions).
-  const raw = await dir.raw(COURSE_ID);
-  const sources = await assignmentSources(manifest, {
-    asset: async () => new Uint8Array(),
-    pdf: async () => [],
-    notes: [],
-    currentAssignmentId: ASSIGN_1,
-    assignmentFiles: raw.files.map((f) => ({
-      id: f.id, folderId: f.folderId, folderTitle: raw.folders.get(f.folderId)?.title ?? "과제",
-      role: f.role, archived: f.archived, name: f.name, title: f.title, mediaType: f.mediaType,
-      bytes: async () => (await dir.readFileBytes(COURSE_ID, f.id)).bytes,
-    })),
-  });
-  const sqlSource = sources.find((s) => s.title.includes("schema.sql"));
-  assert.ok(sqlSource && sqlSource.status === "available");
-  assert.match(sqlSource.title, /\[이 과제 · 참고·자료\]/);
-  assert.equal(sqlSource.assignmentId, undefined);
-  assert.match(sqlSource.text ?? "", /CREATE TABLE Course/);
-  assert.ok(sources.some((s) => s.title.includes("과제 초안") && s.status === "available" && /ERD 초안/.test(s.text ?? "")));
-
-  // 2. CourseWorkspace copies assignment files into `course/과제/<과제명>/<역할>/` and lists them in INDEX.md.
+  // 1. CourseWorkspace copies assignment files into `course/과제/<과제명>/<역할>/` and lists them in INDEX.md.
   const sessionsRoot = join(base, "sessions");
   const sessionId = randomUUID();
   const cwd = join(sessionsRoot, sessionId);
@@ -350,7 +329,7 @@ test("assignment directory feeds AssignmentSources, CourseWorkspace snapshots, a
   assert.ok(existsSync(join(cwd, "course", "과제", "ERD 실습 과제", "참고·자료", "schema.sql")));
   assert.ok(existsSync(join(cwd, "course", "과제", "ERD 실습 과제", "AI 초안", "과제 초안.html")));
 
-  // 3. Submissions.prepareVaultFile uses the real display filename (not the content-addressed sha256 filename).
+  // 2. Submissions.prepareVaultFile uses the real display filename (not the content-addressed sha256 filename).
   const resolved = await dir.resolveStoredFile(COURSE_ID, entry.id);
   const submissions = new Submissions({
     root: join(base, "submissions"),

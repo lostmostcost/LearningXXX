@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ArtifactScope, ArtifactInput, ArtifactJob, ArtifactRuntime, ArtifactFile, checkArtifactScope } from './artifacts.ts';
+import { ArtifactFile, MadeArtifact } from './artifacts.ts';
 import { RunChanges } from "./files.ts";
 import { AccountKey, Id, SchemaVersion, UtcTimestamp } from "./common.ts";
 import { OwnTask } from "./todos.ts";
@@ -19,15 +19,10 @@ export const CredentialStatus = z.object({
   /** The school refused the saved password; nothing is retried until it is saved again. */
   schoolRejected: z.boolean(),
   canvasToken: z.boolean(),
-  /** WBS-092: a HeyGen API key is saved, and the voice chosen for explanation videos. */
-  heygen: z.boolean(),
-  heygenVoiceId: z.string().optional(),
   /** False when the Mac's Keychain-backed encryption is unavailable, so nothing can be saved. */
   available: z.boolean(),
 });
 export type CredentialStatus = z.infer<typeof CredentialStatus>;
-/** WBS-092: a HeyGen voice for the explanation video (Starfish engine). */
-export const HeygenVoice = z.object({ voiceId: z.string(), name: z.string(), language: z.string(), gender: z.string(), preview: z.string().url().optional() });
 
 /**
  * Renderer → host request channels (ADR-002: preload exposes only these).
@@ -43,14 +38,7 @@ export const ChatOutput = z.object({
   bytes: z.number().int().nonnegative(), modifiedAt: z.string(), kind: z.enum(["text", "pdf", "image", "other"]), openable: z.boolean(),
 });
 export type ChatOutput = z.infer<typeof ChatOutput>;
-/** WBS-097: host-owned assignment/session binding; no renderer-supplied paths. */
 const AssignmentScope = z.object({ courseId: Id, assignmentId: Id });
-export const AssignmentWorkspace = z.object({
-  sessionId: Id, title: z.string(), phase: z.enum(['idle', 'generating', 'exporting', 'interrupted']), error: z.string(),
-  sourceToken: z.string(), sources: z.array(z.object({ id: z.string(), title: z.string(), status: z.enum(['available', 'missing']), reason: z.string().optional(), characters: z.number().int().nonnegative(), required: z.boolean() })),
-  revision: Id.optional(), previewUrl: z.string().max(500).optional(),
-  versions: z.array(z.object({ id: Id, createdAt: z.string(), pdf: z.boolean() })),
-});
 export const AssignmentFileRole = z.enum(["reference", "draft", "submission"]);
 export type AssignmentFileRole = z.infer<typeof AssignmentFileRole>;
 export const AssignmentFileOrigin = z.enum(["student", "ai_draft", "ai_slides", "lms_submission", "app_submission", "drive_import", "drive_edit"]);
@@ -149,20 +137,10 @@ export const McpStatus = z.object({
 export type McpStatus = z.infer<typeof McpStatus>;
 
 export const IpcChannels = {
-  'artifacts.inputs': { request: ArtifactScope.superRefine(checkArtifactScope), response: ArtifactInput },
-  'artifacts.prepare': { request: ArtifactScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }).superRefine(checkArtifactScope), response: ArtifactJob },
-  'artifacts.list': { request: z.object({ courseId: Id }), response: z.object({ jobs: z.array(ArtifactJob).max(100) }) },
-  'artifacts.state': { request: z.object({ courseId: Id, id: Id }), response: ArtifactJob },
-  'artifacts.export': { request: z.object({ courseId: Id, id: Id, reviewToken: z.string().regex(/^[0-9a-f]{64}$/) }), response: ArtifactJob },
-  'artifacts.cancel': { request: z.object({ courseId: Id, id: Id }), response: z.object({}) },
+  'artifacts.list': { request: z.object({ courseId: Id }), response: z.object({ made: z.array(MadeArtifact) }) },
   'artifacts.open': { request: z.object({ courseId: Id, id: Id, file: ArtifactFile, how: z.enum(['open', 'reveal']) }), response: z.object({}) },
-  'artifacts.runtime': { request: z.object({}), response: ArtifactRuntime },
-  'artifacts.setup': { request: z.object({ which: z.enum(['video', 'pptx']) }), response: ArtifactRuntime },
-  'assignment.open': { request: AssignmentScope.extend({ reset: z.boolean().optional() }), response: AssignmentWorkspace },
-  'assignment.state': { request: AssignmentScope, response: AssignmentWorkspace },
-  'assignment.generate': { request: AssignmentScope.extend({ sourceToken: z.string().regex(/^[0-9a-f]{64}$/), allowMissing: z.boolean(), includedSourceIds: z.array(z.string().max(300)).max(2000).optional() }), response: AssignmentWorkspace },
-  'assignment.cancel': { request: AssignmentScope, response: z.object({}) },
-  'assignment.export': { request: AssignmentScope.extend({ revision: Id }), response: AssignmentWorkspace },
+  /** Every saved version of the draft an earlier version of the app made, newest first. */
+  'assignment.drafts': { request: AssignmentScope, response: z.object({ drafts: z.array(z.object({ id: Id, createdAt: z.string(), pdf: z.boolean(), previewUrl: z.string().max(500) })) }) },
   'assignment.showPdf': { request: AssignmentScope.extend({ revision: Id, how: z.enum(['open', 'reveal']) }), response: z.object({}) },
   /** Per-course assignment directory: LMS + custom folders and files separated by role (reference / draft / submission). */
   'assignment.files': { request: z.object({ courseId: Id }), response: z.object({ folders: z.array(AssignmentFolderView), files: z.array(AssignmentFileView) }) },
@@ -262,13 +240,8 @@ export const IpcChannels = {
     request: z.object({ token: z.string().trim().min(10).max(512) }),
     response: CredentialStatus,
   },
-  /** WBS-092: checks the HeyGen API key by listing voices and saves it only if HeyGen accepts it. */
-  "credentials.saveHeygenKey": { request: z.object({ key: z.string().trim().min(8).max(512) }), response: z.object({ status: CredentialStatus, voices: z.array(HeygenVoice) }) },
-  "credentials.heygenVoices": { request: z.object({}), response: z.object({ voices: z.array(HeygenVoice) }) },
-  "credentials.heygenPreview": { request: z.object({ voiceId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/) }), response: z.object({ bytes: z.instanceof(Uint8Array), mediaType: z.string() }) },
-  "credentials.setHeygenVoice": { request: z.object({ voiceId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/) }), response: CredentialStatus },
   "credentials.clear": {
-    request: z.object({ which: z.enum(["school", "canvasToken", "heygen"]) }),
+    request: z.object({ which: z.enum(["school", "canvasToken"]) }),
     response: CredentialStatus,
   },
   /**

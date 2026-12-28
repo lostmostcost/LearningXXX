@@ -78,7 +78,6 @@
 .chat-session-row span { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-session-row small { flex: none; color: var(--muted); }
 .chat-session-row[aria-current=true], .chat-pane-switch button[aria-pressed=true] { background: var(--bg); box-shadow: inset 0 0 0 1px var(--line); font-weight: 650; }
-.assignment-session { margin-bottom: 8px; }
 .chat-desk .rich-chat { min-width: 0; padding: 0; gap: 0; }
 .chat-conversation-head {
   min-height: 61px;

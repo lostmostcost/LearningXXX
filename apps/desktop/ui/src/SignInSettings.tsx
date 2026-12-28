@@ -4,7 +4,6 @@ import { DriveSettings } from './DriveSettings.tsx';
 import { useEffect, useRef, useState } from "react";
 import type { CredentialStatus } from "@learningxxx/contracts";
 import { AutomationSettings } from "./AutomationSettings.tsx";
-import { HeygenSettings } from "./HeygenSettings.tsx";
 import { invoke } from "./host-api.ts";
 import { Icon } from "./StudyUI.tsx";
 import { signInSummary } from "./signin.ts";
@@ -96,7 +95,6 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <div hidden={category !== 'display'}><ThemeSetting />
         </div>
         <div hidden={category !== 'automation'}><AutomationSettings />
-        <HeygenSettings status={status} onStatus={apply} />
         </div>
         {driveVisited && <div hidden={category !== 'drive'}><DriveSettings/></div>}
         {category === 'claude' && <ClaudeCodeSettings/>}

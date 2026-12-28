@@ -694,7 +694,7 @@ export class AssignmentDirectory {
 
   /**
    * Upserts a generated AI draft (HTML/PDF) or slide deck (PPTX/PDF) into `AI 초안/`.
-   * Keeps one live entry per `sourceKey` while preserving previous drafts in AssignmentWorkspaces.
+   * Keeps one live entry per `sourceKey` while preserving previous drafts in AssignmentDrafts.
    */
   async upsertGenerated(input: {
     courseId: string;

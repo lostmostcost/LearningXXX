@@ -7,7 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -61,6 +61,17 @@ try {
   assert.equal(today.isError, false, today.text);
   const courses = JSON.parse((await claude.call('courses')).text).과목;
   assert(courses.some((c) => c.이름.includes('디지털 논리')) && courses.every((c) => c.주차.length));
+  const all = JSON.parse((await claude.call('materials', { course: '디지털 논리 02분반' })).text), files = all.폴더.flatMap((f) => f.파일);
+  console.log(all.폴더.map((f) => `${f.path.split('/YOLO UNIV/')[1]}: ${f.파일.map((x) => x.이름).join(', ')}`).join('\n'));
+  const pdf = files.find((f) => f.이름.endsWith('.pdf'));
+  assert(pdf && readFileSync(pdf.path).subarray(0, 4).toString() === '%PDF');
+  const text = await claude.call('read_material', { path: pdf.path, pages: '1' });
+  assert.match(text.text, /=== 1쪽 ===\n.*Synthetic LMS material/s);
+  assert.match((await claude.call('learning_status', { course: '02분반' })).text, /주차별 항목/);
+  assert.match((await claude.call('notices', { course: '02분반' })).text, /합성 공지입니다/);
+  assert.equal((await claude.call('read_material', { path: '/etc/hosts' })).isError, true);
+  assert.equal((await claude.call('materials', { course: '디지털 논리' })).isError, true, 'two sections share this name');
+  assert.match((await claude.call('collect_now')).text, /새로 읽었습니다/);
   await until('사용 중', (s) => s.text.includes('1곳에서 사용 중'));
   await send({ op: 'render', name: 'claude-code-settings' });
   console.log(today.text.slice(0, 1800));
@@ -68,7 +79,7 @@ try {
   if (question) {
     const config = join(dir, 'mcp.json');
     writeFileSync(config, JSON.stringify({ mcpServers: { 'yolo-univ': { command: electron, args: [relay, `--profile=${profile}`], env: { ELECTRON_RUN_AS_NODE: '1' } } } }));
-    console.log(`\n== Claude Code ==\n${execFileSync('claude', ['-p', question, '--mcp-config', config, '--strict-mcp-config', '--allowedTools', 'mcp__yolo-univ', '--output-format', 'text'], { cwd: dir, encoding: 'utf8', timeout: 150_000 })}`);
+    console.log(`\n== Claude Code ==\n${execFileSync('claude', ['-p', question, '--mcp-config', config, '--strict-mcp-config', '--allowedTools', 'mcp__yolo-univ,Read', '--add-dir', join(profile, 'YOLO UNIV'), '--output-format', 'text'], { cwd: dir, encoding: 'utf8', timeout: 150_000 })}`);
   }
 
   await click('연결 끄기'); await until('꺼짐', (s) => s.controls.some((c) => c.name === '연결 켜기'));

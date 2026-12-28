@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { MediaAsset, Recording } from "@learningxxx/contracts";
+import type { HostPush, MediaAsset, Recording } from "@learningxxx/contracts";
 import { invoke, onHostPush } from "./host-api.ts";
+import { estimateWeek } from "./recording-weeks.ts";
 import { ChunkBuffer, SAMPLE_RATE, recordedMs, toPcm16, type RecordingState } from "./recorder.ts";
 // Its own file under the CSP's script-src 'self' (a small asset would otherwise be inlined as data:).
 import workletUrl from "./pcm-worklet.js?url&no-inline";
@@ -49,6 +50,7 @@ class RecordingSession {
   #snapshot: RecordingSnapshot = { busy: false, changes: 0 };
   readonly #listeners = new Set<() => void>();
   #installed = false;
+  readonly #commands = new Set<string>();
 
   get snapshot(): RecordingSnapshot { return this.#snapshot; }
 
@@ -72,6 +74,7 @@ class RecordingSession {
     if (this.#installed) return;
     this.#installed = true;
     onHostPush((push) => {
+      if (push.kind === "recording.command") return void this.#command(push);
       if (push.kind !== "recording.stopped") return;
       const c = this.#capture;
       if (c?.recordingId === push.recording.id) this.#release(c);
@@ -79,6 +82,16 @@ class RecordingSession {
     });
     // Closing or reloading the window ends capture; the host confirms what reached it.
     window.addEventListener("pagehide", () => { const c = this.#capture; if (c && !c.stopping) void invoke("recording.stop", { recordingId: c.recordingId, reason: "page_closed" }); });
+  }
+
+  /** Asked by the student's Claude Code or the menu bar. The same request can arrive more than once. */
+  async #command(push: Extract<HostPush, { kind: "recording.command" }>) {
+    if (this.#commands.has(push.id)) return;
+    this.#commands.add(push.id);
+    let error: string | undefined;
+    if (push.action === "stop") await this.stop();
+    else if (push.courseId) error = await this.start(push.courseId, push.weekId ? { weekId: push.weekId } : await thisWeek(push.courseId));
+    await invoke("recording.answered", { id: push.id, ...(error ? { error } : {}) });
   }
 
   #finished(recording: Recording, asset: MediaAsset | undefined, text: string) {
@@ -196,6 +209,15 @@ class RecordingSession {
   }
 
   clearNotice() { if (this.#snapshot.notice) this.#set({ notice: undefined }); }
+}
+
+/** The week the recording screen would suggest today; none when it cannot tell (the recording is filed later). */
+async function thisWeek(courseId: string): Promise<Place> {
+  try {
+    const [library, learning] = await Promise.all([invoke("library.manifest", { courseId }), invoke("learning.status", { courseId })]);
+    const week = library.ok && library.data.manifest ? estimateWeek(library.data.manifest.weeks, learning.ok ? learning.data.status : undefined, new Date()) : undefined;
+    return week ? { weekId: week.id } : {};
+  } catch { return {}; }
 }
 
 function stoppedText(recording: Recording): string {

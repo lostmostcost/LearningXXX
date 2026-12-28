@@ -166,6 +166,7 @@ describe("producer → consumer round trip", () => {
       "recording.chunk": { recordingId: sid, seq: 0, pcm: new Uint8Array(4) },
       "recording.stop": { recordingId: sid },
       "recording.assign": { recordingId: sid, weekId: sid, lectureSourceId: "synthetic" },
+      "recording.answered": { id: sid },
       "recording.list": { courseId: sid },
       "media.asset": { assetId: sid },
       "media.list": { courseId: sid },

@@ -35,6 +35,6 @@ export async function activateLmsLab(partition: string, profile: string, hostRoo
 // A lab exercises collection and local study flows. External providers and
 // process-launch or OS actions require a regular launch or a separate test.
 export function labAllows(channel: string): boolean {
-  return /^(?:collection|learning|catchup|watchlist|timetable|tasks|mcp|submit)\./.test(channel) ||
+  return /^(?:collection|learning|catchup|watchlist|timetable|tasks|mcp|submit|recording)\./.test(channel) ||
     /^(?:app\.(?:build|preferences|setPreferences|loginItem|claudeStatus)|alerts\.skip|stt\.status|automation\.status|course\.(?:syllabus|refreshSyllabus|knowledge)|assignment\.(?:open|state)|study\.list|memo\.(?:get|save|pageText)|library\.(?:courses|manifest|asset|pdfTranslation)|credentials\.(?:status|saveSchool|saveCanvasToken|clear)|media\.(?:asset|list|videos|download|cancelDownload|original|queue|storage|mentions))$/.test(channel);
 }

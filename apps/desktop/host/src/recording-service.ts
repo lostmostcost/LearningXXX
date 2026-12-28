@@ -54,6 +54,8 @@ export interface RecordingServiceOptions {
   onOriginalConfirmed?: (asset: MediaAsset) => void;
   /** The host stopped a recording on its own (low disk, sleep). */
   onStopped?: (recording: Recording, asset: MediaAsset | undefined) => void;
+  /** A recording started or ended, for the signs outside the window. */
+  onActive?: (recording: Recording | undefined) => void;
   /** WBS-101: transcription while recording; told about the growing PCM, the final original and discarded recordings. */
   live?: {
     chunkSaved: (recordingId: string, pcmPath: string, pcmBytes: number) => void;
@@ -149,6 +151,11 @@ export class RecordingService {
   get activeId(): string | undefined {
     return this.#active?.id;
   }
+  /** The recording under way: what is safely on disk, and how much of that is transcribed already. */
+  get active(): { recording: Recording; savedMs: number; transcribedMs: number } | undefined {
+    const a = this.#active;
+    return a && { recording: this.#recording(a.id), savedMs: Math.floor(a.bytes / BYTES_PER_MS), transcribedMs: this.#o.live?.transcribedMs(a.id) ?? 0 };
+  }
   courseOf(recordingId: string): string { return this.#recording(recordingId).courseId; }
 
   list({ courseId }: IpcRequest<"recording.list">): IpcResponse<"recording.list"> {
@@ -176,11 +183,16 @@ export class RecordingService {
     const fd = openSync(join(this.#dir(id), "audio.pcm"), "a");
     this.#active = { id, fd, nextSeq: 0, bytes: 0 };
     const label = new Date(this.#now().getTime() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
-    return this.#put({
+    const recording = this.#put({
       schemaVersion: SCHEMA_VERSION, id, courseId, title: title ?? `${label} 녹음`, startedAt, status: "recording",
       ...(weekId ? { weekId } : {}), ...(lectureSourceId ? { lectureSourceId } : {}),
     });
+    this.#told(recording);
+    return recording;
   }
+
+  /** A sign that cannot be shown never stops a recording. */
+  #told(recording: Recording | undefined) { try { this.#o.onActive?.(recording); } catch { /* the recording matters more */ } }
 
   /**
    * WBS-065: files a recording under a week (and lecture), also while it is
@@ -224,6 +236,7 @@ export class RecordingService {
       return Promise.resolve(asset ? { recording, asset } : { recording });
     }
     this.#active = undefined;
+    this.#told(undefined);
     closeSync(active.fd);
     this.#stopping = this.#confirm(recordingId, "finalized", cause, why).finally(() => (this.#stopping = undefined));
     return this.#stopping;

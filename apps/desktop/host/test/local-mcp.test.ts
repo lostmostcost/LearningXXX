@@ -102,7 +102,7 @@ test("a damaged connection file counts as switched off", () => {
 });
 
 test("tools refuse unknown names and wrong arguments in words, and pass on the app's own message", async () => {
-  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); }, folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done" });
+  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); }, folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done", recorder: { active: () => undefined, run: async () => ({}) } });
   await assert.rejects(run("submit", {}), /없는 도구/);
   await assert.rejects(run("today", { noticeDays: 0 }), /noticeDays/);
   await assert.rejects(run("courses", {}), /앱의 말/);
@@ -117,7 +117,7 @@ function tools(pages: string[] = []) {
     handle: async (e) => { asked.push(JSON.stringify(e)); return { ok: true, data: {} }; },
     briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로 (01분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: B, course: "논리회로 (02분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: root, course: "자료구조", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [NOTICE, { ...NOTICE, courseId: B, title: "과제 안내" }] }),
     folder: async () => ({ files: [file("OT.pdf", "1주차"), file("진리표.pdf", "2주차"), file("10강.pdf", "10주차"), file("강의 계획서.md")], learning: "# 학습 현황" }),
-    locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done",
+    locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done", recorder: { active: () => undefined, run: async () => ({}) },
   });
   return { run, root, asked };
 }
@@ -167,6 +167,59 @@ test("notices narrow by course and title; status can be read again from the LMS"
   assert.deepEqual((JSON.parse(await run("notices", { course: "02분반" })).공지 as { 제목: string }[]).map((n) => n.제목), ["과제 안내"]);
   assert.match(await run("learning_status", { course: "자료구조", refresh: true }), /# 학습 현황/);
   assert.match(asked[0]!, /"learning.status".*"refresh":true/);
+});
+
+const W1 = "22222222-2222-4222-8222-000000000001", W10 = "22222222-2222-4222-8222-000000000010", REC = "33333333-3333-4333-8333-000000000001";
+/** The recorder and the app's media answers, as the tools see them. */
+function recorder(options: { data?: Record<string, unknown>; answer?: { error?: string } | "waiting"; starts?: boolean } = {}) {
+  let active: ReturnType<Parameters<typeof createToolRunner>[0]["recorder"]["active"]>;
+  const asked: { channel: string; payload: Record<string, unknown> }[] = [], commands: unknown[] = [];
+  const made = { schemaVersion: 1 as const, id: REC, courseId: A, title: "10월 10일 녹음", startedAt: "2026-10-10T00:00:00Z", status: "recording" as const };
+  const data: Record<string, unknown> = {
+    "library.manifest": { manifest: { weeks: [{ id: W1, label: "1주차" }, { id: W10, label: "10주차" }] } },
+    "stt.status": { state: "ready", message: "" }, "media.queue": { transcriptionPaused: false, items: [] }, "media.videos": { videos: [{ sourceId: "v1", title: "3강 카르노맵" }] },
+    "recording.list": { recordings: [{ ...made, status: "finalized", durationMs: 3_725_000, stopReason: "user" }], assets: [] },
+    "media.list": { recordings: [], transcripts: [], jobs: [], downloads: [], assets: [] }, ...options.data,
+  };
+  const run = createToolRunner({
+    handle: async (e) => { const { channel, payload } = e as { channel: string; payload: Record<string, unknown> }; asked.push({ channel, payload }); return { ok: true, data: data[channel] ?? {} }; },
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
+    folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done",
+    recorder: { active: () => active, run: async (c) => { commands.push(c); if (options.starts !== false) active = c.action === "start" ? { recording: { ...made, ...(c.weekId ? { weekId: c.weekId } : {}) }, savedMs: 61_000, transcribedMs: 0 } : undefined; return options.answer ?? {}; } },
+  });
+  return { run, asked, commands };
+}
+
+test("a recording is started for the asked week, seen, not started twice, and stopped with its length", async () => {
+  const { run, commands } = recorder();
+  await assert.rejects(run("recording_stop", {}), /진행 중인 녹음이 없습니다/);
+  await assert.rejects(run("recording_start", { course: "논리회로", week: "7주차" }), /주차: 1주차, 10주차/);
+  assert.equal(JSON.parse(await run("recording_start", { course: "논리회로", week: "1" })).주차, "1주차");
+  assert.deepEqual(commands, [{ action: "start", courseId: A, weekId: W1 }]);
+  assert.equal(JSON.parse(await run("recording_status", {})).녹음.저장된_길이, "1분 1초");
+  await assert.rejects(run("recording_start", { course: "논리회로" }), /이미 녹음 중입니다\(논리회로/);
+  assert.equal(JSON.parse(await run("recording_stop", {})).길이, "1시간 2분 5초");
+  assert.equal(JSON.parse(await run("recording_status", {})).녹음, "녹음하고 있지 않음");
+});
+
+test("a start that failed or still waits for the microphone is never told as recording", async () => {
+  await assert.rejects(recorder({ starts: false, answer: { error: "마이크 권한이 없습니다." } }).run("recording_start", { course: "논리회로" }), /마이크 권한이 없습니다/);
+  assert.match(await recorder({ starts: false, answer: "waiting" }).run("recording_start", { course: "논리회로" }), /아직 녹음이 시작되지 않았습니다/);
+});
+
+test("transcription is asked for one clear title: a failed one again, an online lecture after its download", async () => {
+  const asset = (id: string, title: string) => ({ id, role: "original", title, createdAt: "2026-10-10T00:00:00Z", durationMs: 60_000, source: { type: "recording", recordingId: REC } });
+  const media = { recordings: [], downloads: [], assets: [asset("a1", "1강 녹음"), asset("a2", "2강 녹음")], transcripts: [{ sourceAssetId: "a2" }], jobs: [{ id: "j1", sourceAssetId: "a1", status: "failed", updatedAt: "2026-10-10T00:00:00Z" }] };
+  const { run, asked } = recorder({ data: { "media.list": media, "stt.status": { state: "missing", message: "설치 필요" } } });
+  await assert.rejects(run("transcribe", { course: "논리회로", title: "녹음" }), /여럿입니다: 1강 녹음, 2강 녹음/);
+  await assert.rejects(run("transcribe", { course: "논리회로", title: "9강" }), /없습니다/);
+  assert.match(await run("transcribe", { course: "논리회로", title: "2강" }), /이미 전사했습니다/);
+  assert.match(JSON.parse(await run("transcribe", { course: "논리회로", title: "1강" })).전사_안내, /엔진이 준비되지 않았습니다/);
+  assert.deepEqual(asked.filter((a) => a.channel === "media.retry").map((a) => a.payload), [{ courseId: A, jobId: "j1" }]);
+  assert.match(JSON.parse(await run("transcribe", { course: "논리회로", title: "카르노맵" })).상태, /받으면 저절로/);
+  assert.deepEqual(asked.filter((a) => a.channel === "media.download").map((a) => a.payload), [{ courseId: A, sourceId: "v1" }]);
+  assert.equal(asked.some((a) => a.channel === "media.resumeTranscription"), false, "a pause is lifted only when asked");
+  assert.deepEqual((JSON.parse(await run("recording_status", { course: "논리회로" })).녹음과_영상 as { 전사: string }[]).map((x) => x.전사), ["전사 실패", "전사 완료"]);
 });
 
 test("the relay carries none of the app: no Electron, no data code", () => {

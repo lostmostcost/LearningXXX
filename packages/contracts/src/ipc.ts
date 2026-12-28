@@ -102,6 +102,8 @@ export const DriveSyncStatus = z.object({
   /** The Mac's Keychain-backed encryption works, so the Google sign-in can be kept. */
   available: z.boolean(),
   connected: z.boolean(),
+  /** file: the app only sees what it made itself, so files put into the Drive folders by hand do not come in. */
+  access: z.enum(['full', 'file']),
   email: z.string().optional(),
   /** Google ended the sign-in (revoked, or expired): connect again. */
   needsReconnect: z.boolean(),

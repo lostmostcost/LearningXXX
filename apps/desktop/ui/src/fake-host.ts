@@ -125,7 +125,7 @@ export function installFakeHost(courseTitle: string): void {
   // Google Drive sync: synthetic account and history only; nothing leaves the page.
   const driveStart = new URLSearchParams(window.location.search).get('drive');
   let fakeDrive: DriveSyncStatus = {
-    configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
+    configured: driveStart !== 'unconfigured', available: true, connected: driveStart === 'connected', access: new URLSearchParams(window.location.search).get('driveAccess') === 'file' ? 'file' as const : 'full' as const, needsReconnect: false, phase: 'idle' as 'idle' | 'connecting' | 'syncing',
     paused: false, uploadRecordings: false, uploadVideos: false, files: driveStart === 'connected' ? 128 : 0, ignored: driveStart === 'connected' ? 1 : 0,
     ...(driveStart === 'connected' ? { email: 'student@example.com', lastSyncAt: now(), storage: { usage: 2.4 * 1024 ** 3, limit: 15 * 1024 ** 3 }, server: { checkedAt: now(), lastGoodRun: now(), outcome: 'ok', message: '과목 6개 확인, 변화 0건.', loginBlocked: false }, inbox: 1 } : {}),
     notices: driveStart === 'connected' ? [

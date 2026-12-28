@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DriveSync } from "../src/drive/drive-sync.ts";
-import { DRIVE_SCOPE, loadOAuthClient } from "../src/drive/google-auth.ts";
+import { DRIVE_SCOPE, DRIVE_SCOPES, loadOAuthClient } from "../src/drive/google-auth.ts";
 import type { DriveClient } from "../src/drive/drive-api.ts";
 
 /** Reversible stand-in for the Keychain: enough to see that nothing is written in plain text. */
 const cipher = { available: () => true, encrypt: (s: string) => Buffer.from(Buffer.from(s).map((b) => b ^ 0x5a)), decrypt: (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a)).toString() };
 
-function service(scope: string) {
+function service(scope: string, access?: "file") {
   const root = mkdtempSync(join(tmpdir(), "drive-connect-"));
   const opened: string[] = [];
   const fetch = async (url: string, init?: RequestInit) => {
@@ -24,7 +24,7 @@ function service(scope: string) {
   };
   const drive = { about: async () => ({ email: "student@example.com", usage: 1, limit: 2 }) } as unknown as DriveClient;
   const sync = new DriveSync({
-    root, cipher, client: () => ({ clientId: "test.apps.googleusercontent.com" }), accountKey: () => "acct_test",
+    root, cipher, client: () => ({ clientId: "test.apps.googleusercontent.com", ...(access ? { access } : {}) }), accountKey: () => "acct_test",
     project: async () => ({ courses: [], certain: new Set(), keepRemote: new Set(), terms: {} }),
     inbound: {} as never, fetch, drive: () => drive,
     // The "browser": follows the consent URL straight back to the app's local address.
@@ -60,6 +60,18 @@ test("leaving out the Drive permission connects nothing and says what to tick", 
   assert.match(status.lastError ?? "", /드라이브 권한/);
   assert.equal(existsSync(join(root, "google.bin")), false);
   await sync.stop();
+});
+
+test("a build that asks only for the app's own files says so, and does not take another permission for it", async () => {
+  const { sync, opened } = service(DRIVE_SCOPES.file, "file");
+  const status = await sync.connect();
+  assert.equal(new URL(opened[0]!).searchParams.get("scope"), DRIVE_SCOPES.file);
+  assert.deepEqual([status.connected, status.access], [true, "file"]);
+  await sync.stop();
+  const refused = service(DRIVE_SCOPES.file);
+  assert.equal((await refused.sync.connect()).connected, false);
+  await refused.sync.stop();
+  assert.equal(loadOAuthClient("/nonexistent", { YOLO_GOOGLE_CLIENT_ID: "x.apps.googleusercontent.com", YOLO_GOOGLE_DRIVE_ACCESS: "file" })?.access, "file");
 });
 
 test("the OAuth client comes from the environment or Google's downloaded file, never from the repository", () => {

@@ -11,6 +11,7 @@ import { createToolRunner } from "../src/mcp/run-tools.ts";
 import { TOOLS } from "../src/mcp/tool-list.ts";
 import { connectionDir, connectionFile, readConnection } from "../src/mcp/wire.ts";
 
+const NO_FILES = { save: async () => ({ how: "unchanged" as const }), find: async () => undefined, changed: () => undefined };
 const folder = () => mkdtempSync(join(tmpdir(), "mcp-"));
 const app = (userData: string, run: (tool: string, args: unknown) => Promise<string> = async (tool, args) => `${tool} ${JSON.stringify(args)}`) => new LocalMcp({ userData, run });
 
@@ -102,7 +103,7 @@ test("a damaged connection file counts as switched off", () => {
 });
 
 test("tools refuse unknown names and wrong arguments in words, and pass on the app's own message", async () => {
-  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); }, folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done", recorder: { active: () => undefined, run: async () => ({}) } });
+  const run = createToolRunner({ handle: async () => ({ ok: false, error: { code: "INTERNAL", message: "앱의 말", retryable: false } }), briefing: async () => { throw new Error("no"); }, folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done", files: NO_FILES, openSubmission: () => undefined, recorder: { active: () => undefined, run: async () => ({}) } });
   await assert.rejects(run("submit", {}), /없는 도구/);
   await assert.rejects(run("today", { noticeDays: 0 }), /noticeDays/);
   await assert.rejects(run("courses", {}), /앱의 말/);
@@ -117,7 +118,7 @@ function tools(pages: string[] = []) {
     handle: async (e) => { asked.push(JSON.stringify(e)); return { ok: true, data: {} }; },
     briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로 (01분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: B, course: "논리회로 (02분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: root, course: "자료구조", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [NOTICE, { ...NOTICE, courseId: B, title: "과제 안내" }] }),
     folder: async () => ({ files: [file("OT.pdf", "1주차"), file("진리표.pdf", "2주차"), file("10강.pdf", "10주차"), file("강의 계획서.md")], learning: "# 학습 현황" }),
-    locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done", recorder: { active: () => undefined, run: async () => ({}) },
+    locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done", files: NO_FILES, openSubmission: () => undefined, recorder: { active: () => undefined, run: async () => ({}) },
   });
   return { run, root, asked };
 }
@@ -185,7 +186,7 @@ function recorder(options: { data?: Record<string, unknown>; answer?: { error?: 
     handle: async (e) => { const { channel, payload } = e as { channel: string; payload: Record<string, unknown> }; asked.push({ channel, payload }); return { ok: true, data: data[channel] ?? {} }; },
     briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
     folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done",
-    recorder: { active: () => active, run: async (c) => { commands.push(c); if (options.starts !== false) active = c.action === "start" ? { recording: { ...made, ...(c.weekId ? { weekId: c.weekId } : {}) }, savedMs: 61_000, transcribedMs: 0 } : undefined; return options.answer ?? {}; } },
+    files: NO_FILES, openSubmission: () => undefined, recorder: { active: () => active, run: async (c) => { commands.push(c); if (options.starts !== false) active = c.action === "start" ? { recording: { ...made, ...(c.weekId ? { weekId: c.weekId } : {}) }, savedMs: 61_000, transcribedMs: 0 } : undefined; return options.answer ?? {}; } },
   });
   return { run, asked, commands };
 }
@@ -220,6 +221,67 @@ test("transcription is asked for one clear title: a failed one again, an online 
   assert.deepEqual(asked.filter((a) => a.channel === "media.download").map((a) => a.payload), [{ courseId: A, sourceId: "v1" }]);
   assert.equal(asked.some((a) => a.channel === "media.resumeTranscription"), false, "a pause is lifted only when asked");
   assert.deepEqual((JSON.parse(await run("recording_status", { course: "논리회로" })).녹음과_영상 as { 전사: string }[]).map((x) => x.전사), ["전사 실패", "전사 완료"]);
+});
+
+/** The app's assignment, memo and to-do answers, with one draft in the working folder. */
+function desk(plan: Record<string, unknown> = {}, edit: Record<string, unknown> = { type: "assignment_draft", fileId: REC, folderTitle: "과제 1" }) {
+  const asked: { channel: string; payload: Record<string, unknown> }[] = [], saved: unknown[] = [], opened: unknown[] = [], changed: string[] = [];
+  const data: Record<string, unknown> = {
+    "library.manifest": { manifest: { weeks: [{ id: W1, label: "1주차" }, { id: W10, label: "10주차" }] } },
+    "assignment.files": { folders: [{ id: W1, title: "과제 1", kind: "lms", dueAt: "2026-10-12T14:59:00Z" }, { id: W10, title: "과제 10", kind: "custom" }], files: [{ id: REC, folderId: W1, role: "draft", title: "초안.md", name: "초안.md", updatedAt: "2026-10-10T00:00:00Z" }] },
+    "memo.get": { text: "적어 둔 것\n", updatedAt: "t1", canUndo: false }, "tasks.list": { tasks: [{ id: W1, text: "교재 사기", done: false }, { id: W10, text: "교재 반납", done: false }], hidden: [] },
+    "submit.prepareVaultFile": { planId: REC, fileName: "초안.md", assignment: { name: "과제 1", dueAt: "2026-10-12T14:59:00Z", extensions: ["pdf"], attempt: 1, allowedAttempts: 3 }, ...plan },
+  };
+  const run = createToolRunner({
+    handle: async (e) => { const { channel, payload } = e as { channel: string; payload: Record<string, unknown> }; asked.push({ channel, payload }); return { ok: true, data: data[channel] ?? {} }; },
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
+    folder: async () => ({ files: [{ path: "/Y/초안.md", folder: "/Y", name: "초안.md", category: "assignment", id: REC }, { path: "/Y/[과제] 과제 1.md", folder: "/Y", name: "[과제] 과제 1.md", category: "note" }] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done",
+    files: { save: async (r) => { saved.push(r); return { how: "added", id: REC }; }, find: async (p) => p === "/Y/초안.md" ? { courseId: A, edit } as never : undefined, changed: (c) => { changed.push(c); } },
+    openSubmission: (t) => { opened.push(t); }, recorder: { active: () => undefined, run: async () => ({}) },
+  });
+  return { run, asked, saved, opened, changed };
+}
+
+test("assignments come with their guide, deadline and files; a save names the place and tells the path", async () => {
+  const { run, saved, changed } = desk();
+  const one = JSON.parse(await run("assignments", { course: "논리회로", title: "과제 1" })).과제[0];
+  assert.deepEqual([one.안내, one.파일[0].path, one.파일[0].종류], ["/Y/[과제] 과제 1.md", "/Y/초안.md", "초안"]);
+  assert.equal(JSON.parse(await run("assignments", { course: "논리회로" })).과제.length, 2);
+  assert.equal(JSON.parse(await run("save_file", { course: "논리회로", assignment: "과제 1", name: "초안.md", text: "x" })).path, "/Y/초안.md");
+  assert.deepEqual([(saved[0] as { assignment: string }).assignment, changed], ["과제 1", [A]]);
+  await assert.rejects(run("save_file", { course: "논리회로", assignment: "보고서", name: "a.md", text: "x" }), /과제: 과제 1, 과제 10/);
+  await assert.rejects(run("save_file", { course: "논리회로", week: "7", name: "a.md", text: "x" }), /주차: 1주차, 10주차/);
+});
+
+test("a memo is only added to, and to-dos are added and ticked off by a clear name", async () => {
+  const { run, asked } = desk(), of = (channel: string) => asked.filter((a) => a.channel === channel).map((a) => a.payload);
+  await run("add_to_memo", { course: "논리회로", week: "1", text: "새 줄" });
+  assert.deepEqual(of("memo.save"), [{ courseId: A, weekId: W1, text: "적어 둔 것\n\n새 줄\n", base: "t1" }]);
+  await run("my_todo", { action: "add", text: "복습", due: "2026-10-12" });
+  await assert.rejects(run("my_todo", { action: "add", text: "복습", due: "2026-13-40" }), /날짜/);
+  await assert.rejects(run("my_todo", { action: "done", text: "교재" }), /여럿입니다: 교재 사기, 교재 반납/);
+  await run("my_todo", { action: "done", text: "교재사기" });
+  assert.deepEqual(of("tasks.save"), [{ text: "복습", dueAt: "2026-10-12T14:59:00Z" }, { id: W1, done: true }]);
+});
+
+test("files the app does not let the student move are refused; the others go where asked", async () => {
+  const { run, asked } = desk();
+  await run("move_file", { path: "/Y/초안.md", assignment: "과제 10", name: "20261234_보고서" });
+  assert.deepEqual(asked.find((a) => a.channel === "assignment.changeFile")?.payload, { courseId: A, fileId: REC, folderId: W10, name: "20261234_보고서" });
+  await assert.rejects(run("move_file", { path: "/Y/초안.md", week: "1" }), /assignment를 주세요/);
+  await assert.rejects(run("move_file", { path: "/Y/없음.md", week: "1" }), /앱에 있는 파일이 아닙니다/);
+  await assert.rejects(desk({}, { type: "copy" }).run("move_file", { path: "/Y/초안.md", name: "x" }), /옮기거나 이름을 바꿀 수 없습니다/);
+});
+
+test("handing in is prepared and shown, never done; a file the LMS would refuse opens nothing", async () => {
+  const good = desk(), bad = desk({ problem: "pdf만 낼 수 있습니다." });
+  const answer = JSON.parse(await good.run("prepare_submission", { path: "/Y/초안.md" }));
+  assert.match(answer.결과, /아직 제출하지 않았음/); assert.equal(answer.지금까지_제출, "1회 (최대 3회)");
+  assert.deepEqual(good.opened, [{ courseId: A, resourceId: W1, fileId: REC }]);
+  assert.equal(JSON.parse(await bad.run("prepare_submission", { path: "/Y/초안.md" })).이유, "pdf만 낼 수 있습니다.");
+  assert.deepEqual(bad.opened, []);
+  await assert.rejects(desk({}, { type: "external", resourceId: REC }).run("prepare_submission", { path: "/Y/초안.md" }), /과제 폴더에 저장한 파일만/);
+  assert.doesNotMatch(readFileSync(new URL("../src/mcp/run-tools.ts", import.meta.url), "utf8"), /submit\.(confirm|schedule|choose)/, "no tool can hand in");
 });
 
 test("the relay carries none of the app: no Electron, no data code", () => {

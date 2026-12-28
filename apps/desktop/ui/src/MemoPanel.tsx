@@ -1,7 +1,7 @@
 import { Details } from './Details.tsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Memo, Week } from '@learningxxx/contracts';
-import { invoke } from './host-api.ts';
+import { invoke, onHostPush } from './host-api.ts';
 import { MarkdownAnswer } from './MarkdownAnswer.tsx';
 import { formatSeoul } from './library.ts';
 import { pageQuote } from './memo.ts';
@@ -70,6 +70,16 @@ function MemoEditor({ courseId, weeks, weekId, page, onWeekChange }: {
     if (r.ok) { accept(r.data); setText(r.data.text); setLoaded(true); } else setError(r.error.message);
   }, [courseId, weekId]);
   useEffect(() => { void load(); return () => { void flush(); }; }, [load, flush]);
+
+  // Added to from outside (the student's Claude Code): shown at once, unless something typed here still waits to be saved.
+  useEffect(() => onHostPush((push) => {
+    if (push.kind !== 'course.changed' || push.courseId !== courseId) return;
+    void saves.current.then(async () => {
+      if (pending.current) return;
+      const r = await invoke('memo.get', { courseId, ...(weekId ? { weekId } : {}) });
+      if (r.ok && !pending.current && r.data.updatedAt !== base.current) { accept(r.data); setText(r.data.text); }
+    });
+  }), [courseId, weekId]);
 
   const edit = (value: string) => {
     setText(value);

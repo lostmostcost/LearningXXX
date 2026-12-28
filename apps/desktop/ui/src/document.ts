@@ -4,8 +4,12 @@ import type { Entry } from "./library.ts";
 /** A-stage format decision (WBS-003, SPEC-003): PDF only. Others open at the source. */
 export const SUPPORTED_MEDIA_TYPES: readonly string[] = ["application/pdf"];
 
+/** Notes, mostly written with the student's Claude Code. */
+export const TEXT_MEDIA_TYPES: readonly string[] = ["text/markdown", "text/plain", "text/csv"];
+
 export type ViewTarget =
   | { kind: "pdf"; asset: Asset }
+  | { kind: "text"; asset: Asset }
   | { kind: "unsupported"; asset: Asset }
   | { kind: "no_original" }
   | { kind: "notice" }
@@ -17,6 +21,8 @@ export function viewTarget(entry: Entry): ViewTarget {
   if (entry.resource.kind === "assignment") return { kind: "assignment" };
   const supported = entry.assets.find((a) => SUPPORTED_MEDIA_TYPES.includes(a.mediaType));
   if (supported) return { kind: "pdf", asset: supported };
+  const text = entry.assets.find((a) => TEXT_MEDIA_TYPES.includes(a.mediaType));
+  if (text) return { kind: "text", asset: text };
   const first = entry.assets[0];
   return first ? { kind: "unsupported", asset: first } : { kind: "no_original" };
 }

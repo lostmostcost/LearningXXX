@@ -167,7 +167,7 @@ export const IpcChannels = {
   'assignment.deleteFolder': { request: z.object({ courseId: Id, folderId: Id }), response: z.object({}) },
   'assignment.chooseFiles': { request: z.object({ mode: z.enum(["files", "folder"]) }), response: z.object({ planId: Id.optional(), files: z.array(z.object({ id: Id, name: z.string(), relativePath: z.string(), bytes: z.number().int().nonnegative(), problem: z.string().optional() })) }) },
   'assignment.importFiles': { request: z.object({ planId: Id, courseId: Id, items: z.array(z.object({ id: Id, folderId: Id, role: AssignmentFileRole, title: z.string().max(300).optional() })).min(1).max(200) }), response: z.object({ added: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), failed: z.array(z.object({ id: Id, message: z.string() })) }) },
-  'assignment.changeFile': { request: z.object({ courseId: Id, fileId: Id, folderId: Id.optional(), role: AssignmentFileRole.optional(), title: z.string().trim().min(1).max(300).optional(), remove: z.boolean().optional() }), response: z.object({}) },
+  'assignment.changeFile': { request: z.object({ courseId: Id, fileId: Id, folderId: Id.optional(), role: AssignmentFileRole.optional(), title: z.string().trim().min(1).max(300).optional(), /** The file's own name, as it is handed in; its extension stays. */ name: z.string().trim().min(1).max(200).optional(), remove: z.boolean().optional() }), response: z.object({}) },
   'assignment.openFile': { request: z.object({ courseId: Id, fileId: Id, how: z.enum(["open", "reveal"]) }), response: z.object({}) },
   'assignment.readFile': { request: z.object({ courseId: Id, fileId: Id }), response: z.object({ mediaType: z.string().min(1), bytes: z.instanceof(Uint8Array) }) },
   'assignment.syncSubmissions': { request: z.object({ courseId: Id.optional() }), response: z.object({ checked: z.number().int().nonnegative(), downloaded: z.number().int().nonnegative(), skipped: z.number().int().nonnegative(), errors: z.array(z.string()) }) },
@@ -654,6 +654,10 @@ export const HostPush = z.discriminatedUnion("kind", [
   /** Google Drive sync status changed (connecting, progress, finished, failed). */
   z.object({ kind: z.literal("tasks.changed") }),
   z.object({ kind: z.literal("drive.status"), status: DriveSyncStatus }),
+  /** Files, notes or memos of this course changed outside the window. */
+  z.object({ kind: z.literal("course.changed"), courseId: Id }),
+  /** The student's Claude Code prepared a file: the assignment's submit screen opens with it, and the student decides there. */
+  z.object({ kind: z.literal("submit.open"), courseId: Id, resourceId: Id, fileId: Id }),
   z.object({ kind: z.literal("app.openCourse"), courseId: Id.optional(), section: z.enum(["tasks", "notice", "book", "media"]).optional() }),
 ]);
 export type HostPush = z.infer<typeof HostPush>;

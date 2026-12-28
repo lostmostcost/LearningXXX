@@ -3,7 +3,8 @@ import { deadline, externalUrl, formatSeoul, type Entry } from "./library.ts";
 import type { AssetLoader, PageSnapshot, PdfOpener } from "./PdfView.tsx";
 import { TranslatablePdf, type PdfTranslator } from "./PdfTranslation.tsx";
 import type { PageLocation, SelectedText, SelectionIntent } from "./selection.ts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { MarkdownAnswer } from "./MarkdownAnswer.tsx";
 import type { Asset } from "@learningxxx/contracts";
 import { SUPPORTED_MEDIA_TYPES } from "./document.ts";
 import { RichText } from "./RichText.tsx";
@@ -49,9 +50,10 @@ export function Viewer(props: { courseTitle?: string | undefined; separateSubmis
         {resource.revision > 1 ? ` · 변경 ${resource.revision - 1}회` : ""}
       </p>
       {target.kind === "pdf" ? <TranslatablePdf key={target.asset.id} assetId={target.asset.id} translator={props.translator} onSelectionAction={props.onSelectionAction} location={props.location} onPage={props.onPage} onSnapshot={props.onSnapshot} loadAsset={props.loadAsset} open={props.open} /> : null}
+      {target.kind === "text" ? <TextDocument key={target.asset.id} asset={target.asset} loadAsset={props.loadAsset} /> : null}
       {target.kind === "unsupported" ? (
         <p role="note" className="notice-box">
-          {extensionOf(target.asset.originalName)} 형식은 아직 앱에서 열 수 없습니다. 지금은 PDF만 지원합니다.
+          {extensionOf(target.asset.originalName)} 형식은 아직 앱에서 열 수 없습니다. 지금은 PDF와 글 파일(md·txt·csv)만 지원합니다.
           {url ? " 원문 열기로 확인하세요." : ""}
         </p>
       ) : null}
@@ -65,6 +67,19 @@ export function Viewer(props: { courseTitle?: string | undefined; separateSubmis
       </> : null}
     </>
   );
+}
+
+/** A note as text; Markdown is laid out, never run. */
+function TextDocument({ asset, loadAsset }: { asset: Asset; loadAsset: AssetLoader | undefined }) {
+  const [text, setText] = useState<string | null>();
+  useEffect(() => {
+    let alive = true;
+    void (loadAsset ? loadAsset(asset.id) : Promise.resolve(undefined)).then((bytes) => { if (alive) setText(bytes ? new TextDecoder().decode(bytes) : null); }, () => { if (alive) setText(null); });
+    return () => { alive = false; };
+  }, [asset.id, loadAsset]);
+  if (text === undefined) return <p className="meta" role="status">불러오는 중…</p>;
+  if (text === null) return <p role="note" className="notice-box">파일을 불러오지 못했습니다. 다시 선택해 보세요.</p>;
+  return asset.mediaType === "text/markdown" ? <article className="knowledge-body"><MarkdownAnswer text={text} /></article> : <pre className="text-document">{text}</pre>;
 }
 
 function AssignmentDetail({ entry, now, separateSubmission, courseTitle }: { courseTitle: string | undefined; separateSubmission: boolean; entry: Entry; now: Date }) {

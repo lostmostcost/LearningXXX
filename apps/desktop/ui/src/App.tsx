@@ -290,6 +290,21 @@ export function App() {
     });
   }, [refresh]);
 
+  // The student's Claude Code saved or moved something, or prepared a file to hand in.
+  const openPrepared = useRef<(target: { courseId: string; resourceId: string; fileId: string }) => Promise<void>>(undefined);
+  openPrepared.current = async ({ courseId, resourceId, fileId }) => {
+    const next = await chooseCourse(courseId) ?? (await loadLocalLibrary(courseId)).library, entry = next && entriesOf(next).find((e) => e.resource.id === resourceId);
+    if (!entry) { setWatchNotice("준비한 과제를 열지 못했습니다. 과제 메뉴에서 과제를 열고 파일을 골라 주세요."); return; }
+    setTools((value) => ({ ...value, chat: false }));
+    selectEntry(entry, next); setSection('tasks');
+    setPreselectSubmitFileId(fileId); setAssignmentTab('submit');
+  };
+  const { reload: reloadVault } = vault;
+  useEffect(() => onHostPush((push) => {
+    if (push.kind === "submit.open") void openPrepared.current!(push);
+    if (push.kind === "course.changed" && push.courseId === courseRef.current) { void refresh(); reloadVault(); }
+  }), [refresh, reloadVault]);
+
   const collect = useCallback(async () => {
     setCollecting(true);
     const result = await invoke("collection.run", { scope: "all_courses" });

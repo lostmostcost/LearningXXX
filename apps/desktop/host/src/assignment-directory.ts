@@ -628,10 +628,13 @@ export class AssignmentDirectory {
       if (request.folderId && !lms.has(request.folderId) && !index.folders.some((f) => f.id === request.folderId)) {
         fail("INVALID_REQUEST", "이 과목에 없는 과제 폴더입니다.");
       }
-      const title = request.title !== undefined ? request.title.normalize("NFC").trim().slice(0, 300) : target.title;
+      const ext = extname(target.name);
+      const renamed = request.name === undefined ? target.name : sanitizeFileName(request.name.toLowerCase().endsWith(ext.toLowerCase()) ? request.name : `${request.name}${ext}`);
+      const title = (request.title ?? (request.name === undefined ? target.title : renamed)).normalize("NFC").trim().slice(0, 300);
       if (!title) fail("INVALID_REQUEST", "파일 이름을 입력해 주세요.");
       const next: StoredAssignmentFile = {
         ...target,
+        name: renamed,
         folderId: request.folderId ?? target.folderId,
         role: request.role ?? target.role,
         title,

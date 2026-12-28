@@ -74,6 +74,12 @@ describe("viewer target per entry", () => {
   ];
   for (const [title, kind] of cases) test(`${title} → ${kind}`, () => assert.equal(viewTarget(byTitle(title)).kind, kind));
 
+  test("a note opens as text, and a PDF still comes first", () => {
+    const entry = byTitle("불 대수 기초 (텍스트 PDF)"), md = { ...entry.assets[0]!, originalName: "정리.md", mediaType: "text/markdown" };
+    assert.equal(viewTarget({ ...entry, assets: [md] }).kind, "text");
+    assert.equal(viewTarget({ ...entry, assets: [md, ...entry.assets] }).kind, "pdf");
+  });
+
   test("a supported asset is chosen even when it is not first", () => {
     const entry = byTitle("불 대수 기초 (텍스트 PDF)");
     const pptx = byTitle("실습 안내 (PPTX)").assets[0]!;

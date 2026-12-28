@@ -381,6 +381,7 @@ export function installFakeHost(courseTitle: string): void {
     "automation.lectures": (p) => ok({ queued: (p.assetIds as unknown[]).length, done: 0, untranscribed: 0 }),
     "media.makeReadable": async () => { await new Promise((r) => setTimeout(r, 700)); fakeReadable = true; return ok({ doc: "readable_app" }); },
     "media.importedDoc": (p) => ok({ text: `# 합성 ${String(p.doc)}\n\n## 불 대수\n\n합성 UI 예제 문서입니다. AND는 $Y = A \\cdot B$ 입니다.\n\n- **핵심**: 진리표로 확인` }),
+    "recording.answered": () => ok({}),
     "recording.list": (p) => ok({ recordings: forCourse(p.courseId), assets: [] }),
     "recording.assign": (p) => { const i = fakeRecordings.findIndex((r) => r.id === p.recordingId); if (i < 0) return fail('NOT_FOUND', '녹음을 찾을 수 없습니다.'); const { lectureSourceId: _old, ...rest } = fakeRecordings[i]!; fakeRecordings[i] = { ...rest, weekId: String(p.weekId), ...(p.lectureSourceId ? { lectureSourceId: String(p.lectureSourceId) } : {}) }; return ok({ recording: fakeRecordings[i] }); },
     "app.build": () => ok({ dev: true, branch: "fixture", commit: "0000000", dirty: false, folder: "fixture" }),

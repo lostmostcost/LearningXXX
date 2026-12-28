@@ -71,6 +71,21 @@ try {
   assert.match((await claude.call('notices', { course: '02분반' })).text, /합성 공지입니다/);
   assert.equal((await claude.call('read_material', { path: '/etc/hosts' })).isError, true);
   assert.equal((await claude.call('materials', { course: '디지털 논리' })).isError, true, 'two sections share this name');
+  // A recording from Claude Code: Chromium's synthetic tone, never this Mac's microphone.
+  await click('닫기');
+  const started = await claude.call('recording_start', { course: '02분반' });
+  assert.equal(started.isError, false, started.text);
+  await until('녹음 표시', (s) => /(^|\s)녹음 중(\s|$)/.test(s.text));
+  await send({ op: 'render', name: 'recording-from-claude' });
+  let status;
+  for (let i = 0; i < 40; i++) { status = JSON.parse((await claude.call('recording_status')).text); if (parseInt(status.녹음.저장된_길이) >= 4) break; await send({ op: 'wait', ms: 300 }); }
+  assert(parseInt(status.녹음.저장된_길이) >= 4, JSON.stringify(status));
+  assert.equal((await claude.call('recording_start', { course: '03분반' })).isError, true, 'one recording at a time');
+  const stopped = await claude.call('recording_stop');
+  assert.equal(stopped.isError, false, stopped.text);
+  await until('녹음 표시 사라짐', (s) => !/(^|\s)녹음 중(\s|$)/.test(s.text));
+  await click('설정'); await click('Claude Code');
+  console.log(started.text, stopped.text, (await claude.call('recording_status', { course: '02분반' })).text);
   assert.match((await claude.call('collect_now')).text, /새로 읽었습니다/);
   await until('사용 중', (s) => s.text.includes('1곳에서 사용 중'));
   await send({ op: 'render', name: 'claude-code-settings' });

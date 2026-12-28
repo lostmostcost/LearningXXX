@@ -18,3 +18,10 @@ test("collect is off without a saved school sign-in and while one runs", () => {
   assert.deepEqual([sync({ deadlines: [], canSync: true, syncing: true })].map((e) => e.type === "action" && [e.label, e.enabled]), [["새로 가져오는 중…", false]]);
   assert.equal(menuEntries({ deadlines: [], canSync: true, syncing: false })[0]!.type === "label" && (menuEntries({ deadlines: [], canSync: true, syncing: false })[0] as { label: string }).label, "다가오는 마감 없음");
 });
+
+test("a running recording comes first, with a way to end it", () => {
+  const entries = menuEntries({ deadlines: [], canSync: true, syncing: false, recording: "논리회로" });
+  assert.deepEqual(entries.slice(0, 3).map((e) => (e.type === "separator" ? "-" : e.label)), ["● 녹음 중 · 논리회로", "녹음 끝내고 저장", "-"]);
+  assert.ok(entries[1]!.type === "action" && entries[1]!.action.kind === "stopRecording");
+  assert.equal(menuEntries({ deadlines: [], canSync: true, syncing: false }).some((e) => e.type === "label" && e.label.includes("녹음")), false);
+});

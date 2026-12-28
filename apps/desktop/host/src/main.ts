@@ -1,7 +1,7 @@
 import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type MediaAsset } from "@learningxxx/contracts";
-import type { CollectionManifest, Course, IpcResult } from '@learningxxx/contracts';
+import type { CollectionManifest, Course, IpcResult, Recording } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
 import { ConversationService } from "./conversation-service.ts";
 import { CourseWorkspaceService } from "./course-workspace.ts";
@@ -65,6 +65,7 @@ import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
 import { LocalMcp } from "./mcp/local-server.ts";
+import { RecordingRemote } from "./recording-remote.ts";
 import { WorkingCopy } from "./working-copy.ts";
 import { createToolRunner, toolError } from "./mcp/run-tools.ts";
 import { BACKGROUND_ARG } from "./mcp/wire.ts";
@@ -117,6 +118,8 @@ const labTime = labDate === undefined ? undefined : parseLabDate(labDate);
 const flow = agent ? agentFlow() : 'debug';
 const uiUrl = pathToFileURL(uiEntry);
 if (agent && flow === 'assist') uiUrl.searchParams.set('agentFlow', flow);
+// The synthetic LMS records a synthetic tone; this Mac's microphone is never opened there.
+if (labTime !== undefined) app.commandLine.appendSwitch('use-fake-device-for-media-stream');
 const agentOutput = process.argv.find(a => a.startsWith('--agent-output='))?.slice('--agent-output='.length);
 if (agent) {
   const profile = process.argv.find(a => a.startsWith('--agent-profile='))?.slice('--agent-profile='.length);
@@ -137,8 +140,13 @@ let closing = false;
 /** Set once the app is ready: what to do when the last window closes, and how to bring the window back. */
 let lastWindowClosed: (() => void) | undefined;
 let reopenUi: (() => void) | undefined;
+/** Closing the window while it records only hides it. */
+let recordingNow: (() => boolean) | undefined;
+/** The app's own window, while it exists; `hiddenByClose`: closed by the student during a recording. */
+let uiWindow: BrowserWindow | undefined, hiddenByClose = false;
 
-function createWindow(): BrowserWindow {
+/** `quiet`: shown behind what the student is doing, e.g. when their Claude Code starts a recording. */
+function createWindow(quiet = false): BrowserWindow {
   const window = new BrowserWindow({
     ...WINDOW_SIZE,
     useContentSize: !!agent,
@@ -147,13 +155,24 @@ function createWindow(): BrowserWindow {
     icon: brandIcon,
     webPreferences: { ...WEB_PREFERENCES, backgroundThrottling: !agent, preload: join(__dirname, "../src/preload.cjs") },
   });
+  uiWindow = window; hiddenByClose = false;
+  window.on("closed", () => { if (uiWindow === window) uiWindow = undefined; });
+  window.on("show", () => { hiddenByClose = false; });
   // The window only ever shows the bundled UI.
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (!agent && url.startsWith("https://")) void shell.openExternal(url);
     return { action: "deny" };
   });
-  if (!agent || labVisible) window.once("ready-to-show", () => window.show());
+  if (!agent || labVisible) window.once("ready-to-show", () => quiet ? window.showInactive() : window.show());
+  // The window holds the microphone: closed, it would end the lecture's recording without a word.
+  window.on("close", (event) => {
+    if (agent || closing || !recordingNow?.()) return;
+    event.preventDefault(); hiddenByClose = true;
+    // A full-screen window hidden at once would leave a black screen behind.
+    if (window.isFullScreen()) { window.once("leave-full-screen", () => window.hide()); window.setFullScreen(false); } else window.hide();
+    if (Notification.isSupported()) new Notification({ title: "녹음은 계속됩니다", body: "메뉴 막대의 YOLO UNIV에서 녹음을 끝낼 수 있습니다." }).show();
+  });
   void window.loadURL(uiUrl.href);
   return window;
 }
@@ -457,10 +476,13 @@ app.whenReady().then(async () => {
     contextFor: async (recordingId) => (await library.manifest(recordings.courseOf(recordingId)))?.items.map((i) => i.resource.title).join("\n").slice(0, 4000) ?? "",
     enabled: () => transcribeSetting && stt.isReady() && !media.transcriptionPaused(),
   });
+  /** The menu bar and the Dock say that a recording runs, also with no window in sight. */
+  let showRecording: ((recording: Recording | undefined) => void) | undefined;
   const recordings = new RecordingService({
     dataRoot,
     live,
     micPermission: async () => {
+      if (labTime !== undefined) return "granted";
       const status = systemPreferences.getMediaAccessStatus("microphone");
       if (status === "granted") return "granted";
       if (status === "not-determined") return (await systemPreferences.askForMediaAccess("microphone")) ? "granted" : "denied";
@@ -470,6 +492,7 @@ app.whenReady().then(async () => {
       const stats = statfsSync(path);
       return stats.bavail * stats.bsize;
     },
+    onActive: (recording) => showRecording?.(recording),
     onOriginalConfirmed: (asset) => { void media.register(asset).catch(() => { /* Durable originals are reconciled on refresh/startup. */ }); },
     onStopped: (recording, asset) => {
       void media.authorize(recording.courseId).then(() => {
@@ -477,6 +500,7 @@ app.whenReady().then(async () => {
       }).catch(() => undefined);
     },
   });
+  recordingNow = () => recordings.activeId !== undefined;
   stt = new SttRuntimeService({ root: sttRoot, source: join(appRoot, "services/transcriber"), model: String(engine.parameters.model), onReady: async () => { if (library.accountKey()) await media.retryUnavailable(); } });
   media = new MediaService({
     dataRoot, accountKey: () => library.accountKey(), courses: () => library.courses(),
@@ -864,7 +888,7 @@ app.whenReady().then(async () => {
   // The renderer may use the microphone (audio only) for recording; no camera, no screen.
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const types = (details as { mediaTypes?: string[] }).mediaTypes ?? [];
-    callback(allowsRendererPermission(webContents.getURL(), uiUrl.href, permission, types, !!agent));
+    callback(allowsRendererPermission(webContents.getURL(), uiUrl.href, permission, types, !!agent && labTime === undefined));
   });
   const learning = new LearningStatusService({
     root: join(dataRoot, "learning-status"),
@@ -906,6 +930,15 @@ app.whenReady().then(async () => {
     else main.webContents.send(PUSH_CHANNEL, push);
   };
   reopenUi = () => openUi();
+  // Recording from outside the window: the student's Claude Code and the menu bar.
+  const recordingRemote = new RecordingRemote({
+    send: (push) => {
+      let main = uiWindow;
+      if (!main) { main = createWindow(true); if (!agent) void app.dock?.show(); }
+      else if (!agent && push.action === "start" && !main.isVisible() && !main.isMinimized()) { main.showInactive(); void app.dock?.show(); }
+      if (!main.webContents.isLoadingMainFrame()) main.webContents.send(PUSH_CHANNEL, push);
+    },
+  });
   const showAlert = (alert: Alert) => {
     if (!Notification.isSupported()) return;
     const note = new Notification({ title: alert.title, body: alert.body });
@@ -927,10 +960,11 @@ app.whenReady().then(async () => {
   const canSync = () => { const saved = credentials.status(); return !!saved.school && !saved.schoolRejected; };
   const menuBar = !agent && !diagnostic && process.platform === "darwin" ? new MenuBar({
     icon: join(appRoot, "assets/branding/yolo-univ-menubarTemplate.png"),
-    state: async () => ({ deadlines: await notifier?.upcoming(3).catch(() => []) ?? [], canSync: canSync(), syncing: library.busy, note: syncNote }),
+    state: async () => ({ deadlines: await notifier?.upcoming(3).catch(() => []) ?? [], canSync: canSync(), syncing: library.busy, note: syncNote, recording: recordings.active ? (await library.courses()).find((c) => c.id === recordings.active?.recording.courseId)?.title ?? "강의" : undefined }),
     act: (action) => {
       if (action.kind === "open") openUi();
       else if (action.kind === "course") openUi({ courseId: action.courseId, section: "tasks" });
+      else if (action.kind === "stopRecording") void recordingRemote.run({ action: "stop" }).then(() => recordings.stopActive("user"));
       else if (action.kind === "quit") app.quit();
       else if (action.kind === "sync" && !library.busy && canSync()) {
         // Started: the menu shows it running; the end comes through onFinished.
@@ -953,6 +987,15 @@ app.whenReady().then(async () => {
   };
   applyMenuBar();
   refreshMenuBar = () => menuBar?.refresh() ?? Promise.resolve();
+  showRecording = (recording) => {
+    if (agent) return;
+    uiWindow?.webContents.setBackgroundThrottling(!recording);
+    app.dock?.setBadge(recording ? "녹음" : "");
+    if (recording) menuBar?.show(); else if (!preferences.get().automation.menuBar) menuBar?.hide();
+    void menuBar?.refresh();
+    // The window was closed while recording: it goes now that nothing holds the microphone.
+    if (!recording && !closing) setTimeout(() => { if (!recordings.activeId && hiddenByClose) uiWindow?.close(); }, 5_000);
+  };
   lastWindowClosed = () => { if (menuBar?.shown && !closing) app.dock?.hide(); };
   if (!agent) {
     // A class in the timetable is starting: suggest recording it (the student starts the recording in the app).
@@ -1189,6 +1232,7 @@ app.whenReady().then(async () => {
     // Getting started: Claude Code installed and logged in (no model request), and a Terminal to set it up.
     "app.claudeStatus": ({ refresh }) => labTime === undefined ? claudeReadiness.status(refresh ?? false) : Promise.resolve({ state: "blocked" as const, message: "합성 LMS 모드에서는 Claude Code를 사용하지 않습니다.", checkedAt: new Date().toISOString() }),
     "mcp.status": async () => mcpStatus(),
+    "recording.answered": async ({ id, error }) => { recordingRemote.answered(id, error); return {}; },
     "mcp.setEnabled": async ({ enabled }) => { await localMcp.setEnabled(enabled); if (enabled) void refreshWorkingCopy?.().catch(() => undefined); return mcpStatus(); },
     "tasks.list": () => ownTasks.list(),
     "tasks.save": (request) => ownTasks.save(request),
@@ -1301,7 +1345,8 @@ app.whenReady().then(async () => {
     // A native boundary remains a boundary. Never inject chosen file paths or silently open OS UI.
     const channel = (envelope as { channel?: unknown } | null)?.channel;
     const manualLabAction = labVisible && typeof channel === 'string' && ['submit.choose', 'learning.watch', 'learning.openQuiz'].includes(channel);
-    if (agent && !manualLabAction && typeof channel === 'string' && agentNativeChannels.has(channel)) return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 사용자 단계는 실제 앱에서 확인해야 합니다. CLI로 우회하지 않습니다.', retryable: false } };
+    const labRecording = labTime !== undefined && channel === 'recording.start';
+    if (agent && !manualLabAction && !labRecording && typeof channel === 'string' && agentNativeChannels.has(channel)) return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 사용자 단계는 실제 앱에서 확인해야 합니다. CLI로 우회하지 않습니다.', retryable: false } };
     if (labTime !== undefined && typeof channel === 'string' && !labAllows(channel)) {
       return { ok: false, error: { code: 'SCOPE_VIOLATION', message: 'LMS 테스트에서는 이 외부 서비스나 시스템 동작을 실행하지 않습니다.', retryable: false } };
     }
@@ -1313,7 +1358,15 @@ app.whenReady().then(async () => {
     }
     return dispatch(envelope);
   });
-  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect });
+  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect, recorder: {
+    active: () => recordings.active,
+    run: async (command) => {
+      const answer = await recordingRemote.run(command);
+      // A window that lost the microphone cannot stop it; what reached the disk is still saved.
+      if (command.action === "stop" && recordings.activeId) await recordings.stopActive("user");
+      return answer;
+    },
+  } });
   if (!diagnostic) { await localMcp.resume(); void refreshWorkingCopy().catch(() => undefined); }
   const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
   if (filesSmokeDir !== undefined) {
@@ -1338,7 +1391,7 @@ app.whenReady().then(async () => {
   if (startHidden) app.dock?.hide();
   const window = startHidden ? undefined : createWindow();
   if (!window) {
-    app.on("activate", () => { if (!closing && !BrowserWindow.getAllWindows().some((w) => w !== watchWindow() && !w.isDestroyed())) openUi(); });
+    app.on("activate", () => { if (!closing && !BrowserWindow.getAllWindows().some((w) => w !== watchWindow() && !w.isDestroyed() && w.isVisible())) openUi(); });
     return;
   }
   if (agent) { await new Promise<void>((resolve, reject) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.once('did-fail-load', () => reject(new Error('UI_LOAD_FAILED'))); }); await attachAgent(window, agentOutput!, agent, flow, labDate); return; }
@@ -1351,7 +1404,7 @@ app.whenReady().then(async () => {
   app.on("activate", () => {
     if (closing) return;
     const watch = watchWindow();
-    if (!BrowserWindow.getAllWindows().some((w) => w !== watch && !w.isDestroyed())) openUi();
+    if (!BrowserWindow.getAllWindows().some((w) => w !== watch && !w.isDestroyed() && w.isVisible())) openUi();
   });
 }).catch(error => {
   if (!agent) throw error;

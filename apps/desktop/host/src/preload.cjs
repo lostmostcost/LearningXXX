@@ -112,6 +112,7 @@ const CHANNELS = new Set([
   "recording.start",
   "recording.chunk",
   "recording.stop",
+  "recording.answered",
   "recording.list",
   "recording.assign",
   "media.asset",

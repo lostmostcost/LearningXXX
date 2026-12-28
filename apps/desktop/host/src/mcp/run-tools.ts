@@ -1,9 +1,10 @@
-import { SCHEMA_VERSION, type AppError, type IpcChannel, type IpcRequest, type IpcResponse, type IpcResult } from "@learningxxx/contracts";
+import { SCHEMA_VERSION, type AppError, type IpcChannel, type IpcRequest, type IpcResponse, type IpcResult, type Recording } from "@learningxxx/contracts";
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { Briefing, BriefingItem } from "../briefing.ts";
 import { seoul } from "../drive/course-docs.ts";
 import { htmlToText } from "../week-notes.ts";
+import type { RecordingCommand } from "../recording-remote.ts";
 import { TOOLS, type ToolName } from "./tool-list.ts";
 
 /**
@@ -22,6 +23,10 @@ export interface ToolDeps {
   pdfPages: (bytes: Uint8Array) => Promise<string[]>;
   /** Reads every course from the LMS again; answers when it ended, or that it is still running. */
   collect: () => Promise<"done" | "running">;
+  recorder: {
+    active: () => { recording: Recording; savedMs: number; transcribedMs: number } | undefined;
+    run: (command: RecordingCommand) => Promise<{ error?: string | undefined } | "waiting">;
+  };
   now?: () => Date;
 }
 
@@ -35,7 +40,16 @@ const MAX_CHARS = 14_000;
 const TEXT = new Set([".md", ".txt", ".html", ".htm", ".csv", ".json", ".py", ".js", ".ts", ".c", ".cpp", ".h", ".java", ".srt", ".vtt", ".tex"]);
 const CATEGORY: Record<string, string> = { material: "LMS 자료", external: "학생이 추가한 자료", note: "전사·정리본·공지·과제 안내", memo: "내 메모", course: "과목 문서", assignment: "과제 파일", output: "만든 결과물", media: "녹음·영상" };
 const short = (text: string, max: number) => text.length > max ? `${text.slice(0, max)}…` : text;
+const length = (ms: number) => { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return `${h ? `${h}시간 ` : ""}${h || m ? `${m}분 ` : ""}${s % 60}초`; };
+const percent = (p: number | undefined) => p === undefined ? {} : { 진행: `${Math.round(p * 100)}%` };
+const plain = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const weekNumber = (s: string) => { const n = /(\d+)\s*주/.exec(s)?.[1] ?? /^\s*(\d+)\s*$/.exec(s)?.[1]; return n === undefined ? undefined : Number(n); };
+/** "3", "3주차" and "제3주차" are the same week; 1 is not 10. */
+const sameWeek = (asked: string, week: string | undefined) => week !== undefined && (week === asked || weekNumber(asked) !== undefined && weekNumber(asked) === weekNumber(week));
 const when = (iso: string | null | undefined) => iso ? seoul(iso) : null;
+
+/** Recordings that ended some other way than the student's own stop. */
+const STOPPED: Partial<Record<NonNullable<Recording["stopReason"]>, string>> = { device_lost: "마이크 연결이 끊겨 멈춤", app_closing: "앱이 종료되어 멈춤", sleep: "Mac이 잠자기에 들어가 멈춤", disk_full: "저장 공간이 부족해 멈춤", access_lost: "계정이 바뀌어 멈춤", page_closed: "앱 창이 닫혀 멈춤", crashed: "앱이 갑자기 꺼져 그때까지만 저장됨" };
 
 export function createToolRunner(deps: ToolDeps) {
   const invoke = async <C extends IpcChannel>(channel: C, payload: IpcRequest<C>): Promise<IpcResponse<C>> => {
@@ -55,7 +69,7 @@ export function createToolRunner(deps: ToolDeps) {
   };
   /** The course the student means: its id, its name, or a part of the name only one course has. */
   const courseOf = async (asked: string) => {
-    const { courses } = await deps.briefing(1), plain = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const { courses } = await deps.briefing(1);
     const exact = courses.filter((c) => c.courseId === asked || plain(c.course) === plain(asked));
     // Every word of it, in any order and spacing: "논리회로 02분반" is "논리회로 (02분반)".
     const words = [plain(asked), ...asked.split(/\s+/).map(plain).filter(Boolean)];
@@ -63,7 +77,23 @@ export function createToolRunner(deps: ToolDeps) {
     if (found.length === 1) return found[0]!;
     throw toolError(found.length ? `'${asked}'에 맞는 과목이 여럿입니다: ${found.map((c) => c.course).join(", ")}. 하나를 골라 주세요.` : `'${asked}' 과목이 없습니다. 수강 과목: ${courses.map((c) => c.course).join(", ") || "없음"}`, "NOT_FOUND");
   };
+  /** Recordings and lecture videos of a course with how their transcription stands, newest first. */
+  const mediaOf = async (courseId: string) => {
+    const media = await invoke("media.list", { courseId });
+    return media.assets.filter((a) => a.role === "original").toSorted((a, b) => b.createdAt.localeCompare(a.createdAt)).map((asset) => {
+      const job = media.jobs.filter((j) => j.sourceAssetId === asset.id).toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+      const done = media.transcripts.some((t) => t.sourceAssetId === asset.id);
+      const state = done ? "전사 완료" : !job ? "전사 안 함" : { queued: "전사 기다리는 중", running: "전사하는 중", succeeded: "전사 완료", failed: "전사 실패", cancelled: "전사 멈춤" }[job.status];
+      return { asset, job, done, state };
+    });
+  };
+  const engineNote = async () => {
+    const [stt, queue] = [await invoke("stt.status", {}), await invoke("media.queue", {})];
+    return { queue, note: stt.state !== "ready" ? `전사 엔진이 준비되지 않았습니다. 앱의 녹음·전사 화면에서 설치할 수 있습니다. (${stt.message})` : queue.transcriptionPaused ? "전사가 멈춰 있습니다. 앱 설정에서 꺼 두었거나 학생이 멈췄습니다." : undefined };
+  };
   const now = () => (deps.now?.() ?? new Date()).toISOString();
+
+  const titleOf = async (courseId: string) => (await deps.briefing(1)).courses.find((c) => c.courseId === courseId)?.course ?? "과목";
 
   const item = (t: BriefingItem) => ({
     과목: t.course, 할일: t.title, 종류: t.kind, 마감: when(t.until) ?? "기한 없음", 상태: t.state, ...(t.overdue ? { 참고: "마감이 지났지만 아직 낼 수 있음" } : {}),
@@ -99,8 +129,7 @@ export function createToolRunner(deps: ToolDeps) {
     },
     materials: async ({ course, week }: { course: string; week?: string }) => {
       const c = await courseOf(course), { files } = await deps.folder(c.courseId);
-      const number = (s: string) => /(\d+)\s*주/.exec(s)?.[1] ?? /^\s*(\d+)\s*$/.exec(s)?.[1];
-      const shown = week === undefined ? files : files.filter((f) => f.week !== undefined && (f.week === week || (number(week) !== undefined && Number(number(f.week)) === Number(number(week)))));
+      const shown = week === undefined ? files : files.filter((f) => sameWeek(week, f.week));
       if (week !== undefined && !shown.length) throw toolError(`'${week}'에 모은 파일이 없습니다. 파일이 있는 주차: ${[...new Set(files.flatMap((f) => f.week ? [f.week] : []))].join(", ") || "없음"}`, "NOT_FOUND");
       const folders = new Map<string, FolderFile[]>();
       for (const f of shown) folders.set(f.folder, [...(folders.get(f.folder) ?? []), f]);
@@ -141,6 +170,58 @@ export function createToolRunner(deps: ToolDeps) {
       let left = MAX_CHARS;
       const shown = found.filter((n) => { const fits = left > 0; left -= n.text.length + 200; return fits; });
       return { 기간: `최근 ${days}일`, 공지: shown.map((n) => ({ 과목: n.course, 제목: n.title, 올라온_시각: when(n.postedAt), 본문: short(n.text, MAX_CHARS) || "(본문 없음)", ...(n.url ? { 원문: n.url } : {}) })), ...(found.length > shown.length ? { 나머지: `${found.length - shown.length}개가 더 있습니다. course나 title로 좁혀 주세요.` } : {}) };
+    },
+    recording_start: async ({ course, week }: { course: string; week?: string }) => {
+      const busy = deps.recorder.active();
+      if (busy) throw toolError(`이미 녹음 중입니다(${await titleOf(busy.recording.courseId)}, 저장된 길이 ${length(busy.savedMs)}). 먼저 recording_stop으로 끝내야 합니다.`, "RUN_ALREADY_ACTIVE");
+      const c = await courseOf(course), weeks = (await invoke("library.manifest", { courseId: c.courseId })).manifest?.weeks ?? [];
+      const chosen = week === undefined ? undefined : weeks.find((w) => sameWeek(week, w.label));
+      if (week !== undefined && !chosen) throw toolError(`${c.course}에 '${week}'가 없습니다. 주차: ${weeks.map((w) => w.label).join(", ") || "없음"}`, "NOT_FOUND");
+      const answer = await deps.recorder.run({ action: "start", courseId: c.courseId, ...(chosen ? { weekId: chosen.id } : {}) }), active = deps.recorder.active();
+      if (answer === "waiting" && !active) return "아직 녹음이 시작되지 않았습니다. Mac 화면에 마이크 사용을 묻는 창이 떠 있으면 학생이 허용을 눌러야 합니다. 허용하면 녹음이 시작되니 recording_status로 확인하세요.";
+      if (!active) throw toolError(answer !== "waiting" && answer.error || "녹음을 시작하지 못했습니다. 앱 창에서 확인해 주세요.");
+      const place = weeks.find((w) => w.id === active.recording.weekId)?.label;
+      return { 상태: "녹음 중", 과목: c.course, 주차: place ?? "정하지 못함(앱의 녹음·전사 화면에서 나중에 고를 수 있음)", 시작: when(active.recording.startedAt), 안내: "앱 창을 닫아도 녹음은 계속된다. Mac이 잠자기에 들어가면 녹음이 끝나므로 덮개를 열어 둔다." };
+    },
+    recording_status: async ({ course }: { course?: string }) => {
+      const active = deps.recorder.active(), { queue, note } = await engineNote(), c = course === undefined ? undefined : await courseOf(course);
+      const list = c && await mediaOf(c.courseId);
+      const stops = c ? (await invoke("recording.list", { courseId: c.courseId })).recordings : [];
+      return {
+        녹음: active ? { 상태: "녹음 중", 과목: await titleOf(active.recording.courseId), 시작: when(active.recording.startedAt), 저장된_길이: length(active.savedMs), 전사된_길이: length(active.transcribedMs) } : "녹음하고 있지 않음",
+        진행_중인_작업: queue.items.map((i) => ({ 종류: { transcription: "전사", download: "강의 영상 받기", claude: "앱의 정리 작업", import: "가져오기" }[i.kind], 제목: i.title, ...(i.courseTitle ? { 과목: i.courseTitle } : {}), 상태: i.status === "running" ? "진행 중" : "기다리는 중", ...percent(i.progress) })),
+        ...(note ? { 전사_안내: note } : {}),
+        ...(c && list ? { 과목: c.course, 녹음과_영상: list.slice(0, 60).map(({ asset, state, job }) => {
+          const recording = asset.source.type === "recording" ? stops.find((r) => r.id === (asset.source as { recordingId: string }).recordingId) : undefined;
+          return { 제목: asset.title, 종류: asset.source.type === "recording" ? "녹음" : "온라인 강의", ...(asset.durationMs ? { 길이: length(asset.durationMs) } : {}), 전사: state, ...(job?.status === "running" ? percent(job.progress) : {}), ...(recording?.stopReason && STOPPED[recording.stopReason] ? { 참고: STOPPED[recording.stopReason] } : {}) };
+        }) } : {}),
+      };
+    },
+    recording_stop: async () => {
+      const before = deps.recorder.active();
+      if (!before) throw toolError("진행 중인 녹음이 없습니다.", "NOT_FOUND");
+      const { courseId, id } = before.recording;
+      await deps.recorder.run({ action: "stop" });
+      const saved = (await invoke("recording.list", { courseId })).recordings.find((r) => r.id === id);
+      if (deps.recorder.active()?.recording.id === id || !saved || saved.status === "recording") throw toolError("녹음을 끝냈는지 확인하지 못했습니다. 앱 창을 확인해 주세요. 저장된 부분은 남아 있습니다.");
+      if (saved.status === "failed") return "녹음된 소리가 없어 저장하지 않았습니다.";
+      return { 상태: "저장함", 과목: await titleOf(courseId), 제목: saved.title, 길이: length(saved.durationMs ?? 0), 전사: (await engineNote()).note ?? "이 Mac에서 전사를 시작했다. recording_status로 진행을 볼 수 있고, 끝나면 materials에 전사문이 나온다." };
+    },
+    transcribe: async ({ course, title, resume }: { course: string; title: string; resume?: boolean }) => {
+      const c = await courseOf(course), fits = (t: string) => plain(t).includes(plain(title));
+      if (!plain(title)) throw toolError("제목을 알려 주세요.");
+      const found = (await mediaOf(c.courseId)).filter((m) => fits(m.asset.title)), exact = found.filter((m) => plain(m.asset.title) === plain(title));
+      const picked = exact.length ? exact : found;
+      const videos = picked.length ? [] : (await invoke("media.videos", { courseId: c.courseId })).videos.filter((v) => fits(v.title));
+      const names = [...picked.map((m) => m.asset.title), ...videos.map((v) => v.title)];
+      if (names.length !== 1) throw toolError(names.length ? `'${title}'에 맞는 것이 여럿입니다: ${names.slice(0, 20).join(", ")}` : `${c.course}에 '${title}' 녹음이나 온라인 강의가 없습니다.`, "NOT_FOUND");
+      const [media] = picked, [video] = videos;
+      if (media?.done) return `'${media.asset.title}'은(는) 이미 전사했습니다. materials에서 전사문 파일을 찾을 수 있습니다.`;
+      let { note } = await engineNote();
+      if (resume) { await invoke("media.resumeTranscription", {}); ({ note } = await engineNote()); }
+      if (video) await invoke("media.download", { courseId: c.courseId, sourceId: video.sourceId });
+      else if (media?.job && ["failed", "cancelled"].includes(media.job.status)) await invoke("media.retry", { courseId: c.courseId, jobId: media.job.id });
+      return { 요청: names[0], 상태: video ? "강의 영상을 받고 있다. 받으면 저절로 전사한다." : "전사 차례를 기다리거나 전사하고 있다.", ...(note ? { 전사_안내: note } : {}) };
     },
     collect_now: async () => await deps.collect() === "done"
       ? "LMS에서 모든 과목을 새로 읽었습니다. today나 materials를 다시 부르면 새 내용이 나옵니다."

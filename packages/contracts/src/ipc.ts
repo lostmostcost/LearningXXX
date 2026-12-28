@@ -536,6 +536,8 @@ export const IpcChannels = {
     request: z.object({ recordingId: Id, reason: z.enum(["user", "device_lost", "app_closing", "page_closed"]).optional() }),
     response: z.object({ recording: Recording, asset: MediaAsset.optional() }),
   },
+  /** The window did (or could not do) what `recording.command` asked. */
+  "recording.answered": { request: z.object({ id: Id, error: z.string().max(500).optional() }), response: z.object({}) },
   "recording.list": {
     request: z.object({ courseId: Id }),
     response: z.object({ recordings: z.array(Recording), assets: z.array(MediaAsset) }),
@@ -642,6 +644,8 @@ export const HostPush = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("collection.progress"), syncRun: SyncRun }),
   /** The host stopped a recording on its own (sleep, low disk): the renderer stops capturing. */
   z.object({ kind: z.literal("recording.stopped"), recording: Recording, asset: MediaAsset.optional() }),
+  /** The student's Claude Code or the menu bar starts or stops the recording; the window holds the microphone. Repeated with the same id until answered. */
+  z.object({ kind: z.literal("recording.command"), id: Id, action: z.enum(["start", "stop"]), courseId: Id.optional(), weekId: Id.optional() }),
   /** WBS-057: the LMS watch window closed; the status was read again. */
   z.object({ kind: z.literal("learning.watchClosed"), courseId: Id, moduleItemId: z.string() }),
   /** WBS-058: a confirmed automatic submission ran (or found the work already submitted, or failed). */

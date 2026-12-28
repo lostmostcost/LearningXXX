@@ -41,9 +41,12 @@ export function upcoming(statuses: readonly CourseLearningStatus[], now: Date): 
     .sort((a, b) => (a.item.unlockAt ?? a.until ?? "9999").localeCompare(b.item.unlockAt ?? b.until ?? "9999"));
 }
 
+/** Work the LMS says takes no submission. When it names no type at all, that is not known, so the work is kept in sight. */
+const nothingToHandIn = (types: readonly string[]): boolean => types.length > 0 && types.every((x) => x === "none" || x === "on_paper");
+
 /** Still to do, as the LMS counts it (unsubmitted, not attended, not completed). */
 export const isPending = (item: LearningItem): boolean => item.submission
-  ? item.submission.state === "unsubmitted" && !item.submission.types.every((x) => x === "none" || x === "on_paper")
+  ? item.submission.state === "unsubmitted" && !nothingToHandIn(item.submission.types)
   : item.usesAttendance
     ? item.attendance !== "attendance"
     : item.completed === false;

@@ -1,5 +1,5 @@
-import type { CourseLearningStatus } from "./learning.ts";
-import { notOpenYet } from "./todos.ts";
+import type { CourseLearningStatus, LearningItem } from "./learning.ts";
+import { isPending, notOpenYet } from "./todos.ts";
 
 /**
  * One course's attendance and grades as the LMS counts them, for the
@@ -15,6 +15,13 @@ export interface CourseOverview {
   points: { graded: number; earned: number; possible: number };
   /** The LMS grade page's current total; null when the course hides it, undefined when not read yet. */
   current: { score: number | null; grade: string | null } | null | undefined;
+}
+
+/** Work that takes a submission, was not handed in and has closed (or the LMS marks it missing). */
+export function missedWork(item: LearningItem, now: Date): boolean {
+  if (!item.submission || !isPending(item)) return false;
+  const closed = item.lockAt ?? item.dueAt;
+  return item.submission.missing || (closed !== null && Date.parse(closed) < now.getTime());
 }
 
 export function courseOverview(status: CourseLearningStatus, now: Date): CourseOverview {
@@ -33,8 +40,7 @@ export function courseOverview(status: CourseLearningStatus, now: Date): CourseO
       work.total++;
       if (s.state !== "unsubmitted") work.submitted++;
       if (s.late) work.late++;
-      const closed = item.lockAt ?? item.dueAt;
-      if (s.state === "unsubmitted" && (s.missing || (closed !== null && Date.parse(closed) < now.getTime()))) work.missed++;
+      if (missedWork(item, now)) work.missed++;
       if (typeof s.score === "number" && typeof s.pointsPossible === "number" && s.pointsPossible > 0) {
         points.graded++;
         points.earned += s.score;

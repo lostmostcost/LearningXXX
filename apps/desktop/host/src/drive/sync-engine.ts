@@ -72,7 +72,7 @@ export interface SyncState {
   files: Record<string, FileState>;
   /** Keys not uploaded any more (deleted in Drive, or replaced by an edited copy). */
   tombstones: string[];
-  /** 안내.md, 할 일.md, 새 공지.md (summary-files.ts). */
+  /** 안내.md, 할 일.md and the other summaries (summary-files.ts). */
   summary?: SummaryState | undefined;
   removed: Removed[];
   /** Files in Drive the app cannot take in: id → name. */

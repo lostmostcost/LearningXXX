@@ -14,7 +14,7 @@ const course = z.string().min(1).max(200).describe("과목 이름(일부도 됨)
 export const TOOLS = [
   def({
     name: "today", title: "오늘 브리핑", readOnly: true,
-    description: "지금 해야 할 일과 마감, 곧 열리는 것, 학생이 직접 적은 할 일, 최근 공지를 모든 과목에서 모아 준다. '오늘 뭐 해야 해?', '이번 주 마감', '새 공지 있어?' 같은 질문은 이것부터 부른다. 답에는 앱이 LMS를 읽은 시각이 들어 있다.",
+    description: "오늘 수업, 지금 해야 할 일과 마감, 곧 열리는 것, 학생이 직접 적은 할 일, 최근 공지를 모든 과목에서 모아 준다. '오늘 뭐 해야 해?', '오늘 수업 뭐야?', '이번 주 마감', '새 공지 있어?' 같은 질문은 이것부터 부른다. 답에는 앱이 LMS를 읽은 시각이 들어 있다.",
     input: z.object({ noticeDays: z.number().int().min(1).max(120).optional().describe("며칠 안의 공지를 볼지. 기본 14일") }),
   }),
   def({

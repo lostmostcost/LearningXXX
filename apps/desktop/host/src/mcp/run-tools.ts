@@ -1,7 +1,7 @@
 import { SCHEMA_VERSION, type AppError, type IpcChannel, type IpcRequest, type IpcResponse, type IpcResult, type Recording } from "@learningxxx/contracts";
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import type { Briefing, BriefingItem } from "../briefing.ts";
+import { classesOn, type Briefing, type BriefingItem } from "../briefing.ts";
 import { seoul } from "../drive/course-docs.ts";
 import { htmlToText } from "../week-notes.ts";
 import type { LocalEntry } from "../drive/projection.ts";
@@ -120,6 +120,7 @@ export function createToolRunner(deps: ToolDeps) {
       return {
         지금: when(b.at),
         과목별_읽은_시각: b.courses.map((c) => ({ 과목: c.course, 할일과_출석: when(c.readAt) ?? "아직 읽지 않음(제출 여부를 모름)", 공지와_자료: when(c.collectedAt) ?? "아직 모으지 않음", ...(c.problems.length ? { 읽지_못한_것: c.problems } : {}) })),
+        오늘_수업: classesOn(b.classes, new Date(b.at)).map((c) => ({ 과목: c.course, 시간: `${c.start}–${c.end}`, ...(c.place ? { 강의실: c.place } : {}) })),
         해야_할_일: b.todos.map(item), 나의_할_일: b.own.map((t) => ({ 할일: t.text, 마감: when(t.dueAt) ?? "기한 없음" })), 나중에_열리는_것: b.later.map(item),
         최근_공지: b.notices.map((n) => ({ 과목: n.course, 제목: n.title, 올라온_시각: when(n.postedAt), 본문: short(n.text, NOTICE_CHARS), ...(n.url ? { 원문: n.url } : {}) })),
       };

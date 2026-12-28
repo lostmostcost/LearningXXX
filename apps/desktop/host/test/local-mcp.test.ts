@@ -116,7 +116,7 @@ function tools(pages: string[] = []) {
   const file = (name: string, week?: string) => ({ path: join(root, name), folder: root, name, category: "material", week });
   const run = createToolRunner({
     handle: async (e) => { asked.push(JSON.stringify(e)); return { ok: true, data: {} }; },
-    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로 (01분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: B, course: "논리회로 (02분반)", readAt: null, collectedAt: null, problems: [] }, { courseId: root, course: "자료구조", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [NOTICE, { ...NOTICE, courseId: B, title: "과제 안내" }] }),
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로 (01분반)", readAt: null, collectedAt: null, problems: [], overview: null }, { courseId: B, course: "논리회로 (02분반)", readAt: null, collectedAt: null, problems: [], overview: null }, { courseId: root, course: "자료구조", readAt: null, collectedAt: null, problems: [], overview: null }], todos: [], later: [], own: [], notices: [NOTICE, { ...NOTICE, courseId: B, title: "과제 안내" }], classes: [], materials: [], missed: [] }),
     folder: async () => ({ files: [file("OT.pdf", "1주차"), file("진리표.pdf", "2주차"), file("10강.pdf", "10주차"), file("강의 계획서.md")], learning: "# 학습 현황" }),
     locate: async (path) => existsSync(path) ? { path, relative: path } : undefined, pdfPages: async () => pages, collect: async () => "done", files: NO_FILES, openSubmission: () => undefined, recorder: { active: () => undefined, run: async () => ({}) },
   });
@@ -184,7 +184,7 @@ function recorder(options: { data?: Record<string, unknown>; answer?: { error?: 
   };
   const run = createToolRunner({
     handle: async (e) => { const { channel, payload } = e as { channel: string; payload: Record<string, unknown> }; asked.push({ channel, payload }); return { ok: true, data: data[channel] ?? {} }; },
-    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [], overview: null }], todos: [], later: [], own: [], notices: [], classes: [], materials: [], missed: [] }),
     folder: async () => ({ files: [] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done",
     files: NO_FILES, openSubmission: () => undefined, recorder: { active: () => active, run: async (c) => { commands.push(c); if (options.starts !== false) active = c.action === "start" ? { recording: { ...made, ...(c.weekId ? { weekId: c.weekId } : {}) }, savedMs: 61_000, transcribedMs: 0 } : undefined; return options.answer ?? {}; } },
   });
@@ -234,7 +234,7 @@ function desk(plan: Record<string, unknown> = {}, edit: Record<string, unknown> 
   };
   const run = createToolRunner({
     handle: async (e) => { const { channel, payload } = e as { channel: string; payload: Record<string, unknown> }; asked.push({ channel, payload }); return { ok: true, data: data[channel] ?? {} }; },
-    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [], overview: null }], todos: [], later: [], own: [], notices: [], classes: [], materials: [], missed: [] }),
     folder: async () => ({ files: [{ path: "/Y/초안.md", folder: "/Y", name: "초안.md", category: "assignment", id: REC }, { path: "/Y/[과제] 과제 1.md", folder: "/Y", name: "[과제] 과제 1.md", category: "note" }] }), locate: async () => undefined, pdfPages: async () => [], collect: async () => "done",
     files: { save: async (r) => { saved.push(r); return { how: "added", id: REC }; }, find: async (p) => p === "/Y/초안.md" ? { courseId: A, edit } as never : undefined, changed: (c) => { changed.push(c); } },
     openSubmission: (t) => { opened.push(t); }, recorder: { active: () => undefined, run: async () => ({}) },

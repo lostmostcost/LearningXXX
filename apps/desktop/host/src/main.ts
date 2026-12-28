@@ -65,6 +65,7 @@ import { createLmsPlayer } from "./lms-player.ts";
 import { StudyNotes } from "./study-notes.ts";
 import { buildBriefing } from "./briefing.ts";
 import { LocalMcp } from "./mcp/local-server.ts";
+import { PdfTexts } from "./mcp/search.ts";
 import { StudentFiles, type StudentFilesOptions } from "./student-files.ts";
 import { RecordingRemote } from "./recording-remote.ts";
 import { WorkingCopy } from "./working-copy.ts";
@@ -1374,7 +1375,8 @@ app.whenReady().then(async () => {
     }
     return dispatch(envelope);
   });
-  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: pdfPageTexts, collect,
+  const pdfTexts = new PdfTexts({ dir: join(app.getPath("userData"), "pdf-text"), extract: pdfPageTexts });
+  runTool = createToolRunner({ handle: dispatch, briefing, folder: courseFolder, locate: (path) => workingCopy.locate(path), pdfPages: (path) => pdfTexts.pages(path), collect,
     files: { save: (request) => studentFiles.save(request), find: (path) => studentFiles.find(path), changed: courseChanged },
     openSubmission: (target) => openUi(undefined, { kind: "submit.open", ...target }),
     recorder: {

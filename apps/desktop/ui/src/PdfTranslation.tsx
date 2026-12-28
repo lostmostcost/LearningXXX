@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { LANGUAGE_NAMES, type IpcResponse, type IpcResult, type PdfTranslationSkip, type PreferredLanguage } from "@learningxxx/contracts";
-import { PdfView, type AssetLoader, type PageSnapshot, type PdfOpener } from "./PdfView.tsx";
-import type { PageLocation, SelectedText, SelectionIntent } from "./selection.ts";
+import { PdfView, type AssetLoader, type PageLocation, type PdfOpener } from "./PdfView.tsx";
 import { pageList } from "./pdf-navigation.ts";
 
 type Copy = IpcResponse<"library.pdfTranslation">;
@@ -18,9 +17,6 @@ const REASON: Record<PdfTranslationSkip["reason"], string> = {
 export function TranslatablePdf(props: {
   assetId: string; loadCopy?: PdfCopyLoader | undefined; loadAsset?: AssetLoader | undefined; open?: PdfOpener | undefined;
   onPage?: ((assetId: string, page: number) => void) | undefined;
-  onSnapshot?: ((snapshot: PageSnapshot | undefined) => void) | undefined;
-  onSelectionAction?: ((selection: SelectedText, intent: SelectionIntent) => void) | undefined;
-  location?: PageLocation | undefined;
 }) {
   const { assetId, loadCopy, loadAsset, onPage } = props;
   const [copy, setCopy] = useState<Copy>();
@@ -40,8 +36,6 @@ export function TranslatablePdf(props: {
   const shownBytes = showCopy ? copy?.bytes : undefined;
   // A fresh copy each time: pdf.js may take over the buffer it is given.
   const load = useCallback<AssetLoader>(async (id) => (shownBytes ? shownBytes.slice() : loadAsset?.(id)), [shownBytes, loadAsset]);
-  // A place the rest of the app asks for (a chat citation) wins over where the toggle left off.
-  useEffect(() => setStay(undefined), [props.location]);
   const trackPage = useCallback((id: string, p: number) => { setPage(p); onPage?.(id, p); }, [onPage]);
 
   const show = async (language?: PreferredLanguage) => {
@@ -67,7 +61,7 @@ export function TranslatablePdf(props: {
       {skippedNote ? <span className="meta">원본 유지 — {skippedNote}</span> : null}
     </div> : null}
     <PdfView key={`${assetId}:${showCopy ? copy?.language : "original"}`} assetId={assetId} loadAsset={load}
-      onSelectionAction={props.onSelectionAction} location={stay ?? props.location} onPage={trackPage} onSnapshot={props.onSnapshot}
+      location={stay} onPage={trackPage}
       {...(props.open ? { open: props.open } : {})} />
   </>;
 }

@@ -5,8 +5,8 @@ import { basename, extname, isAbsolute, join, relative, resolve, sep } from "nod
 import { AppError, type ChatOutput } from "@learningxxx/contracts";
 
 /**
- * WBS-081: files a conversation made, so they can be found from the app:
- * everything in the conversation's own folder (where Claude Code works by
+ * Files a conversation of an earlier version of the app made (see old-chats.ts):
+ * everything in the conversation's own folder (where Claude Code worked by
  * default) and files its Write/Edit tools wrote anywhere else. The app only
  * opens or shows a file that is in this list when asked; the renderer names
  * a file by an id, never by a path.
@@ -53,7 +53,7 @@ interface Found { output: ChatOutput; path: string }
 
 export interface ChatOutputsOptions {
   /** The conversation's working folder and messages; throws when the conversation is unknown. */
-  workspace: (appSessionId: string) => { cwd: string; messages: readonly { tools: readonly { name: string; input: string }[] }[] };
+  workspace: (id: string) => Promise<{ cwd: string; messages: readonly { tools: readonly { name: string; input: string }[] }[] }>;
   openPath: (path: string) => Promise<string>;
   reveal: (path: string) => void;
 }
@@ -63,7 +63,7 @@ export class ChatOutputs {
   constructor(options: ChatOutputsOptions) { this.#o = options; }
 
   async #find(appSessionId: string): Promise<Found[]> {
-    const { cwd, messages } = this.#o.workspace(appSessionId);
+    const { cwd, messages } = await this.#o.workspace(appSessionId);
     const root = await realpath(cwd).catch(() => undefined);
     const found = new Map<string, Found>();
     const add = async (path: string, where: ChatOutput["where"]) => {
@@ -96,7 +96,7 @@ export class ChatOutputs {
 
   async list(appSessionId: string): Promise<{ files: ChatOutput[]; folder: string }> {
     const files = await this.#find(appSessionId);
-    return { files: files.map((f) => f.output), folder: shown(this.#o.workspace(appSessionId).cwd) };
+    return { files: files.map((f) => f.output), folder: shown((await this.#o.workspace(appSessionId)).cwd) };
   }
 
   async #one(appSessionId: string, id: string): Promise<Found> {

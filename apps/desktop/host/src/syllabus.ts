@@ -116,7 +116,7 @@ export class SyllabusService {
     return { sources, ...(stored?.refreshedAt ? { refreshedAt: stored.refreshedAt } : {}) };
   }
 
-  /** Text for course.md and the chat (only sources read successfully). */
+  /** Text for course.md (only sources read successfully). */
   async text(courseId: string): Promise<{ title: string; text: string }[]> {
     try {
       const { sources } = await this.get(courseId);

@@ -3,6 +3,8 @@
 Source: https://app.notion.com/p/40bbd7ec20cd81079a4cc94ae75e8a21?pvs=204
 Baseline snapshot: 2026-11-03 · v0.3.1; approved additive CR-113: 2026-11-10 · v0.3.2. Historical policy sections are preserved; Repository copy is authoritative since 2026-11-26 (Notion archived; source link is history).
 
+> 2026-12-29: 앱 안에서 Claude를 실행하는 기능을 모두 뺐다([로컬 MCP와 드라이브](../decisions/local-mcp-and-drive.md) 8절). 이 문서의 실행·세션·격리 계약은 결정 이력이며 지금 코드에 없다. 남은 것은 Claude Code의 설치·로그인 확인(`packages/cli-adapter`)뿐이다.
+
 ## 실행 전략과 검증 경계
 REQ-001/004/005/009. 각자의 Mac에 설치·로그인된 공식 Claude Code CLI를 앱의 host process가 실행한다. 서버에 두 사람의 Claude 인증을 올리지 않는다. CLI의 JSON/stream 출력과 명시적 session ID 기반 재개를 후보로 사용한다. 프로세스가 매 요청 끝나도 session ID를 보존하면 논리적 세션은 유지할 수 있다. 프로세스 상주와 세션 지속을 혼동하지 않는다.
 공식 문서는 비대화형 실행과 재개를 제공한다. 구독 인증·도구 권한·실제 macOS 앱 실행 문맥은 G0 테스트로 입증해야 한다. 특히 독립 세션은 프롬프트에 '이전 자료를 보지 말라'만 쓰는 방식으로 구현하지 않는다.

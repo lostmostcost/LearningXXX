@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { CollectionManifest } from "@learningxxx/contracts";
 import { CanvasClient, createDirectoryStore } from "@learningxxx/collector";
 import { AssignmentDirectory } from "../src/assignment-directory.ts";
-import { CourseWorkspaceService } from "../src/course-workspace.ts";
 import { Submissions } from "../src/submissions.ts";
 
 const COURSE_ID = "11111111-1111-4111-8111-000000000001";
@@ -288,8 +287,8 @@ test("syncSubmissions downloads LMS attachments & online text, protects credenti
   assert.equal(erdSubs.find((f) => f.name === "erd_v2.pdf")?.archived, false);
 });
 
-test("assignment directory feeds CourseWorkspace snapshots, and Submissions.prepareVaultFile", async () => {
-  const { base, libraryRoot, manifest, dir } = setupDir();
+test("a file kept in the assignment directory is submitted under its own name", async () => {
+  const { base, manifest, dir } = setupDir();
   const srcFile = join(base, "schema.sql");
   writeFileSync(srcFile, "CREATE TABLE Course (id INT PRIMARY KEY);\n");
   const { entry } = await dir.importLocalFile({ courseId: COURSE_ID, folderId: ASSIGN_1, role: "reference", path: srcFile });
@@ -299,37 +298,7 @@ test("assignment directory feeds CourseWorkspace snapshots, and Submissions.prep
     bytes: Buffer.from("<html><body><h1>ERD 초안</h1></body></html>", "utf8"),
   });
 
-  // 1. CourseWorkspace copies assignment files into `course/과제/<과제명>/<역할>/` and lists them in INDEX.md.
-  const sessionsRoot = join(base, "sessions");
-  const sessionId = randomUUID();
-  const cwd = join(sessionsRoot, sessionId);
-  mkdirSync(cwd, { recursive: true });
-  const ws = new CourseWorkspaceService({
-    root: join(base, "course-workspaces"),
-    sessionsRoot,
-    source: {
-      accountKey: () => ACCT_A,
-      manifest: async () => manifest,
-      materials: async () => ({ manifest, entries: [] }),
-    },
-    getSession: () => ({
-      appSessionId: sessionId, mode: "course", engine: "chat", courseId: COURSE_ID, workspaceKey: sessionId, status: "idle",
-      title: "테스트 대화", createdAt: "2026-12-01T00:00:00Z", lastUsedAt: "2026-12-01T00:00:00Z",
-    }),
-    assignmentFiles: async (courseId) => (await dir.workspaceEntries(courseId)).map((e) => ({
-      relativePath: e.relativePath, folderTitle: e.folderTitle, role: e.role, archived: e.archived,
-      title: e.title, mediaType: e.mediaType, path: join(libraryRoot, e.storageKey), sha256: e.sha256,
-    })),
-  });
-  const binding = await ws.prepare(sessionId, cwd);
-  assert.ok(binding);
-  const indexMd = readFileSync(join(cwd, "course", "INDEX.md"), "utf8");
-  assert.match(indexMd, /## 과제별 파일/);
-  assert.match(indexMd, /schema\.sql/);
-  assert.ok(existsSync(join(cwd, "course", "과제", "ERD 실습 과제", "참고·자료", "schema.sql")));
-  assert.ok(existsSync(join(cwd, "course", "과제", "ERD 실습 과제", "AI 초안", "과제 초안.html")));
-
-  // 2. Submissions.prepareVaultFile uses the real display filename (not the content-addressed sha256 filename).
+  // Submissions.prepareVaultFile uses the real display filename (not the content-addressed sha256 filename).
   const resolved = await dir.resolveStoredFile(COURSE_ID, entry.id);
   const submissions = new Submissions({
     root: join(base, "submissions"),
@@ -350,6 +319,12 @@ test("assignment directory feeds CourseWorkspace snapshots, and Submissions.prep
   assert.equal(plan.problem, undefined);
 });
 
+/** Each file with the title of the folder it is in. */
+async function placed(dir: AssignmentDirectory, courseId: string) {
+  const { folders, files } = await dir.list(courseId);
+  return files.map((f) => ({ ...f, folderTitle: folders.find((x) => x.id === f.folderId)?.title }));
+}
+
 test("moveFromDrive files a Drive move under the assignment folder of that name (or a new one), keeps submissions put", async () => {
   const { dir } = setupDir();
   const srcDir = mkdtempSync(join(tmpdir(), "khu-move-"));
@@ -363,7 +338,7 @@ test("moveFromDrive files a Drive move under the assignment folder of that name 
   const listed = await dir.list(COURSE_ID);
   const custom = listed.folders.find((f) => f.title === "중간 발표");
   assert.equal(custom?.kind, "custom");
-  const files = await dir.workspaceEntries(COURSE_ID);
+  const files = await placed(dir, COURSE_ID);
   const at = (id: string) => { const f = files.find((x) => x.id === id)!; return `${f.folderTitle}/${f.role}`; };
   assert.equal(at(etc.id), "ERD 실습 과제/reference");
   assert.equal(at(other.id), "중간 발표/draft");
@@ -397,8 +372,8 @@ test("moveFromDrive to another course moves the record there (bytes shared), kee
 
   await dir.moveFromDrive(COURSE_ID, a.id, "기말 촬영 과제", "reference", COURSE_2);
   await dir.moveFromDrive(COURSE_ID, b.id, "새 과제", "draft", COURSE_2);
-  assert.deepEqual((await dir.workspaceEntries(COURSE_ID)).map((e) => e.id), []);
-  const there = await dir.workspaceEntries(COURSE_2);
+  assert.deepEqual((await placed(dir, COURSE_ID)).map((e) => e.id), []);
+  const there = await placed(dir, COURSE_2);
   const at = (fid: string) => { const f = there.find((x) => x.id === fid)!; return `${f.folderTitle}/${f.role}`; };
   assert.equal(at(a.id), "기말 촬영 과제/reference");
   assert.equal(at(b.id), "새 과제/draft");

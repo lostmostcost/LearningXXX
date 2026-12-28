@@ -26,9 +26,3 @@ export async function pdfPageTexts(bytes: Uint8Array): Promise<string[]> {
     await task.destroy();
   }
 }
-
-/** One file per PDF: every page under its own heading, empty pages marked as such. */
-export function pageTextFile(name: string, pages: readonly string[]): string {
-  const head = `# ${name} — 쪽별 텍스트 (${pages.length}쪽, 그림·도표는 포함되지 않음)\n`;
-  return head + pages.map((text, i) => `\n=== ${i + 1}쪽 ===\n${text || "(글자 없음: 그림이나 도표만 있는 쪽일 수 있음)"}\n`).join("");
-}

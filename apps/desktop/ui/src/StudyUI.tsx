@@ -38,7 +38,7 @@ export function Dashboard({page, onPage, courses, onOpen, fixture, start}: {
    window.addEventListener(OPEN_TIMETABLE_EVENT, open);
    return () => window.removeEventListener(OPEN_TIMETABLE_EVENT, open);
  }, [onPage]);
- const [libraries,setLibraries]=useState<Library[]>([]); const [error,setError]=useState(''); const [loading,setLoading]=useState(true); const [loadError,setLoadError]=useState('');
+ const [libraries,setLibraries]=useState<Library[]>([]); const [loading,setLoading]=useState(true); const [loadError,setLoadError]=useState('');
  const scope=[...new Set(courses.map(c=>c.accountKey))].sort().join('|');
  const own=useOwnTasks(scope); const [text,setText]=useState('');
  // LMS to-do across courses (WBS-055): unsubmitted work, lectures not attended, materials not completed.

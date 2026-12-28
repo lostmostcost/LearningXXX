@@ -115,7 +115,7 @@ export class MemoService {
     });
   }
 
-  /** Every memo of a course, for the course chat's week folders. */
+  /** Every memo of a course, for the course's week folders in Drive. */
   async notes(courseId: string): Promise<WeekNote[]> {
     let dir: string;
     try { dir = this.#dir(courseId).dir; } catch { return []; }

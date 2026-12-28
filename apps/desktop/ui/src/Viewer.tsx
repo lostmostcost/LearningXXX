@@ -1,8 +1,7 @@
 import { extensionOf, viewTarget } from "./document.ts";
 import { deadline, externalUrl, formatSeoul, type Entry } from "./library.ts";
-import type { AssetLoader, PageSnapshot, PdfOpener } from "./PdfView.tsx";
+import type { AssetLoader, PdfOpener } from "./PdfView.tsx";
 import { TranslatablePdf, type PdfCopyLoader } from "./PdfTranslation.tsx";
-import type { PageLocation, SelectedText, SelectionIntent } from "./selection.ts";
 import { useEffect, useState } from "react";
 import { MarkdownAnswer } from "./MarkdownAnswer.tsx";
 import type { Asset } from "@learningxxx/contracts";
@@ -21,9 +20,7 @@ const OpenSource = ({ url, label = "원문 열기" }: { url: string | undefined;
 export function Viewer(props: { courseTitle?: string | undefined; separateSubmission?: boolean; entry: Entry | undefined; loadAsset?: AssetLoader; open?: PdfOpener; now: Date; lms?: React.ReactNode;
   /** WBS-072: makes and loads translated copies; absent where the host cannot. */
   loadPdfCopy?: PdfCopyLoader | undefined;
-  onSelectionAction?: ((selection: SelectedText, intent: SelectionIntent) => void) | undefined; location?: PageLocation | undefined;
   onPage?: ((assetId: string, page: number) => void) | undefined;
-  onSnapshot?: ((snapshot: PageSnapshot | undefined) => void) | undefined;
   /** WBS-106: shown instead of the hint while nothing is selected (this week's materials and assignments). */
   empty?: React.ReactNode }) {
   const { entry } = props;
@@ -49,7 +46,7 @@ export function Viewer(props: { courseTitle?: string | undefined; separateSubmis
         {resource.source === "manual" ? "직접 추가한 자료" : "LMS 자료"} · 갱신 {formatSeoul(resource.updatedAt)}
         {resource.revision > 1 ? ` · 변경 ${resource.revision - 1}회` : ""}
       </p>
-      {target.kind === "pdf" ? <TranslatablePdf key={target.asset.id} assetId={target.asset.id} loadCopy={props.loadPdfCopy} onSelectionAction={props.onSelectionAction} location={props.location} onPage={props.onPage} onSnapshot={props.onSnapshot} loadAsset={props.loadAsset} open={props.open} /> : null}
+      {target.kind === "pdf" ? <TranslatablePdf key={target.asset.id} assetId={target.asset.id} loadCopy={props.loadPdfCopy} onPage={props.onPage} loadAsset={props.loadAsset} open={props.open} /> : null}
       {target.kind === "text" ? <TextDocument key={target.asset.id} asset={target.asset} loadAsset={props.loadAsset} /> : null}
       {target.kind === "unsupported" ? (
         <p role="note" className="notice-box">
@@ -63,7 +60,7 @@ export function Viewer(props: { courseTitle?: string | undefined; separateSubmis
       {target.kind === "assignment" && entry.assignment ? <AssignmentDetail courseTitle={props.courseTitle} separateSubmission={!!props.separateSubmission} entry={entry} now={props.now} /> : null}
       {target.kind === "notice" || target.kind === "assignment" ? <>
         {entry.body ? <RichText html={entry.body} /> : <p className="meta">{target.kind === "notice" ? "공지 본문이 아직 없습니다. 자료 수집을 다시 하거나 원문 열기로 확인하세요." : "과제 설명이 없습니다."}</p>}
-        <Attachments key={resource.id} assets={entry.assets} url={url} pdf={(asset) => <TranslatablePdf key={asset.id} assetId={asset.id} loadCopy={props.loadPdfCopy} onSelectionAction={props.onSelectionAction} location={props.location} onPage={props.onPage} onSnapshot={props.onSnapshot} loadAsset={props.loadAsset} open={props.open} />} />
+        <Attachments key={resource.id} assets={entry.assets} url={url} pdf={(asset) => <TranslatablePdf key={asset.id} assetId={asset.id} loadCopy={props.loadPdfCopy} onPage={props.onPage} loadAsset={props.loadAsset} open={props.open} />} />
       </> : null}
     </>
   );

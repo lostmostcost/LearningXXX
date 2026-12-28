@@ -1,10 +1,7 @@
-import { conversationTitlePrompt } from "./conversation-title.ts";
 import { randomUUID } from "node:crypto";
 import { AUDIO_IMPORT_TYPES, AUDIO_MEDIA_TYPES, type HostPush } from "@learningxxx/contracts";
 import type { Course, IpcResult, Recording } from '@learningxxx/contracts';
 import { writeFileSync } from "node:fs";
-import { ConversationService } from "./conversation-service.ts";
-import { CourseWorkspaceService } from "./course-workspace.ts";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
@@ -14,16 +11,12 @@ import { CanvasClient, CollectionError, createCommonsVideoResolver, createDirect
 import { QwenEngine } from "@learningxxx/transcriber";
 import { MediaService } from "./media-service.ts";
 import { existsSync, statfsSync } from "node:fs";
-import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, desktopCapturer, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
-import { AttachmentService } from "./attachment-service.ts";
-import { runGuiCliProbe } from "./gui-cli-probe.ts";
-import { createCliRunner } from "./cli-runner.ts";
+import { app, BrowserWindow, Menu, Notification, nativeTheme, protocol, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage, session, shell, systemPreferences } from "electron";
 import { createClaudeReadiness, openClaudeSetup, FIRST_QUESTION } from "./claude-readiness.ts";
 import { Notifier, seoulTime, type Alert } from "./notifier.ts";
 import { MenuBar } from "./menu-bar.ts";
 import { classesStarting } from "./class-reminder.ts";
 import { assignmentDeadlines, buildCalendar, deadlinesFrom, termEndOf } from "./calendar.ts";
-import { FileService } from "./file-service.ts";
 import { SttRuntimeService } from "./stt-runtime.ts";
 import { createHandlers } from "./handlers.ts";
 import { LibraryService } from "./library-service.ts";
@@ -37,25 +30,17 @@ import { installLabClock, parseLabDate } from "../../ui/src/lab-clock.ts";
 import { createCanvasHttp, LMS_PARTITION, createLearningXClient, createLmsClient, learningxToken, openLoginWindow, schoolLoginDeps, allowedRedirectFetch, createLearningSources, openLmsItemPage, openLmsWatchWindow, watchWindow, setWatchWindowBackground, closeWatchWindow, windowSignInPage } from "./lms-session.ts";
 import { pageSchoolLogin, schoolLogin } from "./school-login.ts";
 import { readBuildInfo } from "./build-info.ts";
-import { captureRegion } from "./native-capture.ts";
 import { createRouter } from "./router.ts";
-import { RunHistory } from "./run-history.ts";
-import { SessionService } from "./session-service.ts";
-import { SessionStore } from "./session-store.ts";
-import { TranscriptStore } from "./transcript-store.ts";
-import { courseBrief } from "./course-context.ts";
 import { LearningStatusService, lectureVideos, summarizeLearning } from "./learning-status.ts";
 import { RecordingService } from "./recording-service.ts";
 import { LiveTranscription } from "./live-transcription.ts";
 import { AudioImporter } from "./audio-import.ts";
-import { ChatOutputs } from "./chat-outputs.ts";
 import { MemoService } from "./memos.ts";
 import { EXTERNAL_TYPES, ExternalMaterials } from "./external-materials.ts";
 import { CourseKnowledgeService } from "./course-knowledge.ts";
 import { SyllabusService } from "./syllabus.ts";
 import { pdfPageTexts } from "./pdf-text.ts";
 import { PdfTranslations } from "./pdf-translate.ts";
-import { createClaudeTextRunner } from "./readable-note.ts";
 import { CatchUpService } from "./catch-up.ts";
 import { WatchQueueService } from "./watch-queue.ts";
 import { createLmsPlayer } from "./lms-player.ts";
@@ -75,14 +60,14 @@ import { OwnTasks } from "./own-tasks.ts";
 import { Timetable } from "./timetable.ts";
 import { Submissions } from "./submissions.ts";
 import { Preferences } from "./preferences.ts";
-import { runFilesSmoke, runUiSmoke } from "./ui-smoke.ts";
 import { allowsRendererPermission, WEB_PREFERENCES, WINDOW_SIZE } from "./window-options.ts";
 import { agentFixture, agentFlow, agentMode, attachAgent, startFixtureAgent } from './agent-runtime.ts';
 import { assertAgentProfile } from './agent-profile.ts';
 import { AssignmentDirectory, ASSIGNMENT_FILE_TYPES, isSupportedAssignmentFile } from "./assignment-directory.ts";
 import { AssignmentDrafts, DRAFT_CSP } from "./assignment-drafts.ts";
 import { MadeArtifacts } from './made-artifacts.ts';
-import { courseFiles, courseNotes } from "./drive/course-files.ts";
+import { ChatMaterialCopies, OldChats } from './old-chats.ts';
+import { courseFiles } from "./drive/course-files.ts";
 import { DriveSync } from "./drive/drive-sync.ts";
 import { prepareRecords } from "./drive/app-records.ts";
 import { lostRecord } from "./drive/lost-records.ts";
@@ -125,10 +110,9 @@ if (agent) {
 }
 const nativeRequired = () => { throw Object.assign(new Error('NATIVE_REQUIRED'), { appError: { code: 'SCOPE_VIOLATION', message: 'NATIVE_REQUIRED: 이 단계는 실제 앱의 파일 선택·시스템 권한·외부 창에서 직접 확인해야 합니다. CLI로 건너뛰지 않습니다.', retryable: false } }); };
 const agentNativeChannels = new Set([
-  'attachments.chooseLocal', 'attachments.capture', 'files.chooseFolder', 'files.trash',
   'materials.choose', 'media.chooseAudio', 'media.open', 'recording.start', 'learning.watch', 'learning.openQuiz',
   'app.openSettings', 'app.claudeSetup', 'app.claudeAsk', 'app.setLoginItem', 'calendar.export', 'submit.choose',
-  'assignment.showPdf', 'artifacts.open', 'chat.showOutput',
+  'assignment.showPdf', 'artifacts.open', 'chats.showFile',
 ]);
 let closing = false;
 /** Set once the app is ready: what to do when the last window closes, and how to bring the window back. */
@@ -172,8 +156,8 @@ function createWindow(quiet = false): BrowserWindow {
 }
 
 // One app per Mac account: two copies would share the same recordings and
-// transcription queue. Diagnostic runs (smoke, probes) are exempt.
-const diagnostic = process.argv.some((arg) => /^--(ui-smoke|files-smoke|probe-out|lms-probe|lms-status-probe|lms-watch|learning-status-dump|school-login-check|assignment-submit)=/.test(arg));
+// transcription queue. Diagnostic runs (probes) are exempt.
+const diagnostic = process.argv.some((arg) => /^--(lms-probe|lms-status-probe|lms-watch|learning-status-dump|school-login-check|assignment-submit)=/.test(arg));
 if (!diagnostic && !app.requestSingleInstanceLock()) {
   app.exit(agent ? 1 : 0);
 } else if (!diagnostic) {
@@ -198,12 +182,6 @@ app.whenReady().then(async () => {
     await activateLmsLab(LMS_PARTITION, app.getPath('userData'), join(__dirname, '..'), labSignedOut);
     uiUrl.searchParams.set('labTime', String(Date.now()));
   }
-  const probeOut = process.argv.find((arg) => arg.startsWith("--probe-out="))?.split("=")[1];
-  if (probeOut !== undefined) {
-    await runGuiCliProbe(probeOut, "/opt/homebrew/bin/claude", tmpdir());
-    app.quit();
-    return;
-  }
   const lmsProbeOut = process.argv.find((arg) => arg.startsWith("--lms-probe="))?.split("=")[1];
   if (lmsProbeOut !== undefined) {
     await runLmsProbe(lmsProbeOut);
@@ -214,7 +192,6 @@ app.whenReady().then(async () => {
   // Records brought back from Drive for services that read theirs once, before any of them does.
   // Never in the way of opening the app: what could not be put in place stays set aside for the next start.
   if (!diagnostic) try { prepareRecords(dataRoot); } catch (error) { console.error("[drive] records not prepared:", error instanceof Error ? error.message : error); }
-  let sessions: SessionService;
   let loginWindow: BrowserWindow | undefined;
   // Sign-in steps and HTTP statuses go to the terminal (never IDs, passwords or cookie values).
   const schoolDeps = () => schoolLoginDeps((step) => console.warn("[school-login]", step));
@@ -375,63 +352,7 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
-  const attachments = new AttachmentService({
-    capture: () => captureRegion({
-      permission: () => systemPreferences.getMediaAccessStatus("screen"),
-      // WBS-080: a screen source query is what makes macOS ask and list the app under Screen Recording.
-      requestAccess: async () => { await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }); },
-    }),
-    dataRoot, getSession: (id) => sessions.get(id), accountKey: () => library.accountKey(),
-    readAsset: (courseId, assetId) => library.attachmentSource(courseId, assetId),
-    chooseLocal: async () => {
-      const selected = await dialog.showOpenDialog({ title: "첨부할 파일 선택", properties: ["openFile"], filters: [{ name: "학습 자료", extensions: ["pdf", "txt", "md", "csv", "json", "png", "jpg", "jpeg", "webp"] }] });
-      return selected.canceled ? undefined : selected.filePaths[0];
-    },
-  });
-  sessions = new SessionService({
-    dataRoot,
-    attachments,
-    store: new SessionStore(join(dataRoot, "app-state.json")),
-    transcripts: new TranscriptStore(join(dataRoot, "transcripts")),
-    courseContext: async (courseId, materialsDir) => {
-      const found = await library.materials(courseId, materialsDir);
-      if (!found) return undefined;
-      return {
-        brief: courseBrief(found.manifest, { dir: materialsDir, entries: found.entries }),
-        paths: new Map(found.entries.map((e) => [e.assetId, { path: e.path, textPath: e.textPath }])),
-      };
-    },
-    startCli: createCliRunner(),
-    history: (now) => new RunHistory(join(dataRoot, "history"), now),
-    onEvent: (event) => {
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: "run.event", event });
-    },
-  });
-
-  const files = new FileService({
-    dataRoot,
-    sessions,
-    history: sessions.history!,
-    chooseFolder: async () => {
-      const picked = await dialog.showOpenDialog({ title: "작업 폴더 선택", properties: ["openDirectory", "createDirectory"] });
-      return picked.canceled ? undefined : picked.filePaths[0];
-    },
-    confirmTrash: async (path) => {
-      const { response } = await dialog.showMessageBox({
-        type: "warning",
-        message: "이 파일을 휴지통으로 옮길까요?",
-        detail: path,
-        buttons: ["취소", "휴지통으로 이동"],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      return response === 1;
-    },
-    trash: (path) => shell.trashItem(path),
-  });
-  const startCli = createCliRunner(process.env, undefined, join(dataRoot, 'cli-text-compatibility'));
   const claudeReadiness = createClaudeReadiness({ env: process.env, home: homedir() });
-  const claudeText = createClaudeTextRunner(startCli, join(dataRoot, "readable-runs"));
   const pdfTranslations = new PdfTranslations({
     root: join(dataRoot, "pdf-translations"), accountKey: () => library.accountKey(),
     sha256: async (courseId, assetId) => (await library.manifest(courseId))?.items.flatMap((i) => i.assets).find((a) => a.id === assetId)?.sha256,
@@ -524,9 +445,6 @@ app.whenReady().then(async () => {
   void stt.status(true).then(async (s) => {
     if (s.state === "ready" && library.accountKey()) await media.retryUnavailable();
   }).catch(() => undefined);
-  let conversations: ConversationService;
-  // WBS-078: what the app keeps per week (transcripts, notes, assignment/notice text) goes into the course folder too.
-  const notesFor = (courseId: string) => courseNotes({ manifest: (id) => library.manifest(id), media, learning: (id) => learning.status(id) }, courseId);
   // WBS-107: the syllabus read by the app (school page linked from the LMS, LMS text, posted files), read only.
   const syllabus = new SyllabusService({
     root: join(dataRoot, 'syllabus'), ...(labFetch() ? { fetch: labFetch()! } : {}), accountKey: () => library.accountKey(), manifest: (courseId) => library.manifest(courseId),
@@ -592,27 +510,12 @@ app.whenReady().then(async () => {
     transcribeSetting = value.automation.transcribe;
     void (transcribeSetting ? media.resumeTranscription() : media.pauseTranscription()).catch(() => undefined);
   });
-  const courseWorkspaces = new CourseWorkspaceService({
-    root: join(dataRoot, 'course-workspaces'), sessionsRoot: join(dataRoot, 'native-sessions'), source: library, getSession: id => sessions.get(id),
-    notes: async (courseId) => [...await notesFor(courseId), ...await memos.notes(courseId), ...await study.weekNotes(courseId)],
-    knowledge: (courseId) => knowledge.markdown(courseId),
-    assignmentFiles: async (courseId) => (await assignmentDir!.workspaceEntries(courseId)).map((e) => ({
-      relativePath: e.relativePath, folderTitle: e.folderTitle, role: e.role, archived: e.archived, title: e.title, mediaType: e.mediaType,
-      path: join(dataRoot, 'library', e.storageKey), sha256: e.sha256,
-    })),
-    pdfText: pdfPageTexts,
-  });
-  conversations = new ConversationService({ prepareCourse: (id, cwd) => courseWorkspaces.prepare(id, cwd), root: join(dataRoot, 'native-sessions'), getSession: id => sessions.get(id), rename: (id, title) => sessions.rename({ appSessionId: id, title }), nativeActive: () => false,
-    generateTitle: (prompt, reply, signal) => claudeText({ prompt: conversationTitlePrompt(prompt, reply), what: '대화 제목 만들기', signal }),
-    acceptTitle: (id, title) => {
-      if (!sessions.acceptAutomaticTitle(id, title)) return;
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(PUSH_CHANNEL, { kind: 'chat.title', appSessionId: id, title });
-    },
-  });
   // What earlier versions made in the app: kept readable, never made again here.
   const show = async (path: string, how: 'open' | 'reveal') => { if (how === 'reveal') shell.showItemInFolder(path); else if (await shell.openPath(path)) throw new Error('파일을 열지 못했습니다.'); };
   const drafts = new AssignmentDrafts({ root: join(dataRoot, 'assignment-workspaces'), accountKey: () => library.accountKey(), show });
   const artifacts = new MadeArtifacts({ root: join(dataRoot, 'artifact-workflows'), accountKey: () => library.accountKey(), show });
+  const oldChats = new OldChats({ dataRoot, courseTitle: async (id) => (await library.courses()).find((c) => c.id === id)?.title, openPath: (path) => shell.openPath(path), reveal: (path) => shell.showItemInFolder(path) });
+  const chatCopies = new ChatMaterialCopies(join(dataRoot, 'course-workspaces'));
   protocol.handle('assignment-preview', async request => {
     try {
       const url = new URL(request.url), ids = url.pathname.split('/').filter(Boolean);
@@ -621,12 +524,11 @@ app.whenReady().then(async () => {
       return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': DRAFT_CSP, 'Cache-Control': 'no-store' } });
     } catch { return new Response('과제 초안을 불러오지 못했습니다. 과제 화면을 다시 열어 주세요.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }); }
   });
-  const chatOutputs = new ChatOutputs({ workspace: (id) => conversations.workspace(id), openPath: (path) => shell.openPath(path), reveal: (path) => shell.showItemInFolder(path) });
   app.on("before-quit", (event) => {
     if (closing) return;
     event.preventDefault(); closing = true;
     clearInterval(submitTimer); void driveSync?.stop(); void catchUp?.stop(); void watchQueue?.stop(); void localMcp.stop();
-    void (async () => { try { await conversations.stopAll(); await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
+    void (async () => { try { await recordings.stopActive("app_closing", "RECORDING_INTERRUPTED"); } finally {
       // Transcription first, so the running job is handed back to the queue before the engine goes away.
       await live.stop(); await media.stop(); await stt.stop();
     } })().catch(() => undefined).finally(() => app.quit());
@@ -914,7 +816,7 @@ app.whenReady().then(async () => {
     },
   });
   if (!agent) driveSync.start();
-  const router = createRouter({ ...createHandlers(sessions, library, files, attachments, credentials, recordings, media, conversations, stt, learning, importer), "app.build": async () => build,
+  const router = createRouter({ ...createHandlers(library, credentials, recordings, media, stt, learning, importer), "app.build": async () => build,
     "drive.status": async () => driveSync!.status(),
     "drive.connect": () => driveSync!.connect(),
     "drive.cancelConnect": async () => driveSync!.cancelConnect(),
@@ -927,6 +829,9 @@ app.whenReady().then(async () => {
       if (!url) throw Object.assign(new Error("no folder"), { appError: { code: "NOT_FOUND", message: "아직 드라이브에 올린 폴더가 없습니다. 동기화가 한 번 끝난 뒤 열 수 있습니다.", retryable: false } });
       await shell.openExternal(url); return {};
     },
+    'chats.list': () => oldChats.list(), 'chats.read': ({ id }) => oldChats.read(id),
+    'chats.readFile': ({ id, fileId }) => oldChats.readFile(id, fileId), 'chats.showFile': ({ id, fileId, how }) => oldChats.showFile(id, fileId, how),
+    'chats.copies': () => chatCopies.size(), 'chats.removeCopies': () => chatCopies.remove(),
     'artifacts.list': async ({ courseId }) => ({ made: artifacts.list(courseId) }),
     'artifacts.open': async request => artifacts.show(request.courseId, request.id, request.file, request.how),
     'assignment.drafts': async request => drafts.list(request), 'assignment.showPdf': request => drafts.showPdf(request),
@@ -973,10 +878,6 @@ app.whenReady().then(async () => {
     "alerts.skip": async ({ keys }) => { await notifier?.setSkip(keys); return {}; },
     "app.claudeAsk": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir(), ask: { question: FIRST_QUESTION, folder: workingCopy.root } }); return {}; },
     "app.claudeSetup": async () => { claudeReadiness.forget(); await openClaudeSetup({ env: process.env, home: homedir(), tmp: tmpdir() }); return {}; },
-    // WBS-081: files a conversation made, listed and opened by id only.
-    "chat.outputs": ({ appSessionId }) => chatOutputs.list(appSessionId),
-    "chat.readOutput": ({ appSessionId, id }) => chatOutputs.read(appSessionId, id),
-    "chat.showOutput": ({ appSessionId, id, how }) => chatOutputs.show(appSessionId, id, how),
     // WBS-088: the student's own files in a week or 기타 자료.
     "materials.choose": () => externals!.choose(),
     "materials.add": (request) => externals!.add(request),
@@ -1077,12 +978,6 @@ app.whenReady().then(async () => {
     },
   } });
   if (!diagnostic) { await claudeConnection.resume(); void refreshWorkingCopy().catch(() => undefined); }
-  const filesSmokeDir = process.argv.find((arg) => arg.startsWith("--files-smoke="))?.split("=")[1];
-  if (filesSmokeDir !== undefined) {
-    await runFilesSmoke(uiEntry, filesSmokeDir);
-    app.quit();
-    return;
-  }
   app.setAboutPanelOptions({ applicationName: "YOLO UNIV", iconPath: brandIcon });
   if (process.platform === "darwin") {
     app.dock?.setIcon(brandIcon);
@@ -1096,7 +991,7 @@ app.whenReady().then(async () => {
     ]));
   }
   // Opened at Mac login, or by the student's Claude Code, with the menu bar on: no window until the student asks for it.
-  const startHidden = !agent && !process.argv.some((arg) => arg.startsWith("--ui-smoke=")) && !!menuBar?.shown && (process.argv.includes(BACKGROUND_ARG) || (loginItem().available && app.getLoginItemSettings().wasOpenedAtLogin));
+  const startHidden = !agent && !!menuBar?.shown && (process.argv.includes(BACKGROUND_ARG) || (loginItem().available && app.getLoginItemSettings().wasOpenedAtLogin));
   if (startHidden) app.dock?.hide();
   const window = startHidden ? undefined : createWindow();
   if (!window) {
@@ -1104,12 +999,6 @@ app.whenReady().then(async () => {
     return;
   }
   if (agent) { await new Promise<void>((resolve, reject) => { window.webContents.once('did-finish-load', () => resolve()); window.webContents.once('did-fail-load', () => reject(new Error('UI_LOAD_FAILED'))); }); await attachAgent(window, agentOutput!, agent, flow, labDate); return; }
-  const smokeDir = process.argv.find((arg) => arg.startsWith("--ui-smoke="))?.split("=")[1];
-  if (smokeDir !== undefined) {
-    await runUiSmoke(window, smokeDir);
-    app.quit();
-    return;
-  }
   app.on("activate", () => {
     if (closing) return;
     const watch = watchWindow();

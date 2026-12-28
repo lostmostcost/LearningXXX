@@ -1,6 +1,6 @@
 # YOLO UNIV 로컬 개발 앱 · WBS-094
 
-CR-093 / PRD-001 v0.6.0 / REQ-003. 창 제목, 상단 로고, macOS 앱 메뉴·About·Dock 아이콘과 채팅 내보내기 파일 이름을 YOLO UNIV로 표시합니다. 아이콘/로고 원본과 프롬프트는 assets/branding에 있습니다.
+CR-093 / PRD-001 v0.6.0 / REQ-003. 창 제목, 상단 로고, macOS 앱 메뉴·About·Dock 아이콘을 YOLO UNIV로 표시합니다. 아이콘/로고 원본과 프롬프트는 assets/branding에 있습니다.
 
 내부 package name, userData/sessionData 경로, 로컬 데이터 키, 쿠키 partition과 Claude 세션 경로는 그대로입니다. Electron 44.9.0은 내부 앱 이름을 macOS Safe Storage 서비스명에 사용하므로 `app.setName`이나 package `productName`을 단순 변경하지 않습니다.
 근거: https://github.com/electron/electron/blob/v44.9.0/shell/browser/electron_browser_main_parts.cc#L597-L639
@@ -19,7 +19,7 @@ Electron을 다른 작업 디렉터리에 이미 설치했다면 마지막 명�
 
 이 앱은 **현재 소스 폴더를 참조하는 개발 런처**이며 독립 배포 파일이 아닙니다. 소스를 이동/삭제하면 원래 폴더를 복구하거나 그 위치에서 다시 만드세요. pnpm의 연결도 작업 폴더 이동 후 다시 설치해야 합니다. 런처 생성·시작 때 main 위치 기준 SDK/PDF 의존성을 검사하며 실패하면 시작을 중단하고 복구 안내를 표시합니다. 기존 런처가 있으면 덮어쓰지 않으니 필요하면 이전 것을 옮겨 둔 뒤 재생성합니다. 변환 실패 시 자기 임시 폴더만 정리합니다.
 
-기존 앱이 실행 중이면 같은 데이터 폴더의 단일 실행 잠금으로 열린 창을 앞으로 가져옵니다. 새 브랜딩으로 전환하려면 진행 중인 녹음/채팅을 마친 뒤 기존 앱을 종료하고 새 런처를 여세요. 학교/Claude 권한 대화상자는 자동 승인하지 않습니다.
+기존 앱이 실행 중이면 같은 데이터 폴더의 단일 실행 잠금으로 열린 창을 앞으로 가져옵니다. 새 브랜딩으로 전환하려면 진행 중인 녹음을 마친 뒤 기존 앱을 종료하고 새 런처를 여세요. 학교/Claude 권한 대화상자는 자동 승인하지 않습니다.
 
 ## 실제 검증과 자체 리뷰
 

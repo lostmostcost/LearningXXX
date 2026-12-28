@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageTextFile, pdfPageTexts } from "../src/pdf-text.ts";
+import { pdfPageTexts } from "../src/pdf-text.ts";
 
 /** A tiny two-page PDF: text on page 1, only a filled box on page 2. */
 function twoPagePdf(): Uint8Array {
@@ -29,9 +29,6 @@ function twoPagePdf(): Uint8Array {
 test("each page's text is read in the host, and a picture-only page is marked", async () => {
   const pages = await pdfPageTexts(twoPagePdf());
   assert.deepEqual(pages, ["Week one overview", ""]);
-  const file = pageTextFile("OT.pdf", pages);
-  assert.match(file, /=== 1쪽 ===\nWeek one overview/);
-  assert.match(file, /=== 2쪽 ===\n\(글자 없음/);
 });
 
 test("a file that is not a PDF is refused, not guessed", async () => {

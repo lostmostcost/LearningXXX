@@ -1,5 +1,4 @@
 export type Panel = "library" | "viewer" | "memo" | "home" | "media";
-export type WorkspaceTools = { chat: boolean; memo: boolean };
 export type WorkspaceSection = 'book' | 'info' | 'tasks' | 'notice' | 'media';
 
 /** The study view and its memo share the same rules for rendering and focus. */

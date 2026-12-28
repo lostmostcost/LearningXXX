@@ -32,7 +32,7 @@ async function setup() {
   ];
   const opened: string[] = [], revealed: string[] = [];
   const outputs = new ChatOutputs({
-    workspace: (id) => { if (id !== SID) throw new Error("unknown"); return { cwd, messages }; },
+    workspace: async (id) => { if (id !== SID) throw new Error("unknown"); return { cwd, messages }; },
     openPath: async (path) => { opened.push(path); return ""; }, reveal: (path) => { revealed.push(path); },
   });
   return { base, cwd, elsewhere, outputs, opened, revealed, done: () => rm(base, { recursive: true, force: true }) };

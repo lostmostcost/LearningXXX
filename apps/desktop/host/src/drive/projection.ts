@@ -19,7 +19,7 @@ import type { Content } from "./drive-api.ts";
  * Google Drive sync: what one course looks like in Drive. Folders people and
  * a cloud AI can read — `YOLO UNIV/2026-2학기/<과목>/<NN 주차>/<파일>` and
  * `YOLO UNIV/2026-2학기/<과목>/과제/<과제명>/{참고·자료, AI 초안, 제출물}/<파일>` —
- * built from the same sources as the course chat's folder. Each file has a
+ * built from what the app already keeps. Each file has a
  * stable key, so a rename or a week move moves the Drive file instead of
  * making a second one.
  */
@@ -129,7 +129,7 @@ export function projectCourse(s: CourseSources): CourseProjection {
   const externals = new Map(s.externals.map((e) => [e.assetId, e]));
   const weekOfResource = new Map(s.manifest.items.flatMap((i) => i.assets.map((a) => [a.id, i.resource.weekId] as const)));
 
-  // LMS files and the student's own files, named as in the course chat's folder.
+  // LMS files and the student's own files, under their week.
   for (const entry of materialLayout(s.manifest)) {
     const [dir, ...rest] = entry.path.split("/");
     const file = rest.join("/");

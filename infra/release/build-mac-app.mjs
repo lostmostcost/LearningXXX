@@ -70,8 +70,6 @@ try {
     if (skip.has(entry)) continue;
     cpSync(join(deployed, 'node_modules', entry), join(stage, 'node_modules', entry), {
       recursive: true,
-      // Unused: conversations always pass the user's own Claude Code executable to the SDK.
-      filter: (path) => !/\/@anthropic-ai\/claude-agent-sdk-[a-z]+-[a-z0-9]+(\/|$)/.test(path),
     });
   }
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify({ name, version, private: true, main: 'apps/desktop/host/dist/main.cjs' }, null, 2)}\n`);

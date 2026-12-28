@@ -1,7 +1,4 @@
-import type { ConversationService } from "./conversation-service.ts";
-import type { AttachmentService } from "./attachment-service.ts";
 import type { CredentialService } from "./credential-service.ts";
-import type { FileService } from "./file-service.ts";
 import type { LearningStatusService } from "./learning-status.ts";
 import type { LibraryService } from "./library-service.ts";
 import type { RecordingService } from "./recording-service.ts";
@@ -9,14 +6,11 @@ import type { SttRuntimeService } from "./stt-runtime.ts";
 import type { MediaService } from "./media-service.ts";
 import type { AudioImporter } from "./audio-import.ts";
 import type { Handlers } from "./router.ts";
-import type { SessionService } from "./session-service.ts";
 
-export function createHandlers(sessions: SessionService, library: LibraryService, files: FileService, attachments?: AttachmentService, credentials?: CredentialService, recordings?: RecordingService, media?: MediaService, conversations?: ConversationService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter): Handlers {
-  const inputs = () => { if (!attachments) throw new Error("Attachment service unavailable"); return attachments; };
+export function createHandlers(library: LibraryService, credentials?: CredentialService, recordings?: RecordingService, media?: MediaService, stt?: SttRuntimeService, learning?: LearningStatusService, importer?: AudioImporter): Handlers {
   const signIn = () => { if (!credentials) throw new Error("Credential service unavailable"); return credentials; };
   const recorder = () => { if (!recordings) throw new Error("Recording service unavailable"); return recordings; };
   const libraryMedia = () => { if (!media) throw new Error("Media service unavailable"); return media; };
-  const chat = () => { if (!conversations) throw new Error('Conversation service unavailable'); return conversations; };
   const runtime = () => { if (!stt) throw new Error("STT runtime unavailable"); return stt; };
   const importing = () => { if (!importer) throw new Error("Importer unavailable"); return importer; };
   /** WBS-065: a recording is filed only under a week of its own course's collected manifest. */
@@ -28,19 +22,6 @@ export function createHandlers(sessions: SessionService, library: LibraryService
     "stt.status": ({ refresh }) => runtime().status(refresh),
     "stt.prepare": () => runtime().prepare(),
     "stt.cancel": () => runtime().cancel(),
-    'chat.rewind': ({ appSessionId, messageId, preview }) => chat().rewind(appSessionId, messageId, preview),
-    'chat.open': ({ appSessionId }) => chat().open(appSessionId),
-    'chat.state': async ({ appSessionId }) => chat().state(appSessionId),
-    'chat.send': ({ appSessionId, text, requestId, viewing }) => chat().send(appSessionId, text, requestId, viewing),
-    'chat.configure': ({ appSessionId, ...change }) => chat().configure(appSessionId, change),
-    'chat.answer': async ({ appSessionId, permissionId, allow, answers }) => chat().answer(appSessionId, permissionId, allow, answers),
-    'chat.interrupt': ({ appSessionId }) => chat().interrupt(appSessionId),
-    'chat.info': async ({ appSessionId, kind }) => ({ text: await chat().info(appSessionId, kind) }),
-    'chat.detach': async ({ appSessionId }) => { await chat().detach(appSessionId); return {}; },
-    "terminal.stage": async ({ appSessionId, attachmentId }) => {
-      if (!['native', 'chat'].includes(sessions.get(appSessionId).engine ?? '')) throw new Error('Not a native session');
-      return inputs().forNative(appSessionId, attachmentId);
-    },
     "collection.run": (request) => library.run(request),
     "collection.status": () => library.status(),
     "credentials.status": async () => signIn().status(),
@@ -72,43 +53,6 @@ export function createHandlers(sessions: SessionService, library: LibraryService
       return manifest ? { manifest } : {};
     },
     "library.asset": (request) => library.asset(request),
-    "session.create": async (request) => ({ session: sessions.create(request) }),
-    "session.list": async (request) => ({ sessions: sessions.list(request) }),
-    "session.rename": async (request) => {
-      if (conversations?.active(request.appSessionId)) { await conversations.rename(request.appSessionId, request.title); return { session: sessions.get(request.appSessionId) }; }
-      return { session: sessions.rename(request) };
-    },
-    "session.archive": async (request) => {
-      if (request.archived) {
-        if (conversations?.active(request.appSessionId) && conversations.state(request.appSessionId).busy) throw new Error('진행 중인 작업을 중지한 뒤 보관하세요.');
-        await conversations?.close(request.appSessionId);
-      }
-      return { session: sessions.archive(request) };
-    },
-    "session.transcript": async ({ appSessionId }) => ({ turns: sessions.transcript(appSessionId) }),
-    // Escape or closing the selection returns nothing: an empty answer, not an error.
-    "captures.start": async (request) => {
-      const capture = await inputs().capture(request);
-      return capture ? { capture } : {};
-    },
-    "attachments.chooseLocal": async (request) => ({ attachment: await inputs().chooseLocal(request) }),
-    "attachments.prepareAsset": async (request) => ({ attachment: await inputs().prepareAsset(request) }),
-    "attachments.confirm": async (request) => ({ attachment: inputs().confirm(request) }),
-    "attachments.remove": async (request) => inputs().remove(request),
-    "run.start": async (request) => {
-      if (['native', 'chat'].includes(sessions.get(request.draft.targetSessionId).engine ?? '')) throw Object.assign(new Error('Native terminal active'), { appError: { code: 'INVALID_REQUEST', message: '이 세션의 Claude Code를 종료한 뒤 기존 채팅을 실행하세요.', retryable: false } });
-      return { run: await sessions.startRun(request) };
-    },
-    "run.cancel": async (request) => ({ run: sessions.cancel(request) }),
-    "files.chooseFolder": async (request) => ({ session: await files.chooseFolder(request) }),
-    "files.removeFolder": async (request) => ({ session: files.removeFolder(request) }),
-    "files.changes": async ({ runId }) => {
-      const changes = sessions.history?.changes(runId);
-      return changes ? { changes } : {};
-    },
-    "files.sessionChanges": async (request) => files.sessionChanges(request),
-    "files.restore": (request) => files.restore(request),
-    "files.trash": (request) => files.trash(request),
     "recording.start": async (request) => { await media?.authorize(request.courseId); await checkWeek(request.courseId, request.weekId); return { recording: await recorder().start(request) }; },
     "recording.assign": async (request) => {
       const courseId = recorder().courseOf(request.recordingId);

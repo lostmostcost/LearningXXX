@@ -19,13 +19,15 @@ export function StoragePanel() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [copies, setCopies] = useState(0);
+  const [confirmingCopies, setConfirmingCopies] = useState(false);
   const load = useCallback(async () => {
     try {
       const result = await invoke('media.storage', {});
       if (result.ok) setData(result.data); else setNotice(result.error.message);
     } catch { setNotice('저장공간 정보를 읽지 못했습니다.'); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); void invoke('chats.copies', {}).then((r) => { if (r.ok) setCopies(r.data.bytes); }).catch(() => undefined); }, [load]);
   if (!data) return <p className="subtle" role="status">{notice || '확인하는 중…'} {notice && <button onClick={() => void load()}>저장공간 다시 읽기</button>}</p>;
   const total = storageSummary(data.courses);
   const toggle = (id: string) => setChosen((c) => { const n = new Set(c); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -45,6 +47,14 @@ export function StoragePanel() {
     setBusy(false); setConfirming(false); setChosen(new Set());
     setNotice(`${removed}개를 지워 ${sizeText(freed)}를 비웠습니다.${skipped.length ? ` 못 지운 것: ${[...new Set(skipped)].join(', ')}` : ''}`);
     await load();
+  };
+
+  const removeCopies = async () => {
+    setBusy(true);
+    const r = await invoke('chats.removeCopies', {}).catch(() => undefined);
+    setBusy(false); setConfirmingCopies(false);
+    if (r?.ok) { setCopies(0); setNotice(`앱 안 채팅이 쓰던 강의 자료 사본을 지워 ${sizeText(r.data.freedBytes)}를 비웠습니다.`); }
+    else setNotice(r?.error.message ?? '사본을 지우지 못했습니다. 다시 눌러 주세요.');
   };
 
   return <div className="storage-panel">
@@ -69,6 +79,13 @@ export function StoragePanel() {
       <p>지운 녹음은 되살릴 수 없습니다. 온라인 강의는 학교에서 제공하는 동안 다시 받을 수 있습니다.</p>
     </ConfirmDialog>
     {chosen.size > 0 && <button disabled={busy} onClick={() => setChosen(new Set())}>선택 해제</button>}
+    {copies ? <>
+      <p className="subtle">앱 안 채팅이 쓰던 강의 자료 사본 {sizeText(copies)} · 이제 쓰지 않습니다. 강의 자료와 예전 대화, 대화가 만든 파일은 따로 있어 그대로 남습니다.</p>
+      <button disabled={busy} onClick={() => setConfirmingCopies(true)}>자료 사본 지우기</button>
+    </> : null}
+    <ConfirmDialog open={confirmingCopies} title="앱 안 채팅이 쓰던 자료 사본을 지울까요?" approve="자료 사본 지우기" busy={busy} onCancel={() => setConfirmingCopies(false)} onApprove={() => void removeCopies()}>
+      <p>{sizeText(copies)}. 예전 버전이 대화마다 만들어 둔 읽기 전용 사본입니다. 강의 자료, 예전 대화, 대화가 만든 파일은 지우지 않습니다.</p>
+    </ConfirmDialog>
     {notice ? <p className="subtle" role="status">{notice}</p> : null}
   </div>;
 }

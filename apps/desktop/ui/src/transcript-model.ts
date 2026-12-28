@@ -49,27 +49,3 @@ export function playbackRange(segment: TranscriptSegment, durationMs?: number): 
   if (end <= segment.startMs) return undefined;
   return { startSeconds: segment.startMs / 1000, endSeconds: end / 1000 };
 }
-
-export interface TranscriptExcerpt {
-  courseId: string;
-  sourceAssetId: string;
-  transcriptId: string;
-  segments: TranscriptSegment[];
-  text: string;
-}
-export type ExcerptResult = { ok: true; excerpt: TranscriptExcerpt } | {
-  ok: false; reason: "wrong_course" | "wrong_source" | "no_selection" | "invalid_selection" | "empty" | "too_large";
-};
-
-/** Copies only explicitly selected rows, with source/version identity, for a later draft preview. */
-export function excerptFor(asset: MediaAsset, transcript: Transcript, indices: readonly number[], visibleCourseId: string): ExcerptResult {
-  if (asset.courseId !== visibleCourseId) return { ok: false, reason: "wrong_course" };
-  if (transcript.sourceAssetId !== asset.id) return { ok: false, reason: "wrong_source" };
-  if (!indices.length) return { ok: false, reason: "no_selection" };
-  if (indices.some((n) => !Number.isInteger(n) || n < 0 || n >= transcript.segments.length)) return { ok: false, reason: "invalid_selection" };
-  const segments = [...new Set(indices)].sort((a, b) => a - b).map((i) => ({ ...transcript.segments[i]! }));
-  const text = segments.map((s) => `[${mediaTime(s.startMs)}–${mediaTime(s.endMs)}] ${s.text}`).join("\n");
-  if (!segments.some((s) => s.text.trim())) return { ok: false, reason: "empty" };
-  if (text.length > 20000) return { ok: false, reason: "too_large" };
-  return { ok: true, excerpt: { courseId: asset.courseId, sourceAssetId: asset.id, transcriptId: transcript.id, segments, text } };
-}

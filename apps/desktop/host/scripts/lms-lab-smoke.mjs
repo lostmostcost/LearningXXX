@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createInterface } from 'node:readline';
@@ -175,6 +175,13 @@ function leaveOldResults() {
   writeFileSync(join(directory, 'explanation.mp4'), 'synthetic video');
   writeFileSync(join(data, 'artifact-workflows/index', `${video}.json`), JSON.stringify({ id: video, scope: { courseId, kind: 'video', weekId: manifest.weeks[0].id }, createdAt: '2026-09-10T03:00:00.000Z', phase: 'completed', error: '', account, directory,
     plan: { title: '진리표 읽기' }, files: ['mp4'], paths: { mp4: { relative: 'explanation.mp4', sha256: sha('synthetic video') } } }));
+  // A conversation held in the app, a file it made, and its read-only copy of the course material.
+  const chat = '55555555-5555-4555-8555-555555555553', folder = join(data, 'native-sessions', chat), copy = join(data, 'course-workspaces', chat, '01 1주차');
+  mkdirSync(folder, { recursive: true }); mkdirSync(copy, { recursive: true });
+  writeFileSync(join(data, 'app-state.json'), JSON.stringify({ schemaVersion: 1, sessions: [{ appSessionId: chat, mode: 'course', engine: 'chat', courseId, workspaceKey: `native-sessions/${chat}`, title: '진리표 질문', createdAt: '2026-09-10T03:00:00Z', lastUsedAt: '2026-09-10T04:00:00Z', status: 'idle' }] }));
+  writeFileSync(join(folder, '회로 정리.md'), '# 진리표 요약\n\n두 입력이 모두 1이면 AND 출력은 1입니다.');
+  writeFileSync(join(folder, '.chat-ui.json'), JSON.stringify({ messages: [{ id: 'a', role: 'user', text: '진리표가 뭐야?', tools: [] }, { id: 'b', role: 'assistant', text: '**진리표**는 입력과 출력을 모두 적은 표입니다.', tools: [] }] }));
+  writeFileSync(join(copy, '강의.pdf'), Buffer.alloc(3_000_000)); chmodSync(join(copy, '강의.pdf'), 0o400); chmodSync(copy, 0o500);
 }
 leaveOldResults();
 
@@ -200,6 +207,22 @@ await visit('2026-09-23T12:00:00+09:00', async ({ until, click, select, cmd }) =
   await select('학습 주차', '0');
   await until(s => s.controls.some(c => c.name === '전에 만든 설명 영상 열기 · 진리표 읽기'));
   await cmd({ op: 'render', name: 'old-video' });
+  await click('설정');
+  await click('Claude Code', '설정 항목');
+  await until(s => s.controls.some(c => c.name === '전에 하던 대화 보기'));
+  await click('전에 하던 대화 보기');
+  await until(s => s.text.includes('입력과 출력을 모두 적은 표입니다.') && s.controls.some(c => c.name === '미리보기'));
+  await click('미리보기');
+  await until(s => s.text.includes('두 입력이 모두 1이면 AND 출력은 1입니다.'));
+  await cmd({ op: 'render', name: 'old-conversation' });
+  await click('대화 닫기');
+  await click('저장공간');
+  await until(s => s.controls.some(c => c.name === '자료 사본 지우기'));
+  await cmd({ op: 'render', name: 'old-copies' });
+  await click('자료 사본 지우기');
+  await until(s => s.text.includes('앱 안 채팅이 쓰던 자료 사본을 지울까요?'));
+  await click('자료 사본 지우기');
+  await until(s => s.text.includes('사본을 지워'));
 });
 
 await visit('2026-09-24T12:00:00+09:00', async ({ until, click, fill, cmd }) => {

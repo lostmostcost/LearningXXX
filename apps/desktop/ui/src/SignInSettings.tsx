@@ -1,5 +1,6 @@
 import { StoragePanel } from './StoragePanel.tsx';
 import { ClaudeCodeSettings } from './ClaudeCodeSettings.tsx';
+import { OldChats } from './OldChats.tsx';
 import { DriveSettings } from './DriveSettings.tsx';
 import { useEffect, useRef, useState } from "react";
 import type { CredentialStatus } from "@learningxxx/contracts";
@@ -97,7 +98,7 @@ export function SignInSettings({ onChange }: { onChange?: (status: CredentialSta
         <div hidden={category !== 'automation'}><AutomationSettings />
         </div>
         {driveVisited && <div hidden={category !== 'drive'}><DriveSettings/></div>}
-        {category === 'claude' && <ClaudeCodeSettings/>}
+        {category === 'claude' && <><ClaudeCodeSettings/><OldChats/></>}
         {storageVisited && <div hidden={category !== 'storage'}><StoragePanel/></div>}
         <button type="button" onClick={() => { writeDismissed(window.localStorage, false); window.dispatchEvent(new Event(REOPEN_EVENT)); dialog.current?.close(); }}>시작하기 안내 다시 보기</button>
         <button type="button" onClick={() => dialog.current?.close()}>닫기</button>

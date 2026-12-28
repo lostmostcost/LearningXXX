@@ -345,7 +345,7 @@ export function parsePdfText(pages: readonly string[], fallbackTitle: string): S
   return text ? finish(fallbackTitle, [{ heading: "", blocks: textBlocks(text) }]) : undefined;
 }
 
-/** Plain text of a parsed syllabus, for course.md and the course chat. */
+/** Plain text of a parsed syllabus, for course.md. */
 export function syllabusText(doc: SyllabusDoc): string {
   const lines = [doc.title ? `# ${doc.title}` : ""];
   for (const s of doc.sections) {

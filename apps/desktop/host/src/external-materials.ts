@@ -12,12 +12,11 @@ import type { AssetStore } from "@learningxxx/collector";
  * classmate's slides) added to a course week or to "기타 자료". Each file is
  * copied into the app's library store — the original is only read — and is
  * listed with the collected material as "직접 추가한 자료", so the viewer,
- * the course chat and the course summary use it like LMS material. Nothing
- * is sent to the LMS; a collection never removes these.
+ * Drive and the local MCP use it like LMS material. Nothing is sent to the LMS; a collection never removes these.
  */
 
 export const MAX_FILE_BYTES = 300 * 1024 ** 2;
-/** Common study files; the viewer opens PDFs, the others open in their own app and the chat can read text. */
+/** Common study files; the viewer opens PDFs, the others open in their own app. */
 export const EXTERNAL_TYPES: Record<string, string> = {
   pdf: "application/pdf", ppt: "application/vnd.ms-powerpoint", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

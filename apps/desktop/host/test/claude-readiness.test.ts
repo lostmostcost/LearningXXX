@@ -18,7 +18,7 @@ test("maps the CLI checks to what the student must do", async () => {
     [{ env: {}, home: "/h", locate: found, probe: async () => { throw new Error("boom"); } }, "failed"],
   ];
   for (const [deps, state] of cases) assert.equal((await createClaudeReadiness(deps).status()).state, state);
-  const ready = await createClaudeReadiness({ env: {}, home: "/h", locate: found, probe: async () => ({ ok: true, probe: { version: "2.1.317", versionVerified: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" } }) }).status();
+  const ready = await createClaudeReadiness({ env: {}, home: "/h", locate: found, probe: async () => ({ ok: true, probe: { version: "2.1.317", authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" } }) }).status();
   assert.equal(ready.state, "ready");
   assert.equal(ready.version, "2.1.317");
   assert.ok(!JSON.stringify(ready).includes("max"), "the plan is not passed on");

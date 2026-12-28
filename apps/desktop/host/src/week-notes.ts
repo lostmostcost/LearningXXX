@@ -3,7 +3,7 @@ import type { CollectionManifest, CourseLearningStatus, ImportedDocKind, Lecture
 /**
  * WBS-078: everything the app keeps for a week besides LMS files — lecture
  * transcripts, notes, assignment and notice text, announcements heard in
- * lectures — as plain text the course chat can read next to that week's PDFs.
+ * lectures — as plain text anyone can read next to that week's PDFs.
  */
 export interface WeekNote {
   /** Manifest week; undefined for "주차 없음". */

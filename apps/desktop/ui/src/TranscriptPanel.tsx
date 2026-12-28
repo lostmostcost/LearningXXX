@@ -2,7 +2,7 @@ import { Details } from './Details.tsx';
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IMPORTED_ENGINE, LANGUAGE_NAMES, MANUAL_ENGINE, type PreferredLanguage, type ImportedDocKind, type MediaAsset, type Recording, type Transcript, type TranscriptionJob } from "@learningxxx/contracts";
 import { Icon } from "./StudyUI.tsx";
-import { excerptFor, jobView, mediaTime, playbackRange, versionsFor, type DownloadViewInput, type TranscriptExcerpt } from "./transcript-model.ts";
+import { jobView, mediaTime, playbackRange, versionsFor, type DownloadViewInput } from "./transcript-model.ts";
 import { MarkdownAnswer } from "./MarkdownAnswer.tsx";
 
 export interface TranscriptPanelProps {
@@ -17,8 +17,6 @@ export interface TranscriptPanelProps {
   downloads?: readonly DownloadViewInput[] | undefined;
   /** Host integration supplies verified bytes in WBS-027; renderer never opens storageKey paths. */
   loadOriginal: (asset: MediaAsset) => Promise<Blob | undefined>;
-  targetSession?: { id: string; title: string } | undefined;
-  onAttach?: ((excerpt: TranscriptExcerpt, targetSessionId: string) => Promise<void>) | undefined;
   onRetry?: ((jobId: string) => Promise<void>) | undefined;
   /** Transcription is paused on this Mac (all jobs wait until resumed). */
   paused?: boolean | undefined;
@@ -65,7 +63,7 @@ function ImportedDocs({ assetId, docs, load }: { assetId: string; docs: Imported
     <span className="meta">문서</span>
     {docs.map((doc) => <button key={doc} aria-pressed={open?.doc === doc} onClick={() => void show(doc)}>{DOC_LABEL[doc]}</button>)}
     {open ? READABLE.has(open.doc) && open.text !== undefined && !open.error
-      // WBS-125: a readable note is Markdown (headings, lists, tables, math), shown like a chat answer.
+      // WBS-125: a readable note is Markdown (headings, lists, tables, math).
       ? <div className="imported-doc readable-doc" aria-label={DOC_LABEL[open.doc]}><MarkdownAnswer text={open.text} /></div>
       : <pre className="imported-doc" aria-label={DOC_LABEL[open.doc]}>{open.error ?? open.text ?? "여는 중…"}</pre> : null}
   </div>;
@@ -94,11 +92,6 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
   const [loading, setLoading] = useState(true);
   const [mediaReady, setMediaReady] = useState(false);
   const [notice, setNotice] = useState<string>();
-  const [selection, setSelection] = useState<{ transcriptId: string; rows: number[] }>();
-  const selected = selection?.transcriptId === version?.id ? selection?.rows ?? [] : [];
-  const setSelected = (rows: number[]) => setSelection(version ? { transcriptId: version.id, rows } : undefined);
-  const [storedPreview, setPreview] = useState<{ excerpt: TranscriptExcerpt; session?: { id: string; title: string } }>();
-  const preview = storedPreview?.excerpt.transcriptId === version?.id ? storedPreview : undefined;
   const [busy, setBusy] = useState(false);
   const [retrying, setRetrying] = useState<string>();
   /** WBS-069: edited texts while correcting this version (undefined when not editing). */
@@ -127,8 +120,8 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
   const endAt = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    // A newly arriving version must not inherit another version's row indices or preview.
-    player.current?.pause(); endAt.current = undefined; setSelection(undefined); setPreview(undefined);
+    // A newly arriving version must not inherit another version's playback range.
+    player.current?.pause(); endAt.current = undefined;
     if (versionId === undefined && version) setVersionId(version.id);
   }, [version?.id, versionId]);
 
@@ -154,7 +147,7 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
     catch (error) { setNotice(error instanceof Error && error.message ? error.message : "저장하지 못했습니다. 고친 내용은 화면에 남아 있습니다."); }
     finally { setBusy(false); }
   };
-  const changeVersion = (id: string) => { player.current?.pause(); endAt.current = undefined; setVersionId(id); setSelected([]); setPreview(undefined); setNotice(undefined); };
+  const changeVersion = (id: string) => { player.current?.pause(); endAt.current = undefined; setVersionId(id); setNotice(undefined); };
   const play = async (index: number) => {
     const media = player.current, segment = version?.segments[index];
     if (!media || !segment || !mediaReady) return;
@@ -167,19 +160,6 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
   const events = { onLoadedMetadata: () => setMediaReady(true), onTimeUpdate: () => {
     if (player.current && endAt.current !== undefined && player.current.currentTime >= endAt.current) { player.current.pause(); endAt.current = undefined; }
   }, onEnded: () => { endAt.current = undefined; }, onError: () => { setMediaReady(false); setNotice("이 원본을 재생할 수 없습니다. 파일 형식을 확인하거나 다시 열어 보세요."); } };
-  const prepare = () => {
-    if (!version) return;
-    const result = excerptFor(asset, version, selected, props.courseId);
-    if (!result.ok) { setNotice(result.reason === "too_large" ? "선택한 전사가 너무 깁니다. 구간을 줄여 주세요." : "원본과 전사 버전, 선택한 구간을 다시 확인하세요."); return; }
-    setPreview({ excerpt: result.excerpt, ...(props.targetSession ? { session: { ...props.targetSession } } : {}) });
-  };
-  const attach = async () => {
-    if (!preview?.session || !props.onAttach || busy) return;
-    setBusy(true);
-    try { await props.onAttach(preview.excerpt, preview.session.id); setPreview(undefined); setSelected([]); setNotice("확인한 전사를 대상 채팅 초안에 넣었습니다. 아직 AI에 보내지 않았습니다."); }
-    catch { setNotice("초안에 넣지 못했습니다. 대상 세션 상태를 확인한 뒤 다시 시도하세요."); }
-    finally { setBusy(false); }
-  };
   const latest = props.jobs.filter(j => j.sourceAssetId === asset.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
   return <div className="media-detail">
     <div className="original-toolbar"><span className="meta">{asset.mediaType.startsWith("video/") ? "영상" : "녹음"} · {asset.durationMs !== undefined ? mediaTime(asset.durationMs) : "길이 미확인"}</span>{gone ? <span className="removed-original" title="저장공간 정리로 원본 파일을 지웠습니다">원본 지움 · 전사 보존</span> : <span>{props.onOpenOriginal ? <button className="icon-button" title="시스템 플레이어로 열기" aria-label="시스템 플레이어로 열기" onClick={() => void props.onOpenOriginal?.(asset.id)}><Icon name="folder" /></button> : null}<button className="icon-button" title="원본 다시 열기" aria-label="원본 다시 열기" disabled={loading} onClick={() => setLoadAttempt(n => n + 1)}><Icon name="refresh" /></button></span>}</div>
@@ -214,7 +194,7 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
       <Details title="전사 도구" open={editing !== undefined}><div className="transcript-actions"><strong>전사 내용</strong>
         {props.onSaveCorrection ? (editing
           ? <><button disabled={busy} onClick={() => void saveEdits()}>새 판으로 저장</button><button disabled={busy} onClick={() => setEditing(undefined)}>고치기 취소</button></>
-          : <button disabled={busy} onClick={() => { setEditing(version.segments.map((s) => s.text)); setSelected([]); setPreview(undefined); }}>고치기</button>) : null}
+          : <button disabled={busy} onClick={() => setEditing(version.segments.map((s) => s.text))}>고치기</button>) : null}
         {saved?.languages.length && !editing ? <label>번역 <select aria-label="번역 보기" value={translated ? saved.language : ""} onChange={(e) => void showTranslation(saved.languages.find((l) => l === e.target.value))}><option value="">원문</option>{saved.languages.map((l) => <option key={l} value={l}>{LANGUAGE_NAMES[l]}</option>)}</select></label> : null}
         <button className="icon-button" title="이 전사 복사" aria-label="이 전사 복사" onClick={() => void navigator.clipboard.writeText(version.segments.map(s => `[${mediaTime(s.startMs)}] ${s.text}`).join("\n")).then(() => setNotice("전사를 복사했습니다.")).catch(() => setNotice("클립보드 접근을 확인해 주세요."))}><Icon name="copy" /></button></div></Details>
       <Details title="이전 전사 보기"><label>전사 버전 <select aria-label="전사 버전" value={version.id} disabled={busy || editing !== undefined} onChange={(e) => changeVersion(e.target.value)}>{versions.map((v) => <option key={v.id} value={v.id}>{versionLabel(v)} · {v.engine.version} · {v.createdAt}</option>)}</select></label></Details>
@@ -224,15 +204,8 @@ function MediaDetail(props: TranscriptPanelProps & { asset: MediaAsset }) {
         <textarea aria-label={`${index + 1}번 문장 고치기`} value={editing[index] ?? ""} maxLength={5000} rows={Math.min(6, Math.max(1, Math.ceil((editing[index] ?? "").length / 40)))} onChange={(e) => setEditing((old) => old?.map((t, i) => (i === index ? e.target.value : t)))} />
       </li>)}</ol> :
       <ol className="segment-list">{version.segments.map((segment, index) => <li key={`${version.id}:${index}`}>
-        {props.onAttach ? <input type="checkbox" aria-label={`${index + 1}번 전사 선택`} checked={selected.includes(index)} disabled={busy} onChange={(e) => setSelected(e.target.checked ? [...selected, index] : selected.filter((n) => n !== index))} /> : null}
         <button disabled={!mediaReady} aria-label={`${mediaTime(segment.startMs)} 구간 재생`} onClick={() => void play(index)}>{mediaTime(segment.startMs)}–{mediaTime(segment.endMs)}</button><span title={shown ? segment.text : undefined}>{(shown?.[index] ?? segment.text) || "(발화 없음)"}</span>
       </li>)}</ol>}
-      {props.onAttach ? <button disabled={!selected.length || busy} onClick={prepare}>선택 전사 미리보기{selected.length ? ` · ${selected.length}개 구간` : ""}</button> : null}
-      {preview ? <div className="notice-box">
-        <p>대상: {preview.session?.title ?? "세션을 고른 뒤 다시 미리보기 하세요"}</p><pre>{preview.excerpt.text}</pre>
-        <button disabled={!preview.session || !props.onAttach || busy} onClick={() => void attach()}>{busy ? "초안에 넣는 중…" : "이 내용을 채팅 초안에 넣기"}</button>
-        <button disabled={busy} onClick={() => setPreview(undefined)}>미리보기 취소</button>
-      </div> : null}
     </> : <p className="subtle">{version ? "전사 탭에서 내용을 확인하세요." : latest?.status === "failed" || latest?.status === "cancelled" ? "전사를 완료하지 못했습니다. 원본은 보관됩니다." : "전사 대기 중 · 원본은 안전하게 보관됩니다."}</p>}
   </div>;
 }

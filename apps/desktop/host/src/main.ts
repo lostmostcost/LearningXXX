@@ -481,9 +481,10 @@ app.whenReady().then(async () => {
   } });
   /** To-dos, deadlines and new notices of the current school account, as the home screen counts them. */
   const briefing = async (noticeDays?: number) => {
-    const account = library.accountKey(), own = await ownTasks.list();
+    const account = library.accountKey(), own = await ownTasks.list(), times = (await timetable.get().catch(() => undefined))?.courses;
     const sources = await Promise.all((await library.courses()).filter((c) => c.accountKey === account).map(async (course) => ({
       course, status: await learning.status(course.id).catch(() => undefined), manifest: await library.manifest(course.id).catch(() => undefined),
+      meetings: times?.find((t) => t.courseId === course.id)?.meetings,
     })));
     return buildBriefing({ sources, own: own.tasks, hidden: new Set(own.hidden ?? []), now: new Date(), ...(noticeDays ? { noticeDays } : {}) });
   };

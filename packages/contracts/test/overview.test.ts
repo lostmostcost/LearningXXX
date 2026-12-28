@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { courseOverview, type CourseLearningStatus, type LearningItem } from "../src/index.ts";
+import { courseOverview, missedWork, todos, type CourseLearningStatus, type LearningItem } from "../src/index.ts";
 
 const NOW = new Date("2026-12-10T03:00:00Z");
 const base: LearningItem = { kind: "video", title: "강의", completed: null, attendance: null, usesAttendance: false, period: "open", unlockAt: null, dueAt: null, lockAt: null };
@@ -36,4 +36,10 @@ test("work and released scores; a missed one is unsubmitted after it closed", ()
 test("the course total shows only when the LMS released it", () => {
   assert.deepEqual(courseOverview(status([], { currentScore: 92.5, currentGrade: "A" }), NOW).current, { score: 92.5, grade: "A" });
   assert.equal(courseOverview(status([], { currentScore: null, currentGrade: null }), NOW).current, null);
+});
+
+test("work whose submission type the LMS does not name stays in the to-do list; work on paper does not", () => {
+  const quiz = (types: string[]): LearningItem => ({ ...base, kind: "quiz", title: types.join() || "모름", dueAt: "2026-12-12T00:00:00Z", submission: sub({ types }) });
+  assert.deepEqual(todos([status([quiz([]), quiz(["online_quiz"]), quiz(["on_paper"]), quiz(["none"])])], NOW).map((t) => t.item.title), ["모름", "online_quiz"]);
+  assert.equal(missedWork({ ...quiz(["on_paper"]), dueAt: "2026-12-01T00:00:00Z" }, NOW), false);
 });

@@ -51,7 +51,7 @@ function runner(now?: () => Date) {
   writeFileSync(join(root, "전사.md"), `${"말\n".repeat(1_000)}카르노 맵은 시험에 냅니다`);
   const run = createToolRunner({
     handle: async () => ({ ok: true, data: {} }), collect: async () => "done", locate: async () => undefined, openSubmission: () => undefined,
-    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [] }, { courseId: B, course: "물리", readAt: null, collectedAt: null, problems: [] }], todos: [], later: [], own: [], notices: [] }),
+    briefing: async () => ({ at: "2026-10-10T00:00:00Z", courses: [{ courseId: A, course: "논리회로", readAt: null, collectedAt: null, problems: [], overview: null }, { courseId: B, course: "물리", readAt: null, collectedAt: null, problems: [], overview: null }], todos: [], later: [], own: [], notices: [], classes: [], materials: [], missed: [] }),
     folder: async (id) => ({ files: id === A ? [file("맵.pdf", "3주차"), file("전사.md", "3주차"), file("스캔.pdf", "3주차"), file("잠김.pdf", "3주차"), file("기타.pdf", "4주차"), file("그림.png", "3주차")] : [] }),
     pdfPages: async (path) => { const name = path.split("/").at(-1)!; read.push(name); return pdf[name]; },
     files: { save: async () => ({ how: "unchanged" }), find: async () => undefined, changed: () => undefined }, recorder: { active: () => undefined, run: async () => ({}) }, ...(now ? { now } : {}),
